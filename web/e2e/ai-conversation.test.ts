@@ -1,11 +1,20 @@
 import type { DocumentDto } from "../../src/shared/documents.ts";
 import type { ArtifactLink } from "../../src/shared/ai/artifacts.ts";
+import { AiBlobStore } from "../../src/internal/storage/binary-asset-store.ts";
+import { readFromGallery, seedGalleryReading } from "./helpers/ai-reading.ts";
 import sharp from "sharp";
 import { createRandomId } from "../src/lib/random-id.ts";
 import { AiSpaceService } from "../../src/features/ai/space-service.ts";
 import { aiModels, aiProviders } from "../../src/db/ai-schema.ts";
 import { startHttpServer } from "../../src/internal/fs/runtime.ts";
-import type { Page } from "playwright";
+import type { ContextPreview } from "../../src/shared/ai/context.ts";
+import type { SourceSelection } from "../../src/shared/ai/sources.ts";
+import { saveBackground } from "../../src/features/ai/context-references.ts";
+import { redact } from "../../src/features/ai/task-state.ts";
+import { checkResearchFooter, configureResearch, modelRow, providerFooter, setting, visibleAction } from "./helpers/ai-panels.ts";
+import { interactionRecord } from "./helpers/ai-image-interactions.ts";
+import { settlePresentation } from "./helpers/browser.ts";
+import type { Page, Request } from "playwright";
 import { expect, test } from "vitest";
 import { encryptApiKey } from "../../src/features/ai/crypto.ts";
 import {
@@ -21,12 +30,13 @@ import {
 } from "./helpers/production-app.ts";
 import { runE2eStep } from "./helpers/step.ts";
 import { openNoteRows } from "./helpers/library.ts";
+import { identitySample, imageSample, readSample, seedReading } from "./helpers/ai-workspace-samples.ts";
 import {
-    action, closed, closeContext, dialog, fixture, input, reply, send, setup, shot, viewport,
+    action, closed, closeContext, dialog, enableImageTarget, fixture, input, reply, send, setup, shot, viewport,
 } from "./helpers/ai-conversation.ts";
 
 async function openContext(page: Page) {
-    const chip = page.locator(".ask-range-trigger");
+    const chip = page.locator('[data-ask-range-summary] [data-ask-action="context"]');
     if (await chip.isVisible()) return chip.click();
     await action(page, "settings").click();
     await action(page, "context").click();
@@ -80,6 +90,7 @@ test("空间导入、按版本预览、明确重核对与旁支返回，不改�
         async () => {
             await input(page).fill("Q-772?");
             await openContext(page);
+            await action(page, "context-add").click();
             await action(page, "select-sources").click();
             const choice = dialog(page)
                 .locator("[data-ask-source]")
@@ -269,6 +280,9 @@ test("跨端 A→B→A：重连恢复进行中回答，旧客户端的失败续�
                     if (!changed.ok()) throw Error(await changed.text());
                     expect((await state())?.leaf).toBe(leaf);
                 }
+                // The conversation and the sidebar are independent reads. Keep only the latter offline.
+                await page.route("**/api/ai/conversations", (route) =>
+                    route.request().method() === "GET" ? route.abort("internetdisconnected") : route.continue());
                 await page.context().setOffline(false);
                 await action(page, "stop").waitFor();
                 expect(await input(page).inputValue()).toBe(
@@ -300,7 +314,41 @@ test("跨端 A→B→A：重连恢复进行中回答，旧客户端的失败续�
             });
             await action(page, "recover-question").click();
             await expect.poll(() => input(page).inputValue()).toBe("draft before offline\nqueued-question");
+            const recovered = page.locator('[data-ask-notice="recovered"]');
+            await recovered.waitFor();
+            await action(page, "retry-history").waitFor();
+            await shot(page, "recovered-with-history-offline");
+            await page.context().setOffline(true);
+            await page.locator('[data-ask-notice="recovered"][data-offline=true]').waitFor();
+            expect(await recovered.getByRole("status").count()).toBe(1);
+            expect(await page.locator('[data-ask-notice="send"]').count()).toBe(0);
+            await shot(page, "recovered-offline");
+            const offline = await recovered.innerText();
+            await page.context().setOffline(false);
+            await expect.poll(() => recovered.getAttribute("data-offline")).toBeNull();
+            expect(await recovered.innerText()).not.toBe(offline);
+            await page.unroute("**/api/ai/conversations");
+            await action(page, "retry-history").click();
+            await action(page, "retry-history").waitFor({ state: "detached" });
+            expect(await page.locator('[data-ask-notice="read"],[data-ask-notice="send"]').count()).toBe(0);
             await shot(page, "recovered-draft");
+            const restored = await input(page).inputValue();
+            const clearDraft = async () => {
+                await action(page, "settings").click();
+                await action(page, "clear-draft").click();
+                await action(page, "undo-clear-draft").waitFor();
+                expect(await input(page).inputValue()).toBe("");
+            };
+            await clearDraft();
+            expect(await recovered.count()).toBe(0);
+            await action(page, "undo-clear-draft").press("Enter");
+            await expect.poll(() => input(page).inputValue()).toBe(restored);
+            await clearDraft();
+            await input(page).fill("fresh after clear");
+            await action(page, "undo-clear-draft").waitFor({ state: "detached" });
+            expect(await input(page).inputValue()).toBe("fresh after clear");
+            await interactionRecord("A-offline", { offline, restored, nextDraft: await input(page).inputValue(),
+                streams: fake.chatBodies.filter(b => b.stream).length });
             expect(fake.chatBodies.filter((b) => b.stream)).toHaveLength(1);
             await send(page, "explicit continuation");
             await page
@@ -332,7 +380,7 @@ test("新账户在窄窗核对代理目录：逐项采纳、保存重开，未�
     const server = await startHttpServer((request) => {
         const path = new URL(request.url).pathname;
         calls.push({ path, method: request.method, keySent: request.headers.has("Authorization") });
-        return path === "/tenant/v1/models"
+        return path === identitySample.path + "/models"
             ? Response.json({ object: "list", data: [chat, draw, unknown].map((id) => id === chat && calls.length > 1 ? { id, streaming: true } : { id }) })
             : new Response(null, { status: 404 });
     }, { hostname: "127.0.0.1", port: 0 });
@@ -341,19 +389,17 @@ test("新账户在窄窗核对代理目录：逐项采纳、保存重开，未�
         const owner = await seedSessionUser(harness.app, { username: "provider_review", plainAppearance: true });
         const { page } = await harness.newPage({ storageState: await harness.sessionOf(owner),
             viewport: { width: 320, height: 844 }, hasTouch: true, reducedMotion: "reduce" });
-        const base = "http://127.0.0.1:" + server.port + "/tenant/v1";
-        const providerAction = (name: string) => page.locator('[data-ai-action="' + name + '"]');
+        const base = "http://127.0.0.1:" + server.port + identitySample.path;
+        const providerAction = (name: string) => setting(page, name);
         const choice = (id: string, field: string) => page.locator(
             'section[aria-label="' + id + '"] [data-model-choice="' + field + '"]',
         );
-        const row = (id: string) => page.locator(".ai-model-row").filter({
-            has: page.getByText(id, { exact: true }),
-        });
+        const row = (id: string) => modelRow(page, id);
         const preferences = () => apiRequest<{ aiGenerationDefaults?: { tools?: unknown } }>(page, "/api/preferences");
         await page.goto(harness.origin + "/settings/ai");
         const defaults = (await preferences()).aiGenerationDefaults?.tools;
         await providerAction("add-provider").click();
-        await page.locator("#ai-provider-name").fill("Test gateway");
+        await page.locator("#ai-provider-name").fill(identitySample.provider);
         const address = page.locator("#ai-provider-base-url");
         const key = page.locator("#ai-api-key");
         await address.fill(base + "/old");
@@ -362,44 +408,58 @@ test("新账户在窄窗核对代理目录：逐项采纳、保存重开，未�
         expect(await key.inputValue()).toBe("");
         await key.fill("sk-synthetic-fixture");
         expect(await page.locator("#ai-api-key-hint").textContent()).toContain(base);
-        await page.locator(".ai-provider-form details > summary").click();
+        await dialog(page).locator("details > summary").click();
         expect(await page.locator("#ai-discovery-mode").count()).toBe(0);
         const protocol = page.locator("#ai-provider-protocol");
         for (const size of [{ width: 640, height: 375 }, { width: 320, height: 844 }]) {
             await page.setViewportSize(size);
             await protocol.scrollIntoViewIfNeeded();
-            for (const control of [protocol, page.locator('.ai-provider-form button[type="submit"]')]) {
-                expect(await control.evaluate((el) => {
-                    const box = el.getBoundingClientRect();
-                    return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-                })).toBe(true);
-            }
+            await visibleAction(protocol);
+            await providerFooter(page, "fetch-models");
             await shot(page, "provider-advanced-" + size.width);
         }
         expect(calls).toEqual([]);
-        await page.locator('.ai-provider-form button[type="submit"]').click();
+        await providerAction("fetch-models").tap();
         await choice(chat, "suggestions").waitFor();
-        const directory = { path: "/tenant/v1/models", method: "GET", keySent: true };
+        const directory = { path: identitySample.path + "/models", method: "GET", keySent: true };
         expect(calls).toEqual([directory]);
         expect(await choice(chat, "suggestions").getAttribute("aria-checked")).toBe("false");
         expect(await choice(draw, "imageGeneration").getAttribute("aria-checked")).toBe("false");
         expect(await choice(draw, "imageEditing").getAttribute("aria-checked")).toBe("false");
+        await providerFooter(page, "apply-models");
         await shot(page, "provider-review-320");
-        await choice(chat, "suggestions").click();
-        await choice(draw, "imageGeneration").click();
+        await choice(chat, "suggestions").tap();
+        expect(await choice(chat, "suggestions").getAttribute("aria-checked")).toBe("true");
+        await choice(draw, "imageGeneration").tap();
+        expect(await choice(draw, "imageGeneration").getAttribute("aria-checked")).toBe("true");
         expect(await choice(unknown, "imageGeneration").getAttribute("aria-checked")).toBe("false");
         await providerAction("apply-models").click();
         await row(chat).waitFor();
         await page.reload();
         await page.setViewportSize({ width: 640, height: 375 });
         const config = async (id: string, expected: Record<string, boolean>) => {
-            await row(id).locator(".ai-model-config-btn").click();
+            await row(id).locator('[data-ai-action="configure-model"]').click();
+            const advanced = providerAction("advanced-capabilities");
+            const save = providerAction("save-capabilities");
+            await visibleAction(save);
+            expect(await dialog(page).locator("[data-model-identity]").innerText()).toContain(id);
+            expect(await advanced.evaluate(el => el.parentElement?.hasAttribute("open"))).toBe(false);
+            await advanced.press("Enter");
             for (const [name, enabled] of Object.entries(expected)) {
                 expect(await page.locator("#manual-" + name).getAttribute("aria-checked")).toBe(String(enabled));
             }
             if (id === chat) {
                 expect(await page.locator("#ai-native-web-search-mode").textContent()).toContain("Responses");
+                await page.locator("#ai-native-web-search-mode").scrollIntoViewIfNeeded();
+                await visibleAction(page.locator("#ai-native-web-search-mode"));
+                await visibleAction(save);
                 await shot(page, "provider-astra-short");
+                const end = dialog(page).locator("details > summary").last();
+                await end.focus();
+                await end.press("End");
+                await visibleAction(end);
+                await visibleAction(save);
+                await shot(page, "provider-last-capability");
             }
             await page.keyboard.press("Escape");
             await page.locator("#ai-model-alias").waitFor({ state: "hidden" });
@@ -417,21 +477,23 @@ test("新账户在窄窗核对代理目录：逐项采纳、保存重开，未�
         await harness.app.store.nativeTransaction(db => db.prepare(
             "UPDATE ai_models SET supports_streaming=0, metadata_json=json_set(metadata_json, '$.fields.streaming', json(?)) WHERE model_id=?",
         ).run(JSON.stringify({ value: false, source: "legacy", updatedAt: 0, version: "legacy" }), chat));
-        await page.locator(".ai-provider-menu-btn").click();
+        await providerAction("provider-menu").click();
         await providerAction("check-models").click();
         await providerAction("fetch-models").click();
         await choice(draw, "imageGeneration").waitFor();
         // e2e-copy-ok: unresolved streaming denial must remain visible without expanding the diff.
-        const conflict = page.getByRole("status").filter({ hasText: "流式声明冲突" });
+        const conflict = page.locator('[data-ai-risk="declaration"]').filter({ hasText: "流式声明冲突" });
         await page.setViewportSize({ width: 360, height: 844 });
         await conflict.scrollIntoViewIfNeeded();
         expect(await conflict.evaluate(el => {
             const box = el.getBoundingClientRect();
             return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
         })).toBe(true);
+        await providerFooter(page, "apply-models");
+        expect(await providerAction("apply-models").isDisabled()).toBe(true);
         await shot(page, "provider-streaming-conflict");
         await page.keyboard.press("Escape");
-        await page.locator(".ai-provider-dialog").waitFor({ state: "hidden" });
+        await page.locator("[data-provider-stage]").waitFor({ state: "hidden" });
         expect(calls).toEqual([directory, directory]);
         expect(applications).toEqual([]);
         await config(draw, { supportsImageGeneration: true, supportsImageEditing: false });
@@ -498,7 +560,7 @@ test("原位命令、引用、设置与工具隔离不派发请求，旧对话�
         await action(page, "model").click();
         await action(page, "manage-models").click();
         await page.locator(".ask-model-settings .ai-settings-root").waitFor();
-        const modelFits = () => page.locator(".ask-model-settings .ai-model-row").first().evaluate((row) => {
+        const modelFits = () => page.locator("[data-ai-model]").first().evaluate((row) => {
             const bounds = row.getBoundingClientRect();
             const identity = row.querySelector(".ai-model-identity")!.getBoundingClientRect();
             return identity.width > 100 && Array.from(row.querySelectorAll("button")).every((button) => {
@@ -508,6 +570,9 @@ test("原位命令、引用、设置与工具隔离不派发请求，旧对话�
         });
         await expect.poll(modelFits).toBe(true);
         await shot(page, "320-manage");
+        await page.setViewportSize({ width: 375, height: 744 });
+        await expect.poll(modelFits).toBe(true);
+        await shot(page, "375-manage");
         await page.setViewportSize({ width: 640, height: 375 });
         await page.locator(".ask-model-settings .ai-settings-root").waitFor();
         await expect.poll(modelFits).toBe(true);
@@ -575,7 +640,7 @@ test("原位命令、引用、设置与工具隔离不派发请求，旧对话�
         expect(await chip.textContent()).toContain("note-803.txt");
         await action(page, "model").click();
         await action(page, "manage-models").click();
-        const enabled = page.locator(".ask-model-settings .ai-model-row").getByRole("switch");
+        const enabled = page.locator("[data-ai-model]").getByRole("switch");
         for (const state of [false, true]) {
             const updated = page.waitForResponse((response) =>
                 new URL(response.url()).pathname === "/api/ai/capabilities" && response.ok(),
@@ -686,7 +751,7 @@ test("撤销新建与另一个窗口的可编辑访问互斥", async () => {
     await action(page, "save-document").click();
     const saved = page.waitForResponse((res) => res.request().method() === "POST" &&
         new URL(res.url()).pathname === "/api/ai/artifacts");
-    await dialog(page).locator('button[type="submit"]').click();
+    await action(page, "submit-document").click();
     await action(page, "undo-document").waitFor();
     const id: string = (await (await saved).json()).data.documentId;
     const path = "/api/documents/" + id;
@@ -766,7 +831,8 @@ test("工作台只发送 CRLF 原文选区，回答可写回同一来源并撤�
         await expect.poll(() => input(page).inputValue()).toBe("Explain selection");
         await openContext(page);
         const preview = dialog(page).locator('[data-ask-preview="ready"]');
-        await preview.getByText(/15–21/).first().waitFor();
+        await preview.locator('[data-ask-context-entry="' + target.id + '"]').waitFor();
+        expect(await preview.innerText()).toContain("15–21");
         await closeContext(page);
         await send(page, "Explain selection precisely");
         expect(await action(page, "confirm-send").count()).toBe(0);
@@ -786,13 +852,13 @@ test("工作台只发送 CRLF 原文选区，回答可写回同一来源并撤�
         await page.locator("[data-answer-id]").filter({ hasText: reply }).first().hover();
         await action(page, "save-answer").click();
         await action(page, "save-document").click();
-        await dialog(page).locator("textarea.artifact-body").fill(edited);
+        await dialog(page).locator("textarea[data-ask-document-body]").fill(edited);
         await action(page, "preview-document").click();
         await dialog(page).locator(".artifact-preview").filter({ hasText: edited }).waitFor();
         await action(page, "append-document").click();
         await dialog(page).getByRole("radio").filter({ hasText: target.displayTitle }).click();
-        await dialog(page).locator(".artifact-diff ins").filter({ hasText: edited }).waitFor();
-        await dialog(page).locator('button[type="submit"]').click();
+        await dialog(page).locator("[data-ask-document-diff] ins").filter({ hasText: edited }).waitFor();
+        await action(page, "submit-document").click();
         await action(page, "undo-document").waitFor();
         const saved = await current();
         expect(saved.version).toBe(target.version + 1);
@@ -805,26 +871,25 @@ test("工作台只发送 CRLF 原文选区，回答可写回同一来源并撤�
     });
 });
 
-test("两个浏览器同时审阅：文档冲突不覆盖，重核对后只追加一次，撤销保留对端修改", async () => {
+test.each([true, false])("路径 E：触控从图库和同名历史进入，双端审阅冲突后只追加一次，撤销保留对端修改（触控 %s）", async (touch) => {
     using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", {
         keepExisting: true,
     });
     await using fake = await startFakeAiProvider(fixture);
-    await using harness = await openE2eHarness();
-    const { user, options } = await setup(
-        harness,
-        fake.origin,
-        "ai_document_conflict",
-    );
-    const { page } = await harness.newPage(options);
+    const aiBlobs = new AiBlobStore(":memory:");
+    await using harness = await openE2eHarness({ app: { aiBlobs } });
+    const { user, options } = await setup(harness, fake.origin, "ai_document_conflict");
+    const sample = touch ? await seedGalleryReading(harness, aiBlobs, user) : null;
+    const { page } = await harness.newPage({ ...options, hasTouch: touch });
     const peer = await harness.newPage(options);
     const path = harness.origin + "/ask/" + user.conversationId;
     const title = "Station log 977";
     const base = "Line 1";
     const local = "entry-local-728";
     const remote = "entry-peer-914";
-    const accept = (tab: Page) => dialog(tab).locator('button[type="submit"]');
+    const accept = (tab: Page) => action(tab, "submit-document");
     await Promise.all([page.goto(path), peer.page.goto(path)]);
+    const journey = sample ? await readFromGallery(page, harness.origin, user, sample) : {};
     const target = await apiRequest<DocumentDto>(
         page,
         "/api/documents",
@@ -839,7 +904,7 @@ test("两个浏览器同时审阅：文档冲突不覆盖，重核对后只追�
             .hover();
         await action(tab, "save-answer").click();
         await action(tab, "save-document").click();
-        await dialog(tab).locator("textarea.artifact-body").fill(draft);
+        await dialog(tab).locator("textarea[data-ask-document-body]").fill(draft);
         await action(tab, "preview-document").click();
         await dialog(tab)
             .locator(".artifact-preview")
@@ -848,7 +913,7 @@ test("两个浏览器同时审阅：文档冲突不覆盖，重核对后只追�
         await action(tab, "append-document").click();
         await dialog(tab).getByRole("radio").filter({ hasText: title }).click();
         await dialog(tab)
-            .locator(".artifact-diff ins")
+            .locator("[data-ask-document-diff] ins")
             .filter({ hasText: draft })
             .waitFor();
     };
@@ -863,11 +928,13 @@ test("两个浏览器同时审阅：文档冲突不覆盖，重核对后只追�
             await accept(peer.page).click();
             await action(peer.page, "undo-document").waitFor();
             await accept(page).click();
-            await action(page, "refresh-document").waitFor();
-            expect(await accept(page).isEnabled()).toBe(false);
+            const conflict = dialog(page).locator('[data-ask-document-conflict="' + target.id + '"]');
+            await conflict.getByRole("alert").waitFor();
+            await visibleAction(conflict.locator('[data-ask-action="refresh-document"]'));
+            expect(await accept(page).count()).toBe(0);
             expect((await current()).body).toContain(remote);
             expect((await current()).body).not.toContain(local);
-            await shot(page, "document-conflict");
+            await shot(page, touch ? "document-conflict-touch" : "document-conflict");
         },
     );
     await runE2eStep(
@@ -875,9 +942,13 @@ test("两个浏览器同时审阅：文档冲突不覆盖，重核对后只追�
         async () => {
             const before = await current();
             await action(page, "refresh-document").click();
-            const diff = dialog(page).locator(".artifact-diff");
+            const diff = dialog(page).locator('[data-ask-document-diff="' + target.id + '"]');
             await diff.filter({ hasText: remote }).waitFor();
             expect(await diff.textContent()).toContain(local);
+            expect(await diff.getAttribute("data-ask-document-version")).toBe(String(before.version));
+            expect(await current()).toEqual(before);
+            await visibleAction(accept(page));
+            await shot(page, touch ? "document-updated-diff" : "document-updated-diff-desktop");
             const response = page.waitForResponse(
                 (res) =>
                     res.request().method() === "POST" &&
@@ -910,18 +981,55 @@ test("两个浏览器同时审阅：文档冲突不覆盖，重核对后只追�
             expect(restored.body).toBe(before.body);
             expect(restored.version).toBe(saved.version + 1);
             expect(fake.chatBodies).toHaveLength(0);
+            await interactionRecord(touch ? "E-reading" : "E-conflict-desktop", { ...journey, target: target.id, before, saved, restored, calls: fake.chatBodies.length });
         },
     );
 });
 
-test.each(["first", "Peer"])("跨服务商并行回答，拒绝综合不外发且只沿所选候选续写（%s）", async (selected) => {
+async function compareAt(page: Page) {
+    await action(page, "settings").click();
+    await action(page, "compare").click();
+    await page.locator("[data-comparison-answer]").first().waitFor();
+}
+
+async function surveySource(page: Page, spaceId: string, text: string, replace?: SourceSelection) {
+    const row = await apiRequest<SourceSelection & { taskId: string }>(page, "/api/ai/spaces/" + spaceId + "/sources",
+        "POST", { title: identitySample.source, kind: "text", text, replace });
+    await expect.poll(async () => (await apiRequest<{ status: string }>(page, "/api/ai/tasks/" + row.taskId)).status)
+        .toBe("succeeded");
+    const sources = await apiRequest<SourceSelection[]>(page, "/api/ai/sources");
+    const { sourceId, versionId, revision } = sources.find((item) => item.versionId === row.versionId)!;
+    return { sourceId, versionId, revision };
+}
+
+async function selectSurvey(page: Page, source: SourceSelection) {
+    await openContext(page);
+    await action(page, "context-add").click();
+    await action(page, "select-sources").click();
+    await page.locator('[data-ask-source="' + source.versionId + '"]').getByRole("checkbox").click();
+    await dialog(page).locator('[data-ask-preview="ready"] [data-ask-context-entry="' + source.sourceId + '"]').waitFor();
+    await action(page, "context-add").click();
+}
+
+async function previewResult(request: Request) {
+    const response = await request.response();
+    expect(response?.status()).toBe(200);
+    return (await response!.json()).data as ContextPreview;
+}
+
+test.each(["first", "Peer", "review"])("跨服务商并行回答，只转发经确认的候选或沿所选分支持续提问（%s）", async (selected) => {
     using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", {
         keepExisting: true,
     });
-    await using first = await startFakeAiProvider(fixture);
+    await using first = await startFakeAiProvider({
+        ...fixture,
+        // Only the candidate contains remote images; a new ordinary answer has its own rendering policy.
+        firstWords: ({ messages }) => messages.some(({ role }) => role === "assistant")
+            ? fixture.firstWords : readSample.long + "\n\n" + readSample.resources + "\n\n",
+    });
     await using second = await startFakeAiProvider({
         modelId: "second-chat",
-        firstWords: "peer ",
+        firstWords: readSample.short + "\n\n",
         lastWords: "signal-552",
     });
     await using harness = await openE2eHarness();
@@ -930,8 +1038,12 @@ test.each(["first", "Peer"])("跨服务商并行回答，拒绝综合不外发�
         first.origin,
         "ai_compare_choice",
     );
-    const question = "compare-question-812";
+    const question = readSample.question;
     const history = "private-history-894";
+    const spaces = new AiSpaceService(harness.app.store);
+    const space = await spaces.create(user.id, { name: "North coast" });
+    await spaces.update(user.id, space.id, space.revision, { toolPreference: "off" });
+    const summary = "summary-not-forwarded-856";
     await harness.app.store.nativeTransaction((db) => {
         const prior = createRandomId();
         db.prepare(
@@ -940,6 +1052,12 @@ test.each(["first", "Peer"])("跨服务商并行回答，拒绝综合不外发�
         db.prepare(
             "UPDATE ai_messages SET content=?,parent_message_id=? WHERE id=?",
         ).run(question, prior, user.userMessageId);
+        const revisions = db.prepare("UPDATE ai_conversations SET space_id=? WHERE id=? RETURNING revision, branch_revision")
+            .get(space.id, user.conversationId)!;
+        saveBackground(db, user.id, user.conversationId, {
+            expectedRevision: Number(revisions.revision), expectedBranchRevision: Number(revisions.branch_revision),
+            summary: { text: summary, throughId: user.assistantMessageId },
+        }, Date.now());
     });
     const otherProvider = createRandomId();
     const otherModel = createRandomId();
@@ -974,6 +1092,32 @@ test.each(["first", "Peer"])("跨服务商并行回答，拒绝综合不外发�
             .run();
     });
     const { page } = await harness.newPage(options);
+    const resources: string[] = [];
+    const controlledLink = "https://field-notes.invalid/read";
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: harness.origin });
+    await page.context().route((url) => url.hostname === "field-notes.invalid" || url.pathname.includes("controlled-image"), async (route) => {
+        resources.push(route.request().url());
+        await route.fulfill({ status: 200, contentType: "text/plain", body: "coast" });
+    });
+    const requests: Request[] = [];
+    const conversationUrl = "/api/ai/conversations/" + user.conversationId;
+    const previewUrl = "/api/ai/context/preview";
+    const chatUrl = "/api/ai/chat/stream";
+    const snapshots: Request[] = [];
+    page.on("request", (request) => {
+        const url = new URL(request.url()).pathname;
+        if (url.startsWith("/api/ai/comparisons/")) snapshots.push(request);
+        if ((request.method() === "PATCH" && url === conversationUrl) || url === previewUrl || url === chatUrl)
+            requests.push(request);
+    });
+    const branch = () => harness.app.store.nativeTransaction((db) => db.prepare(
+        `SELECT c.active_leaf_message_id, c.branch_revision, c.revision, c.updated_at, ctx.summary_json
+           FROM ai_conversations c LEFT JOIN ai_conversation_contexts ctx ON ctx.conversation_id=c.id
+          WHERE c.id=?`,
+    ).get(user.conversationId)!);
+    let source: SourceSelection;
+    const text = "follow-candidate-961";
+    const material = text + ": offshore survey 50764";
     const mode = (name: string) =>
         page.locator('[data-comparison-mode="' + name + '"]');
     const target = (pk: string) =>
@@ -992,11 +1136,16 @@ test.each(["first", "Peer"])("跨服务商并行回答，拒绝综合不外发�
         "two local endpoints each receive just the question",
         async () => {
             await page.goto(harness.origin + "/ask/" + user.conversationId);
-            await action(page, "settings").click();
-            await action(page, "compare").click();
+            if (!peer) source = await surveySource(page, space.id, material);
+            await compareAt(page);
+            await action(page, "compare-setup").click();
             await mode("parallel").click();
             await target(user.modelId).click();
             await target(otherModel).click();
+            if (!peer) await page.locator('[data-comparison-source="' + source.sourceId + '"]').waitFor();
+            expect(snapshots.map((r) => new URL(r.url()).pathname)).toEqual([
+                "/api/ai/comparisons/" + user.conversationId + "/" + user.userMessageId,
+            ]);
             expect(await action(page, "comparison-send").isEnabled()).toBe(true);
             expect(first.chatBodies).toHaveLength(0);
             expect(second.chatBodies).toHaveLength(0);
@@ -1032,47 +1181,189 @@ test.each(["first", "Peer"])("跨服务商并行回答，拒绝综合不外发�
             await answers.filter({ hasText: rejectedText }).waitFor();
             parent = await choice.getAttribute("data-comparison-answer");
             expect(parent).toBeTruthy();
-            expect(await answers.count()).toBe(3);
-            if (!peer) await shot(page, "compare-receivers");
+            expect(await answers.count()).toBe(2);
+            expect(resources).toEqual([]);
         },
     );
+    const before = await branch();
+    expect(JSON.parse(String(before.summary_json))).toMatchObject({ text: summary });
+    let readingTop = 0;
+    const compareLong = answers.filter({ hasText: reply });
+    const compareShort = answers.filter({ hasText: "signal-552" });
+    if (selected === "review") {
+        await runE2eStep("only the reviewed peer answer goes to the confirmed destination", async () => {
+            const id = await compareShort.getAttribute("data-comparison-answer");
+            await action(page, "compare-setup").click();
+            await mode("review").click();
+            await page.locator('[data-comparison-forward="' + id + '"]').click();
+            await target(user.modelId).click();
+            const summary = page.locator("[data-comparison-scope]");
+            expect(await summary.innerText()).toContain(fixture.modelId);
+            expect(await summary.innerText()).toContain("second-chat");
+            const dispatch = page.waitForRequest((request) => request.method() === "POST" &&
+                request.url().endsWith("/api/ai/tasks") && request.postDataJSON().kind === "comparison");
+            const submit = action(page, "comparison-send");
+            expect(await submit.getAttribute("data-agent-confirm")).toBeTruthy();
+            await submit.scrollIntoViewIfNeeded();
+            await shot(page, "compare-cross-review");
+            await submit.press("Enter");
+            const { payload } = (await dispatch).postDataJSON();
+            expect(payload).toMatchObject({ mode: "review", allowForwarding: true,
+                answers: [{ id }], targets: [{ modelPk: user.modelId }], sources: [] });
+            await expect.poll(() => first.chatBodies.length).toBe(2);
+            const sent = JSON.stringify(first.chatBodies[1].messages);
+            expect(sent).toContain("signal-552");
+            expect(sent).not.toContain(history);
+            expect(sent).not.toContain(reply);
+            expect(second.chatBodies).toHaveLength(1);
+            expect(await branch()).toEqual(before);
+            expect(resources).toEqual([]);
+            await interactionRecord("C-review", { payload, calls: [first.chatBodies.length, second.chatBodies.length] });
+        });
+        return;
+    }
+    await runE2eStep("read, copy, swap answers and follow one link explicitly", async () => {
+        const body = compareLong.locator("[data-comparison-body]");
+        const longId = await compareLong.getAttribute("data-comparison-answer");
+        const slot = await compareLong.locator("[data-ask-compare-slot]").getAttribute("data-ask-compare-slot");
+        const choose = async (slot: string, id: string) => {
+            await page.locator('[data-ask-compare-slot="' + slot + '"]').click();
+            await page.locator('[data-ask-compare-select="' + id + '"]').click();
+            await page.locator('[data-comparison-answer="' + id + '"] [data-ask-compare-slot="' + slot + '"]').waitFor();
+        };
+        await settlePresentation(page, body);
+        expect(await answers.evaluateAll((cards) => cards.map((card) => {
+            const nodes = [card.querySelector('[data-ask-action="compare-continue"]')!, card.querySelector('[data-ask-read-only] h2')!];
+            return nodes.every((node) => {
+                const r = node.getBoundingClientRect();
+                return r.top >= 0 && r.bottom <= innerHeight && node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+            });
+        }))).toEqual([true, true]);
+        expect(await answers.locator("img,picture,source,svg image,iframe,object,video").count()).toBe(0);
+        if (!peer) {
+            await shot(page, "compare-receivers");
+            const heading = body.getByRole("heading", { level: 2 }).first();
+            const box = (await heading.boundingBox())!;
+            await page.mouse.move(box.x + 2, box.y + box.height / 2);
+            await page.mouse.down();
+            await page.mouse.move(box.x + 84, box.y + box.height / 2, { steps: 6 });
+            await page.mouse.up();
+            const selection = await page.evaluate(() => getSelection()?.toString());
+            expect(selection?.trim()).toBeTruthy();
+            await page.keyboard.press("ControlOrMeta+c");
+            const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+            await expect.poll(clipboard).toBe(selection);
+            await compareLong.locator('[data-ask-action="copy-comparison-answer"]').click();
+            await expect.poll(clipboard).toContain(readSample.resources);
+            expect(await clipboard()).toContain(readSample.long);
+            await body.press("Home");
+            await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
+            await body.hover();
+            await page.mouse.wheel(0, 307);
+            await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBeGreaterThan(100);
+            readingTop = await body.evaluate((el) => el.scrollTop);
+            expect(await compareShort.locator("[data-comparison-body]").evaluate((el) => el.scrollTop)).toBe(0);
+            await choose(slot!, user.assistantMessageId);
+            await choose(slot!, longId!);
+            expect(await body.evaluate((el) => el.scrollTop)).toBe(readingTop);
+            await page.setViewportSize({ width: 390, height: 844 });
+            await expect.poll(() => answers.count()).toBe(1);
+            if (slot !== "0") await choose("0", longId!);
+            const narrowTop = await body.evaluate((el) => el.scrollTop);
+            await choose("0", user.assistantMessageId);
+            await choose("0", longId!);
+            expect(await body.evaluate((el) => el.scrollTop)).toBe(narrowTop);
+            await shot(page, "compare-receivers-390");
+            await page.setViewportSize(viewport);
+            await expect.poll(() => answers.count()).toBe(2);
+            expect(resources).toEqual([]);
+            const opened = page.context().waitForEvent("page");
+            await body.locator('a[href="' + controlledLink + '"]').first().press("Enter");
+            const tab = await opened;
+            await tab.waitForURL(controlledLink);
+            await tab.close();
+            expect(resources.splice(0)).toEqual([controlledLink]);
+        }
+        await page.keyboard.press("Escape");
+        await dialog(page).waitFor({ state: "hidden" });
+        expect(await branch()).toEqual(before);
+        expect(resources).toEqual([]);
+        await compareAt(page);
+        await compareShort.waitFor();
+    });
     await runE2eStep(
         "decline forwarding and choose only one branch",
         async () => {
+            const peerAnswer = await compareShort.getAttribute("data-comparison-answer");
+            await action(page, "compare-setup").click();
             await mode("synthesis").click();
-            await answers
-                .filter({ hasText: "signal-552" })
-                .getByRole("checkbox")
-                .click();
+            await page.locator('[data-comparison-forward="' + peerAnswer + '"]').click();
             await target(user.modelId).click();
             expect(await action(page, "comparison-send").isEnabled()).toBe(true);
             expect(await action(page, "comparison-send").getAttribute("data-agent-confirm")).toBeTruthy();
-            await mode("local").click();
-            const branch = () => harness.app.store.nativeTransaction((db) => db.prepare(
-                `SELECT c.active_leaf_message_id, c.branch_revision, c.updated_at, ctx.summary_json
-                   FROM ai_conversations c LEFT JOIN ai_conversation_contexts ctx ON ctx.conversation_id=c.id
-                  WHERE c.id=?`,
-            ).get(user.conversationId));
-            const before = await branch();
-            await choice
-                .locator('[data-ask-action="comparison-continue"]')
-                .click();
+            await action(page, "comparison-send").scrollIntoViewIfNeeded();
+            if (!peer) await shot(page, "compare-forwarding");
+            await mode("review").click();
+            expect(await action(page, "comparison-send").isDisabled()).toBe(true);
+            await action(page, "compare-read").click();
+            await choice.locator('[data-ask-action="compare-continue"]').click();
             await page.locator('[data-answer-id="' + parent + '"]').waitFor();
+            await page.locator('[data-ask-reading-leaf="' + parent + '"]').waitFor();
+            await expect.poll(() => input(page).evaluate((el) => el === document.activeElement)).toBe(true);
             expect(first.chatBodies).toHaveLength(1);
             expect(second.chatBodies).toHaveLength(1);
             expect(await branch()).toEqual(before);
-            await send(page, "follow-candidate-961");
+            expect(resources).toEqual([]);
+            expect(requests).toEqual([]);
+            await input(page).fill(text);
+            if (!peer) {
+                await selectSurvey(page, source);
+                await shot(page, "compare-survey-preview");
+                await closeContext(page);
+                expect(await page.locator("[data-ask-range-summary]").innerText()).toContain(identitySample.source);
+                expect(await branch()).toEqual(before);
+                expect(requests.every((r) => r.url().endsWith(previewUrl))).toBe(true);
+                await shot(page, "compare-current-branch");
+            }
+            const already = requests.length;
+            await action(page, "send").click();
+            await expect.poll(() => requests.some((r) => r.url().endsWith(chatUrl))).toBe(true);
+            const flow = requests.slice(already);
+            expect(flow.map((r) => new URL(r.url()).pathname)).toEqual([previewUrl, conversationUrl, previewUrl, chatUrl]);
+            expect(flow[0].postDataJSON()).toMatchObject({ message: text, parentMessageId: parent,
+                expectedBranchRevision: before.branch_revision, expectedRevision: before.revision,
+                expectedActiveLeafMessageId: before.active_leaf_message_id, spaceId: space.id });
+            expect(flow[1].postDataJSON()).toEqual({ activeLeafMessageId: parent, expectedBranchRevision: before.branch_revision, expectedRevision: before.revision });
+            const planned = await previewResult(flow[0]);
+            if (!peer) expect(await previewResult(requests[already - 1])).toEqual(planned);
+            const actual = await previewResult(flow[2]);
+            expect(planned).toEqual(actual);
+            expect(actual.summary).not.toBe(true);
+            expect(actual.problems).toEqual([]);
+            if (!peer) expect(actual.references).toContainEqual(expect.objectContaining({ id: source.sourceId, versionId: source.versionId }));
+            expect(flow[3].postDataJSON()).toMatchObject({ ...flow[2].postDataJSON(), previewId: actual.previewId,
+                message: text, expectedActiveLeafMessageId: parent, parentMessageId: parent,
+                expectedBranchRevision: Number(before.branch_revision) + 1, expectedRevision: before.revision });
             expect(await action(page, "approve-cost").count()).toBe(0);
-            await expect
-                .poll(() => chosen.chatBodies.filter((r) => r.stream).length)
-                .toBe(2);
-            const sent = JSON.stringify(
-                chosen.chatBodies.filter((r) => r.stream)[1].messages,
-            );
+            await expect.poll(() => chosen.chatBodies.filter((r) => r.stream).length).toBe(2);
+            const sent = JSON.stringify(chosen.chatBodies.filter((r) => r.stream)[1].messages);
             expect(sent).toContain(selectedText);
-            expect(sent).toContain("follow-candidate-961");
+            expect(sent).toContain(text);
+            expect(sent).not.toContain(summary);
             expect(sent).not.toContain(rejectedText);
+            if (!peer) expect(sent).toContain(material);
             expect(other.chatBodies).toHaveLength(1);
+            if (!peer) await page.locator("[data-answer-id]").filter({ hasText: fixture.firstWords + reply }).waitFor();
+            const after = await branch();
+            expect(after.summary_json).toBeNull();
+            expect(resources).toEqual([]);
+            await interactionRecord("C-" + selected, {
+                passiveResources: resources, activated: peer ? [] : [controlledLink], readingTop,
+                bodyChecks: [planned, actual].map(({ previewId, recipient, model, summary, expectedCalls, problems }) =>
+                    ({ previewId, recipient, model, summary, expectedCalls, problems })),
+                before, after, flow: flow.map((request) => ({ endpoint: new URL(request.url()).pathname, ...request.postDataJSON() })),
+                calls: [first.chatBodies.length, second.chatBodies.length],
+            });
             await expect
                 .poll(() =>
                     harness.app.store.nativeTransaction(
@@ -1092,6 +1383,416 @@ test.each(["first", "Peer"])("跨服务商并行回答，拒绝综合不外发�
     );
 });
 
+test("非活动分支直接发送在切换后断网，恢复的原稿必须重新核对", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "scope_direct_retry");
+    await seedReading(harness, user);
+    const { page } = await harness.newPage(options);
+    const target = "coast-alternative";
+    const text = "Which earlier readings should we keep?";
+    await page.goto(harness.origin + "/ask/" + user.conversationId);
+    await compareAt(page);
+    await page.locator('[data-comparison-answer="' + target + '"] [data-ask-action="compare-continue"]').click();
+    await page.locator('[data-ask-reading-leaf="' + target + '"]').waitFor();
+    await input(page).fill(text);
+    const checks: Request[] = [];
+    const streams: Request[] = [];
+    let switches = 0;
+    page.on("request", request => {
+        const path = new URL(request.url()).pathname;
+        if (path === "/api/ai/context/preview") checks.push(request);
+        if (path === "/api/ai/chat/stream") streams.push(request);
+        if (path === "/api/ai/conversations/" + user.conversationId && request.method() === "PATCH") switches++;
+    });
+    await page.route("**/api/ai/chat/stream", route => route.abort("connectionreset"), { times: 1 });
+    await action(page, "send").click();
+    await action(page, "recheck-scope").waitFor();
+    await expect.poll(() => input(page).inputValue()).toBe(text);
+    expect(await action(page, "send").isDisabled()).toBe(true);
+    expect(switches).toBe(1);
+    expect(checks).toHaveLength(2);
+    expect(streams).toHaveLength(1);
+    expect(streams[0].postDataJSON()).toMatchObject({ previewId: (await previewResult(checks[1])).previewId, parentMessageId: target });
+    expect(fake.chatBodies.filter(b => b.stream)).toHaveLength(0);
+    await action(page, "recheck-scope").click();
+    await dialog(page).locator('[data-ask-preview="ready"]').waitFor();
+    const verified = await previewResult(checks.at(-1)!);
+    await closeContext(page);
+    await action(page, "send").click();
+    await page.locator("[data-answer-id]").filter({ hasText: reply }).waitFor();
+    expect(switches).toBe(1);
+    expect(streams).toHaveLength(2);
+    expect(streams[1].postDataJSON()).toMatchObject({ previewId: verified.previewId, parentMessageId: target, message: text });
+    expect(fake.chatBodies.filter(b => b.stream)).toHaveLength(1);
+    await interactionRecord("C-direct-retry", { switches, previews: checks.length, attempts: streams.length, upstream: 1 });
+});
+
+test.each(["active", "switch", "retry", "revisit", "restore"])("已核对整段对话后另一窗口追加内容，派发前须重新核对（%s）", async scenario => {
+    const switching = scenario === "switch";
+    const interrupted = scenario === "retry" || scenario === "revisit" || scenario === "restore";
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "ai_live_reference");
+    await seedReading(harness, user);
+    const linked = "coast-previous";
+    await harness.app.store.nativeTransaction(db => {
+        db.prepare("INSERT INTO ai_messages(id,conversation_id,role,content,created_at) VALUES (?,?,?,?,?)")
+            .run("past-note", linked, "user", "survey-approved-583", Date.now() - 80_000);
+        db.prepare("UPDATE ai_conversations SET active_leaf_message_id=? WHERE id=?").run("past-note", linked);
+    });
+    const { page } = await harness.newPage(options);
+    const peer = await harness.newPage(options);
+    const path = "/api/ai/conversations/" + user.conversationId;
+    const sent: string[] = [];
+    const checks: Request[] = [];
+    page.on("request", req => {
+        const url = new URL(req.url()).pathname;
+        if (url === "/api/ai/context/preview") checks.push(req);
+        if (url === path && req.method() === "PATCH" || url === "/api/ai/chat/stream") sent.push(url);
+    });
+    const text = "Use the previous coastal observations";
+    await page.goto(harness.origin + "/ask/" + user.conversationId);
+    if (switching) {
+        await compareAt(page);
+        await page.locator('[data-comparison-answer="coast-alternative"] [data-ask-action="compare-continue"]').click();
+        await page.locator('[data-ask-reading-leaf="coast-alternative"]').waitFor();
+    }
+    await input(page).fill(text);
+    const attachment = page.locator(".ask-composer__attachment-chip").filter({ hasText: "scope-test-611.txt" });
+    const files = [{ name: "scope-test-611.txt", data: "approved-reader-772" }];
+    const restoring = Promise.withResolvers<void>();
+    const finishRestore = Promise.withResolvers<void>();
+    if (interrupted) {
+        if (scenario === "restore") files.push({ name: "scope-tail-612.txt", data: "approved-reader-773" });
+        await action(page, "add").click();
+        const chooser = page.waitForEvent("filechooser");
+        await action(page, "attach").click();
+        await (await chooser).setFiles(files.map(({ name, data }) => ({ name, mimeType: "text/plain", buffer: Buffer.from(data) })));
+        await attachment.waitFor();
+        if (scenario === "restore") {
+            await page.locator(".ask-composer__attachment-chip").filter({ hasText: files[1].name }).waitFor();
+            // Hold the second real FileReader only on automatic restoration, never on selection.
+            await page.exposeFunction("holdRestoredFile", () => {
+                restoring.resolve();
+                return finishRestore.promise;
+            });
+            await page.evaluate(name => {
+                const read = FileReader.prototype.readAsArrayBuffer;
+                FileReader.prototype.readAsArrayBuffer = function (file) {
+                    if (!(file instanceof File) || file.name !== name) return read.call(this, file);
+                    FileReader.prototype.readAsArrayBuffer = read;
+                    const gate = globalThis as typeof globalThis & { holdRestoredFile(): Promise<void> };
+                    void gate.holdRestoredFile().then(() => read.call(this, file));
+                };
+            }, files[1].name);
+        }
+    }
+    await openContext(page);
+    await action(page, "context-add").click();
+    await action(page, "history-references").click();
+    await page.locator('[data-ask-history-reference="' + linked + '"]').click();
+    await dialog(page).locator('[data-ask-preview="ready"] [data-ask-context-entry="' + linked + '"]').waitFor();
+    const reviewed = await previewResult(checks.at(-1)!);
+    await closeContext(page);
+    if (interrupted) {
+        const pending = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        await page.route("**/api/ai/context/preview", async route => {
+            pending.resolve();
+            await release.promise;
+            if (scenario === "retry") await route.abort("connectionreset");
+            else await route.continue();
+        }, { times: 1 });
+        await action(page, "send").click();
+        await pending.promise;
+        try {
+            if (scenario === "revisit" || scenario === "restore") {
+                const refresh = page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === "GET");
+                await page.locator('[data-ask-conversation="' + user.conversationId + '"][aria-current="page"]').click();
+                expect((await refresh).ok()).toBe(true);
+            }
+            await settlePresentation(page);
+        } finally {
+            release.resolve();
+        }
+        await action(page, "recheck-scope").waitFor();
+        await attachment.waitFor();
+        expect(await input(page).inputValue()).toBe(text);
+        expect(sent).toEqual([]);
+    }
+    const checkCount = checks.length;
+    try {
+        if (scenario === "restore") {
+            await restoring.promise;
+            await action(page, "recheck-scope").click();
+            await dialog(page).locator('[data-ask-preview] [role="status"]').first().waitFor();
+            expect(await action(page, "context-recheck").isDisabled()).toBe(true);
+        }
+        await peer.page.goto(harness.origin + "/ask/" + linked);
+        await send(peer.page, "unreviewed-update-173");
+        await peer.page.locator("[data-answer-id]").filter({ hasText: reply }).waitFor();
+        await action(peer.page, "stop").waitFor({ state: "hidden" });
+        await page.bringToFront();
+        if (scenario === "restore") {
+            expect(checks).toHaveLength(checkCount);
+            expect(await action(page, "send").isDisabled()).toBe(true);
+            expect(await dialog(page).locator('[data-ask-preview="ready"]').count()).toBe(0);
+        }
+    } finally {
+        finishRestore.resolve();
+    }
+    if (interrupted) {
+        if (scenario !== "restore") {
+            expect(await action(page, "send").isDisabled()).toBe(true);
+            await action(page, "recheck-scope").click();
+        }
+        await dialog(page).locator('[data-ask-preview="ready"] [data-ask-context-entry="' + linked + '"]').waitFor();
+        expect(checks.at(-1)!.postDataJSON()).toMatchObject({
+            message: text, attachments: files,
+        });
+        await closeContext(page);
+    } else {
+        await action(page, "send").click();
+        await action(page, "recheck-scope").waitFor();
+    }
+    const current = await previewResult(checks.at(-1)!);
+    expect(current.previewId).not.toBe(reviewed.previewId);
+    expect(await input(page).inputValue()).toBe(text);
+    expect(await action(page, "send").isDisabled()).toBe(!interrupted);
+    expect(sent).toEqual([]);
+    expect(fake.chatBodies.filter(b => b.stream)).toHaveLength(1);
+    await shot(page, "range-live-" + scenario);
+    await interactionRecord("C-live-" + scenario, {
+        reviewed: reviewed.previewId, actual: current.previewId, writes: sent, retained: text,
+    });
+});
+
+test.each(["summary-sse", "follow", "history", "space-refresh"])("核对后的外部变更必须在清空旧摘要前拦截（%s）", async scenario => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "ai_dynamic_scope");
+    await seedReading(harness, user);
+    const spaces = new AiSpaceService(harness.app.store);
+    const space = await spaces.create(user.id, { name: "Coast survey" });
+    if (scenario === "history") await spaces.update(user.id, space.id, space.revision, { historySearch: true });
+    const path = "/api/ai/conversations/" + user.conversationId;
+    const peer = await harness.newPage(options);
+    await peer.page.goto(harness.origin);
+    const doc = scenario === "follow" ? await apiRequest<DocumentDto>(peer.page, "/api/documents", "POST", {
+        title: "Reference 824", body: "approved-reading-041",
+    }) : undefined;
+    const linked = "coast-previous";
+    const state = () => harness.app.store.nativeTransaction(db => db.prepare(
+        "SELECT active_leaf_message_id, revision, branch_revision FROM ai_conversations WHERE id=?",
+    ).get(user.conversationId)!);
+    const initial = await state();
+    await harness.app.store.nativeTransaction(db => {
+        db.prepare("UPDATE ai_conversations SET space_id=? WHERE id IN (?,?)").run(space.id, user.conversationId, linked);
+        if (scenario === "space-refresh") {
+            db.prepare("INSERT INTO ai_messages(id,conversation_id,role,content,created_at) VALUES (?,?,?,?,?)")
+                .run("coast-pin", linked, "user", "initial sample", Date.now() - 80_000);
+            db.prepare("UPDATE ai_conversations SET active_leaf_message_id=? WHERE id=?").run("coast-pin", linked);
+        }
+        saveBackground(db, user.id, user.conversationId, {
+            expectedRevision: Number(initial.revision), expectedBranchRevision: Number(initial.branch_revision),
+            references: doc ? [{ type: "document", id: doc.id, policy: "follow" }]
+                : scenario === "space-refresh" ? [{ type: "conversation", id: linked, policy: "follow" }] : [],
+            summary: { text: "original-stage-542", throughId: user.assistantMessageId },
+        }, Date.now());
+    });
+    const before = await state();
+    const { page } = await harness.newPage(options);
+    const writes: string[] = [];
+    const checks: Request[] = [];
+    page.on("request", req => {
+        const pathname = new URL(req.url()).pathname;
+        if (pathname === "/api/ai/context/preview") checks.push(req);
+        if (pathname === path && req.method() === "PATCH" || pathname === "/api/ai/chat/stream") writes.push(pathname);
+    });
+    await page.goto(harness.origin + "/ask/" + user.conversationId);
+    await compareAt(page);
+    await page.locator('[data-comparison-answer="coast-alternative"] [data-ask-action="compare-continue"]').click();
+    await page.locator('[data-ask-reading-leaf="coast-alternative"]').waitFor();
+    const question = "northsignal55034";
+    await input(page).fill(question);
+    await openContext(page);
+    await dialog(page).locator('[data-ask-preview="ready"]').waitFor();
+    const planned = await previewResult(checks.at(-1)!);
+    expect(planned.historyIds).toEqual([]);
+    await closeContext(page);
+    const count = checks.length;
+    if (scenario === "summary-sse") {
+        const pushed = page.waitForResponse(async r => new URL(r.url()).pathname === path && r.request().method() === "GET" &&
+            (await r.json()).data?.conversation?.revision === Number(before.revision) + 1);
+        await apiRequest(peer.page, path + "/context", "PATCH", {
+            expectedRevision: before.revision, expectedBranchRevision: before.branch_revision,
+            summary: { text: "updated-by-peer-956", throughId: user.assistantMessageId },
+        });
+        await pushed;
+    } else if (doc) {
+        expect(planned.references).toContainEqual(expect.objectContaining({ id: doc.id, version: doc.version }));
+        await apiRequest(peer.page, "/api/documents/" + doc.id, "PATCH", {
+            version: doc.version, body: "unreviewed-reading-373", origin: "manual",
+        });
+    } else {
+        if (scenario === "space-refresh") {
+            expect(planned.references).toContainEqual(expect.objectContaining({ id: linked }));
+            const loaded = page.waitForResponse(r => new URL(r.url()).pathname === "/api/ai/spaces" && r.ok());
+            await surveySource(peer.page, space.id, "independent observation 644");
+            await loaded;
+        }
+        await peer.page.goto(harness.origin + "/ask/" + linked);
+        await send(peer.page, question + " fresh report");
+        await peer.page.locator("[data-answer-id]").filter({ hasText: reply }).waitFor();
+        await action(peer.page, "stop").waitFor({ state: "hidden" });
+    }
+    await page.bringToFront();
+    await settlePresentation(page);
+    await action(page, "send").click();
+    await action(page, "recheck-scope").waitFor();
+    expect(await input(page).inputValue()).toBe(question);
+    expect(writes).toEqual([]);
+    const after = await state();
+    expect(after.active_leaf_message_id).toBe(before.active_leaf_message_id);
+    expect(after.branch_revision).toBe(before.branch_revision);
+    // Invalidated summaries are redacted on read, not erased from storage.
+    const saved = await apiRequest<{ summary: { text: string; valid: boolean } }>(peer.page, path + "/context");
+    const stored = await harness.app.store.nativeTransaction(db => db.prepare(
+        "SELECT json_extract(summary_json, '$.text') AS body FROM ai_conversation_contexts WHERE conversation_id=?",
+    ).get(user.conversationId)!.body);
+    expect(stored).toBe(scenario === "summary-sse" ? "updated-by-peer-956" : "original-stage-542");
+    if (doc || scenario === "space-refresh") expect(saved.summary).toMatchObject({ text: "", valid: false });
+    else expect(saved.summary.text).toBe(stored);
+    let changed: ContextPreview | undefined;
+    if (scenario !== "summary-sse") {
+        expect(checks.length).toBe(count + 1);
+        changed = await previewResult(checks.at(-1)!);
+        expect(changed.previewId).not.toBe(planned.previewId);
+        if (scenario === "history") expect(changed.historyIds.length).toBeGreaterThan(0);
+        if (doc) expect(changed.references).toContainEqual(expect.objectContaining({ id: doc.id, version: doc.version + 1 }));
+    }
+    await interactionRecord("C-review-" + scenario, {
+        before, after, writes, expected: planned.previewId, actual: changed?.previewId, stored, visible: saved.summary.valid,
+    });
+});
+
+test.each(["source", "concurrent", "recipient", "recheck", "summary"])("版本冲突不派发，核对保留的问题与实际分支（%s）", async (scenario) => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "scope_" + scenario);
+    await seedReading(harness, user);
+    const space = await new AiSpaceService(harness.app.store).create(user.id, { name: "North coast" });
+    const target = "coast-alternative";
+    const other = "coast-third";
+    await harness.app.store.nativeTransaction((db) => {
+        db.prepare("UPDATE ai_conversations SET space_id=? WHERE id=?").run(space.id, user.conversationId);
+        db.prepare(`INSERT INTO ai_messages(id,conversation_id,parent_message_id,role,content,provider_id,model_id,created_at)
+            SELECT ?,conversation_id,parent_message_id,role,?,provider_id,model_id,created_at+1 FROM ai_messages WHERE id=?`)
+            .run(other, "third observation", target);
+    });
+    const { page } = await harness.newPage(options);
+    const url = "/api/ai/conversations/" + user.conversationId;
+    const branch = () => harness.app.store.nativeTransaction((db) => db.prepare(
+        "SELECT active_leaf_message_id AS leaf, branch_revision AS revision FROM ai_conversations WHERE id=?",
+    ).get(user.conversationId)!);
+    const before = await branch();
+    await page.goto(harness.origin + "/ask/" + user.conversationId);
+    const oldText = "survey 013: first version 3829";
+    const newText = "survey 013: revised 8527";
+    const source = scenario === "source" ? await surveySource(page, space.id, oldText) : undefined;
+    await compareAt(page);
+    await page.locator('[data-comparison-answer="' + target + '"] [data-ask-action="compare-continue"]').click();
+    await page.locator('[data-ask-reading-leaf="' + target + '"]').waitFor();
+    const text = "survey 013, what needs to change?";
+    await input(page).fill(text);
+    if (source) await selectSurvey(page, source);
+    else await openContext(page);
+    await dialog(page).locator('[data-ask-preview="ready"]').waitFor();
+    await closeContext(page);
+    expect(await branch()).toEqual(before);
+    let writes = 0;
+    const sent: Request[] = [];
+    page.on("request", (r) => {
+        if (r.url().endsWith("/api/ai/chat/stream")) sent.push(r);
+    });
+    await page.route("**" + url, async (route) => {
+        if (route.request().method() !== "PATCH") return route.continue();
+        writes++;
+        if (scenario === "summary") {
+            await harness.app.store.nativeTransaction(db => {
+                const current = db.prepare("SELECT revision, branch_revision FROM ai_conversations WHERE id=?").get(user.conversationId)!;
+                saveBackground(db, user.id, user.conversationId, {
+                    expectedRevision: Number(current.revision), expectedBranchRevision: Number(current.branch_revision),
+                    summary: { text: "peer-stage-071", throughId: user.assistantMessageId },
+                }, Date.now());
+            });
+        }
+        if (scenario === "concurrent") {
+            const result = await page.request.patch(harness.origin + url, {
+                headers: { Origin: harness.origin },
+                data: { expectedBranchRevision: before.revision, activeLeafMessageId: other },
+            });
+            expect(result.status()).toBe(200);
+        }
+        await route.continue();
+    });
+    if (source) {
+        const current = await surveySource(page, space.id, newText, source);
+        await action(page, "recheck-references").waitFor();
+        expect(await action(page, "send").isDisabled()).toBe(true);
+        expect(await branch()).toEqual(before);
+        expect(sent).toEqual([]);
+        await shot(page, "range-version-conflict");
+        await action(page, "recheck-references").click();
+        await page.locator('[data-ask-update-version="' + source.sourceId + '"]').click();
+        await dialog(page).locator('[data-ask-preview="ready"] [data-ask-context-entry="' + source.sourceId + '"]').waitFor();
+        await shot(page, "range-version-updated");
+        await closeContext(page);
+        expect(await input(page).inputValue()).toBe(text);
+        await action(page, "send").click();
+        await expect.poll(() => fake.chatBodies.filter((body) => body.stream).length).toBe(1);
+        expect(writes).toBe(1);
+        expect(sent).toHaveLength(1);
+        expect(sent[0].postDataJSON().context.sources).toEqual([current]);
+        const message = JSON.stringify(fake.chatBodies.find((body) => body.stream)!.messages);
+        expect(message).toContain(newText);
+        expect(message).not.toContain(oldText);
+        await interactionRecord("C-source", { source, current, writes, calls: sent.length });
+        return;
+    }
+    await page.route("**/api/ai/context/preview", async (route) => {
+        if (route.request().postDataJSON().expectedActiveLeafMessageId === target) {
+            if (scenario === "recipient") await harness.app.store.nativeTransaction((db) => {
+                db.prepare("UPDATE ai_providers SET name=? WHERE id=?").run("Renamed endpoint", user.providerId);
+            });
+            if (scenario === "recheck") return route.fulfill({ status: 409, json: { code: 409, message: "范围已变化" } });
+        }
+        await route.continue();
+    });
+    await action(page, "send").click();
+    await action(page, "recheck-scope").waitFor();
+    await expect.poll(() => input(page).inputValue()).toBe(text);
+    expect(await action(page, "send").isDisabled()).toBe(true);
+    const after = await branch();
+    if (scenario === "summary") {
+        expect(after).toEqual(before);
+        const retained = await harness.app.store.nativeTransaction(db =>
+            db.prepare("SELECT summary_json FROM ai_conversation_contexts WHERE conversation_id=?").get(user.conversationId)!.summary_json);
+        expect(retained).toContain("peer-stage-071");
+    } else expect(after).toEqual({ revision: Number(before.revision) + 1, leaf: scenario === "concurrent" ? other : target });
+    expect(await page.locator("[data-ask-reading-leaf]").count()).toBe(scenario === "concurrent" || scenario === "summary" ? 1 : 0);
+    expect(writes).toBe(1);
+    expect(fake.chatBodies).toEqual([]);
+    expect(sent).toEqual([]);
+    await shot(page, "range-" + scenario);
+    await interactionRecord("C-" + scenario, { before, after, writes, calls: sent.length, retained: await input(page).inputValue() });
+});
+
 test("本地资料研究只用选定版本，切走不关闭会话，报告自动落盘且可展开", async () => {
     using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", {
         keepExisting: true,
@@ -1099,8 +1800,11 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
     const claim = "arrival confirmed";
     const material = "Train A77 arrives at 09:30.";
     const gate = Promise.withResolvers<void>();
+    const researchModel = "gpt-4o";
+    await using chat = await startFakeAiProvider(fixture);
     await using fake = await startFakeAiProvider({
-        ...fixture,
+        modelId: researchModel,
+        apiRoot: identitySample.path,
         onChat: () => gate.promise,
         titleReply: JSON.stringify({
             analysis: [{ text: claim, refs: ["S1"] }],
@@ -1109,12 +1813,24 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
         }),
     });
     await using harness = await openE2eHarness();
-    const { user, options } = await setup(
-        harness,
-        fake.origin,
-        "ai_research_choice",
-    );
-    const { page } = await harness.newPage(options);
+    const { user, options } = await setup(harness, chat.origin, "ai_research_choice");
+    // Make the current branch tall enough to scroll away from the newest message.
+    await harness.app.store.nativeTransaction(db => db.prepare("UPDATE ai_messages SET content=? WHERE id=?")
+        .run(readSample.long, user.assistantMessageId));
+    const { page } = await harness.newPage({ ...options, viewport: { width: 640, height: 375 } });
+    const configured = await configureResearch(page, harness.origin, fake.origin + identitySample.path, researchModel);
+    expect(fake.chatBodies).toEqual([]);
+    await page.setViewportSize(viewport);
+    let researchId = "";
+    const controls: { paused: boolean; revision: number; scope?: unknown }[] = [];
+    const dispatches: { payload: { modelPk: string; sources: SourceSelection[]; web: boolean; pages: string[] } }[] = [];
+    const steps: { plan?: unknown; pause?: unknown; stop?: unknown; report?: unknown; open?: unknown } = {};
+    page.on("request", (req) => {
+        const path = new URL(req.url()).pathname;
+        if (req.method() !== "POST") return;
+        if (path.startsWith("/api/ai/research/") && path.endsWith("/control")) controls.push(req.postDataJSON());
+        if (path === "/api/ai/tasks" && req.postDataJSON().kind === "research") dispatches.push(req.postDataJSON());
+    });
     const space = await new AiSpaceService(harness.app.store).create(user.id, {
         name: "Timetable",
     });
@@ -1148,6 +1864,9 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
         async () => {
             await action(page, "settings").click();
             await action(page, "research").click();
+            const model = page.locator('[data-ask-field="research-model"]');
+            await model.click();
+            await page.getByRole("option").filter({ hasText: identitySample.provider }).click();
             await plan.fill("Train");
             await page
                 .locator('[data-ask-source="' + version + '"]')
@@ -1160,6 +1879,11 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
             );
             expect(fake.chatBodies).toHaveLength(0);
             await plan.fill("Train A77");
+            await page.setViewportSize({ width: 640, height: 375 });
+            const form = await checkResearchFooter(page, "research-plan-short");
+            expect(form.button.disabled).toBe(false);
+            steps.plan = form;
+            await page.setViewportSize(viewport);
             const closures: string[] = [];
             const cancellations: string[] = [];
             page.on("request", (request) => {
@@ -1169,23 +1893,58 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
                     request.postDataJSON().closed) closures.push(request.url());
             });
             try {
+                const created = page.waitForResponse(r => r.request().method() === "POST" &&
+                    new URL(r.url()).pathname === "/api/ai/tasks" && r.request().postDataJSON().kind === "research");
                 await action(page, "research-submit").click();
+                researchId = (await (await created).json()).data.taskId;
+                expect(researchId).toBeTruthy();
                 await expect.poll(() => fake.chatBodies.length).toBe(1);
+                expect(dispatches).toHaveLength(1);
+                expect(dispatches[0].payload).toMatchObject({ modelPk: configured.modelPk,
+                    sources: [{ versionId: version }], web: false, pages: [] });
                 await page.keyboard.press("Escape");
                 await dialog(page).waitFor({ state: "hidden" });
-                await page.locator(".research-progress").waitFor();
-                await action(page, "stop").click();
+                const progress = page.locator('[data-research-progress="' + researchId + '"]');
+                const control = (name: string) => progress.locator('[data-ask-action="research-' + name + '"]');
+                await control("pause").waitFor();
+                const root = page.locator('[data-ask-region="messages"]');
+                await expect.poll(() => root.evaluate(el => el.scrollTop)).toBeGreaterThan(100);
+                await root.hover();
+                await page.mouse.wheel(0, -8000);
+                await expect.poll(() => root.evaluate(el => el.scrollTop)).toBeLessThan(50);
+                steps.pause = await visibleAction(control("pause"));
+                steps.stop = await visibleAction(control("stop"));
+                expect(await action(page, "stop").count()).toBe(0);
+                await shot(page, "research-scrolled");
+                await control("pause").click();
+                await control("resume").waitFor();
+                const progressState = () => apiRequest<{ revision: number; evidenceCount: number; paused: boolean }>(
+                    page, "/api/ai/research/" + researchId + "?view=progress");
+                const paused = await progressState();
+                expect(paused).toMatchObject({ paused: true, evidenceCount: 1 });
+                await shot(page, "research-paused");
+                await control("resume").press("Enter");
+                await control("pause").waitFor();
+                expect(await progressState()).toMatchObject({ paused: false, revision: paused.revision + 1, evidenceCount: 1 });
+                expect(controls).toEqual([{ paused: true, revision: paused.revision - 1 }, { paused: false, revision: paused.revision }]);
+                await control("stop").click();
                 const confirmStop = page.getByRole("alertdialog");
                 await confirmStop.locator('[data-slot="alert-dialog-cancel"]').click();
                 await confirmStop.waitFor({ state: "hidden" });
-                await action(page, "stop").waitFor();
+                await control("stop").waitFor();
                 await action(page, "new").filter({ visible: true }).first().click();
                 await page.waitForURL(harness.origin + "/ask");
+                await progress.waitFor({ state: "hidden" });
                 await page.locator('[data-ask-conversation="' + user.conversationId + '"]').click();
-                await page.locator(".research-progress").waitFor();
+                await page.waitForURL(path);
+                await control("pause").waitFor();
                 expect(closures).toEqual([]);
-                await page.locator(".research-progress").getByRole("button").first().click();
+                expect(await progressState()).toMatchObject({ paused: false, evidenceCount: 1 });
+                await shot(page, "research-returned");
+                await visibleAction(control("details"));
+                await control("details").click();
                 await dialog(page).waitFor();
+                await dialog(page).locator('[data-research-status="running"]').waitFor();
             } finally {
                 gate.resolve();
             }
@@ -1195,10 +1954,25 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
             const sent = JSON.stringify(fake.chatBodies[0].messages);
             expect(sent).toContain(material);
             expect(sent).not.toContain("PRIVATE-X42");
-            const usage = await page.locator(".research-usage").innerText();
-            expect(usage).toContain("Mock Stable Provider");
+            const usage = await dialog(page).locator("[data-research-scope]").innerText();
+            expect(usage).toContain(identitySample.provider);
             expect(usage).not.toContain(user.providerId);
+            expect(await dialog(page).locator("[data-research-summary]").innerText()).toContain(claim);
+            expect(await dialog(page).locator("[data-research-gaps]").innerText()).toBeTruthy();
+            expect(await action(page, "research-usage").evaluate(el => el.parentElement?.hasAttribute("open"))).toBe(false);
+            steps.report = await visibleAction(action(page, "research-report"));
             await shot(page, "research-receipt");
+            await dialog(page).locator("[data-research-evidence] summary").first().click();
+            expect(await dialog(page).locator("[data-research-evidence]").innerText()).toContain(material);
+            await action(page, "research-report").click();
+            const report = dialog(page).locator('[data-research-report="' + researchId + '"]');
+            await report.waitFor();
+            expect(await report.innerText()).toContain(claim);
+            await action(page, "research-usage").click();
+            await action(page, "research-restart").scrollIntoViewIfNeeded();
+            await visibleAction(action(page, "research-restart"));
+            await shot(page, "research-report");
+            steps.open = await visibleAction(action(page, "research-save"));
         },
     );
     await runE2eStep(
@@ -1220,7 +1994,7 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
             expect(message_id).toBe(id);
             expect(content).toContain(claim);
             const open = action(page, "research-save");
-            expect(await open.innerText()).toBe("打开报告");
+            expect(task_id).toBe(researchId);
             await open.click();
             const card = page.locator('[data-ask-report="' + task_id + '"]');
             const body = card.locator('[data-answer-id="' + id + '"]').getByText(claim, { exact: false });
@@ -1235,9 +2009,199 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
             await page.reload();
             await expand();
             expect(await reports()).toEqual(saved);
+            await harness.app.store.nativeTransaction(db => redact(db, researchId));
+            await page.reload();
+            await expand();
+            expect((await page.request.get(harness.origin + "/api/ai/research/" + researchId)).status()).toBe(404);
+            await shot(page, "research-retained");
+            await send(page, "Which track? follow-558");
+            await expect.poll(() => chat.chatBodies.filter(b => b.stream).length).toBe(1);
+            const follow = JSON.stringify(chat.chatBodies.find(b => b.stream)!.messages);
+            expect(follow).toContain("follow-558");
+            expect(follow).not.toContain(claim);
+            expect(follow).not.toContain(material);
             expect(fake.chatBodies).toHaveLength(1);
+            await interactionRecord("D-research", { configured, researchId, controls, steps,
+                modelPk: dispatches[0].payload.modelPk, sources: dispatches[0].payload.sources,
+                researchCalls: fake.chatBodies.length, reportMessage: message_id, afterRedaction: await body.innerText() });
         },
     );
+});
+
+test.each([false, true])("停止回执丢失后按原任务核实，终态不残留过期错误（迟到 %s）", async late => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "ai_stop_receipt");
+    const { page } = await harness.newPage(options);
+    const release = fake.hold();
+    const dropped = Promise.withResolvers<void>();
+    try {
+        await page.goto(harness.origin + "/ask/" + user.conversationId);
+        const response = page.waitForResponse(r => new URL(r.url()).pathname === "/api/ai/chat/stream");
+        await send(page, "hold this stream");
+        const id = (await response).headers()["x-ai-task-id"];
+        expect(id).toBeTruthy();
+        const path = "/api/ai/tasks/" + id;
+        const cancel = path + "/cancel";
+        const issue = page.locator('[data-ask-notice="stop"]');
+        const calls: string[] = [];
+        const failure = page.waitForEvent("requestfailed", request => new URL(request.url()).pathname === cancel);
+        await page.route("**" + cancel, async route => {
+            calls.push(new URL(route.request().url()).pathname);
+            if (late) {
+                expect((await route.fetch()).ok()).toBe(true);
+                await dropped.promise;
+            }
+            await route.abort("connectionreset");
+        });
+        await action(page, "stop").click();
+        if (!late) {
+            await issue.waitFor();
+            await action(page, "verify-stop").click();
+            // A second client stops the task; only the requesting tab loses its receipt.
+            const peer = await page.request.post(harness.origin + cancel, { data: {}, headers: { Origin: harness.origin } });
+            expect(peer.ok()).toBe(true);
+        }
+        await expect.poll(() => apiRequest(page, path)).toMatchObject({ status: "cancelled" });
+        await action(page, "stop").waitFor({ state: "hidden" });
+        dropped.resolve();
+        await failure;
+        await settlePresentation(page);
+        await issue.waitFor({ state: "detached" });
+        expect(calls).toEqual([cancel]);
+        expect(await action(page, "verify-stop").count()).toBe(0);
+        await interactionRecord("stop-" + (late ? "late" : "verified"), { calls, id, unresolved: await issue.count() });
+    } finally {
+        dropped.resolve();
+        release();
+    }
+});
+
+test("同一长段落继续流式追加时，保留已上滚到的行而非段首", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    const paragraph = Array.from({ length: 88 }, (_, n) =>
+        "第" + (n + 1) + "号观测点：塔脚连接件表面有盐渍，沿环廊复测时应保留相同参考位置。",
+    ).join("");
+    const tail = "后续检查已完成。".repeat(70);
+    await using fake = await startFakeAiProvider({ ...fixture, firstWords: paragraph, lastWords: tail });
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "ai_text_anchor");
+    const { page } = await harness.newPage({ ...options, viewport: { width: 390, height: 844 } });
+    const release = fake.hold();
+    try {
+        await page.goto(harness.origin + "/ask/" + user.conversationId);
+        await send(page, "Inspect all 88 coastal observation points");
+        const viewport = page.locator('[data-ask-region="messages"]');
+        const body = viewport.locator("p").filter({ hasText: paragraph.slice(-45) });
+        await body.waitFor();
+        const line = () => body.evaluate((el, index) => {
+            const root = el.closest('[data-ask-region="messages"]')!;
+            const range = document.createRange();
+            range.setStart(el.firstChild!, index);
+            range.collapse(true);
+            const bounds = root.getBoundingClientRect();
+            return { top: range.getBoundingClientRect().top - bounds.top,
+                bottomGap: root.scrollHeight - root.clientHeight - root.scrollTop,
+                paragraphTop: el.getBoundingClientRect().top - bounds.top };
+        }, paragraph.indexOf("第43号"));
+        await settlePresentation(page);
+        await viewport.hover();
+        await page.mouse.wheel(0, (await line()).top - 90);
+        await expect.poll(async () => (await line()).top).toBeGreaterThan(0);
+        await settlePresentation(page);
+        const before = await line();
+        expect(before.top).toBeLessThan(180);
+        expect(before.paragraphTop).toBeLessThan(-500);
+        expect(before.bottomGap).toBeGreaterThan(500);
+        await shot(page, "read-same-paragraph-before");
+        release();
+        await body.filter({ hasText: tail }).waitFor();
+        await action(page, "stop").waitFor({ state: "hidden" });
+        await settlePresentation(page);
+        const after = await line();
+        expect(after.bottomGap).toBeGreaterThan(before.bottomGap);
+        expect(Math.abs(after.top - before.top), JSON.stringify({ before, after })).toBeLessThanOrEqual(2);
+        await shot(page, "read-same-paragraph-after");
+        await interactionRecord("E-same-paragraph", { before, after });
+    } finally {
+        release();
+    }
+});
+
+test("放大字体和缩短可用高度后，长代码流式增长保留阅读锚点并可复制 SVG 原文", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60"><rect width="120" height="60" fill="#189"/><path d="M1 42L20 13L36 42L53 8L76 42L90 21L119 42" stroke="#fff" fill="none"/></svg>';
+    const suffix = "survey-".repeat(40);
+    await using fake = await startFakeAiProvider({ ...fixture,
+        firstWords: "\x60\x60\x60js\nconst url = '",
+        lastWords: suffix + "';\n\x60\x60\x60\n\n\x60\x60\x60svg\n" + svg + "\n\x60\x60\x60\n\n" + readSample.short,
+    });
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "ai_stream_reading");
+    await seedReading(harness, user);
+    const { page, context } = await harness.newPage({ ...options, hasTouch: true, viewport: { width: 390, height: 844 } });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: harness.origin });
+    await enableImageTarget(harness, page, user.providerId, identitySample.imageId);
+    const cdp = await context.newCDPSession(page);
+    const release = fake.hold();
+    try {
+        await cdp.send("Page.setFontSizes", { fontSizes: { standard: 20, fixed: 18 } });
+        await page.goto(harness.origin + "/ask/" + user.conversationId);
+        const paragraph = page.locator('[data-answer-id="' + user.assistantMessageId + '"] p').first();
+        expect(await paragraph.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBe(17.5);
+        await action(page, "settings").tap();
+        await action(page, "image-create").tap();
+        const prompt = page.locator('[data-ask-field="image-prompt"]');
+        await prompt.fill(imageSample.prompt);
+        // A reduced viewport tests the layout, not OS-specific keyboard behavior.
+        await page.setViewportSize({ width: 390, height: 524 });
+        await settlePresentation(page);
+        expect(await prompt.evaluate(el => document.activeElement === el)).toBe(true);
+        await visibleAction(prompt);
+        expect((await visibleAction(action(page, "image-submit"))).disabled).toBe(false);
+        await shot(page, "large-type-short-input");
+        await page.keyboard.press("Escape");
+        await page.setViewportSize({ width: 390, height: 844 });
+        await send(page, "Draw the wind distribution as inline code");
+        const code = page.locator('[data-ask-overflow="code"]').filter({ hasText: "const url =" });
+        await code.waitFor();
+        await settlePresentation(page);
+        expect(await code.getAttribute("data-overflow-right")).toBeNull();
+        const title = page.locator('[data-answer-id="' + user.assistantMessageId + '"] h3').nth(2);
+        await title.scrollIntoViewIfNeeded();
+        const position = () => title.evaluate(el => el.getBoundingClientRect().top -
+            el.closest('[data-ask-region="messages"]')!.getBoundingClientRect().top);
+        await settlePresentation(page);
+        const before = await position();
+        await shot(page, "read-stream-initial");
+        release();
+        await code.locator("code").filter({ hasText: suffix }).waitFor();
+        await expect.poll(() => code.getAttribute("data-overflow-right")).toBe("true");
+        const svgMode = action(page, "svg-code");
+        await svgMode.waitFor();
+        await settlePresentation(page);
+        const after = await position();
+        expect(Math.abs(after - before)).toBeLessThanOrEqual(2);
+        await shot(page, "read-stream-finished");
+        await action(page, "jump-latest").tap();
+        await svgMode.tap();
+        const lastCode = page.locator('[data-ask-scroll="code"]').last();
+        expect((await lastCode.innerText()).trim()).toBe(svg);
+        await action(page, "wrap-code").last().tap();
+        await expect.poll(() => lastCode.getAttribute("data-wrap")).toBe("true");
+        expect(await lastCode.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+        await action(page, "copy-code").last().press("Enter");
+        await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(svg);
+        await shot(page, "read-svg-wrapped");
+        await action(page, "svg-preview").tap();
+        await page.locator('[data-answer-id] img[src^="blob:"]').evaluate((img: HTMLImageElement) => img.decode());
+        expect(fake.chatBodies.filter(b => b.stream)).toHaveLength(1);
+        await interactionRecord("E-stream", { before, after, copied: svg.length, overflow: await code.getAttribute("data-overflow-right") });
+    } finally {
+        release();
+        await cdp.detach();
+    }
 });
 
 test("会话地图跳到早期区段后，跳到最新跨过未载入区段且不更改续写位置", async () => {

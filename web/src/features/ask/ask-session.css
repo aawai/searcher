@@ -20,7 +20,12 @@
     row-gap: var(--space-1);
     overflow-wrap: anywhere;
     & > [data-slot="button"] {
-        flex: 0 0 auto;
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 100%;
+        height: auto;
+        white-space: normal;
+        overflow-wrap: anywhere;
         min-height: var(--control-compact-height);
         font-size: var(--font-metadata-size);
         padding-inline: var(--space-2);
@@ -35,8 +40,10 @@
     color: var(--foreground);
 }
 .ask-session-navigation {
-    flex: 0 0 auto;
-    max-height: 32%;
+    flex: 0 1 auto;
+    max-height: 24%;
+    min-height: 0;
+    overscroll-behavior: contain;
     overflow: auto;
     padding: var(--space-1) var(--space-4);
     border-block-end: 1px solid var(--border-subtle);
@@ -45,8 +52,17 @@
 }
 .ask-generation-status {
     display: flex;
+    & > * {
+        min-width: 0;
+        max-width: 100%;
+        white-space: normal;
+    }
     flex-wrap: wrap;
-    flex-shrink: 0;
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 24%;
+    overflow: auto;
+    overscroll-behavior: contain;
     align-items: center;
     gap: var(--space-1);
     overflow-wrap: anywhere;
@@ -87,6 +103,11 @@
         line-height: var(--font-metadata-line-height);
     }
 }
+.ask-workspace > :is(.ask-session-navigation, .ask-generation-status) :focus-visible,
+:is(.ask-advanced-tools, .ask-scope-status, .ask-tool-scope) :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+}
 .ask-excluded,
 [data-excluded="true"] .ask-user-actions::before {
     color: var(--muted);
@@ -95,48 +116,75 @@
 [data-excluded="true"] .ask-user-actions::before {
     content: "已排除";
 }
+.ask-branch-pager {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+.ask-assistant-footer,
 .ask-assistant-footer .ask-assistant-actions,
 .ask-user-actions {
     flex-wrap: wrap;
 }
-@media (pointer: coarse) {
-    /* Keep adjacent 44px hit areas separate even with narrow fallback glyphs. */
-    :is(.ask-assistant-actions, .ask-user-actions)
-        > [data-slot="button"].ask-action-icon-btn {
-        margin-inline: var(--space-1-5);
-        &::after {
-            inset-inline: calc((100% - var(--touch-hit-size)) / 2);
-        }
-    }
-    :is(.ask-session-navigation, .ask-generation-status) > [data-slot="button"] {
-        min-height: var(--row-min-height);
+:is(.ask-conversation-menu, .ask-reasoning-menu, .ask-model-menu, .ask-command-menu) {
+    min-width: min(12rem, var(--available-width, 100vw));
+    max-width: min(21rem, var(--available-width, 100vw), calc(100vw - var(--space-6)));
+    max-height: min(28rem, var(--available-height, 80dvh));
+    overflow: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+    & .menu-item:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: -2px;
     }
 }
-
 .ask-model-menu {
-    width: min(21rem, calc(100vw - var(--space-6)));
+    width: 21rem;
     max-height: min(65dvh, var(--available-height, 28rem));
-    overflow: auto;
-    overflow-wrap: anywhere;
     & .menu-item {
         height: auto;
         min-height: var(--control-height);
     }
 }
 .ask-command-menu {
-    min-width: 10rem;
+    min-width: min(10rem, var(--available-width, 100vw));
     max-height: min(40dvh, var(--available-height, 16rem));
-    overflow: auto;
     & [data-highlighted] {
         color: var(--foreground);
         background: var(--surface-hover);
     }
 }
+@media (pointer: coarse) {
+    .ask-assistant-footer .ask-assistant-actions {
+        gap: 0;
+    }
+    :is(.ask-session-navigation, .ask-generation-status, .ask-scope-status, .ask-advanced-tools, .ask-tool-scope, [data-ask-notice]) > [data-slot="button"],
+    :is(.ask-conversation-menu, .ask-reasoning-menu, .ask-model-menu, .ask-command-menu) .menu-item {
+        position: relative;
+        min-height: var(--row-min-height);
+        margin-block: calc((var(--touch-hit-size) - var(--row-min-height)) / 2);
+        &::after {
+            content: "";
+            position: absolute;
+            inset-block: min(0px, calc((100% - var(--touch-hit-size)) / 2));
+            inset-inline: 0;
+        }
+    }
+}
+.dialog-panel.ask-model-settings {
+    padding: var(--space-3);
+}
 .ask-model-settings > [data-slot="dialog-header"] {
     flex-shrink: 0;
+    margin-bottom: var(--space-2);
 }
 .ask-model-settings > .ai-settings-root {
     container: settings-panel / inline-size;
+    flex: 1 1 auto;
+    gap: var(--space-3);
+    overflow-wrap: anywhere;
+    & > * {
+        flex-shrink: 0;
+    }
     min-width: 0;
     min-height: 0;
     overflow: auto;
@@ -161,8 +209,25 @@
 .ask-composer-tools:empty {
     display: none;
 }
-.ask-composer-tools > .image-studio-card {
+.ask-image-only {
+    max-width: var(--layout-ask-composer-max);
     margin-inline: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
+    flex-wrap: wrap;
+}
+.ask-composer-tools:has(> .image-studio-card) {
+    flex-direction: column;
+    align-items: stretch;
+    flex-wrap: nowrap;
+    margin-block-end: 0;
+}
+.ask-composer-tools > [data-ask-notice="image"] {
+    overflow: auto;
+    max-height: min(6lh, 18cqh);
+    flex: none;
 }
 @container ask-composer (max-width: 46rem) {
     .ask-composer-surface .ask-composer__inline-tools {
@@ -172,27 +237,29 @@
         display: block;
     }
 }
-@container ask-composer (max-width: 27rem) {
-    .ask-composer__tools-right {
-        gap: 0;
-    }
-}
 @media (pointer: coarse) {
-    @container ask-composer (max-width: 22rem) {
+    @container ask-composer (max-width: 25rem) {
         .ask-composer-surface .ask-composer__toolbar {
             flex-wrap: wrap;
         }
         .ask-composer-surface .ask-composer__tools-right {
             flex-basis: 10rem;
+            row-gap: var(--space-2);
         }
     }
 }
 @container ask-composer (max-width: 19rem) {
     .ask-composer-surface .ask-composer__toolbar {
         padding-inline: 0;
-        column-gap: 0;
+        column-gap: var(--space-2);
     }
     .ask-composer-surface .model-trigger {
         padding-inline: var(--space-1);
+    }
+    .ask-composer__toolbar {
+        flex-wrap: wrap;
+    }
+    .ask-composer__tools-right {
+        flex-basis: 9rem;
     }
 }

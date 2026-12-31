@@ -72,7 +72,7 @@ export function AskNoModelsWorkspace({
                 ? createPortal(header, windowToolbar)
                 : header}
             <div className="ask-workspace__empty flex min-h-0 flex-1 flex-col items-center overflow-y-auto">
-                <div className="my-auto flex w-full min-w-0 max-w-2xl flex-col items-center gap-2 p-3">
+                <div className="ask-empty-models my-auto flex w-full min-w-0 max-w-2xl flex-col items-center gap-2 p-3">
                     <EmptyState
                         density={imageOnly ? "inline" : "default"}
                         illustration="empty-ask"
@@ -84,7 +84,7 @@ export function AskNoModelsWorkspace({
                         }
                         action={imageOnly ? undefined : primaryAction}
                     />
-                    <div className="w-full min-w-0">{children}</div>
+                    <div className="ask-empty-composer-wrap w-full min-w-0">{children}</div>
                     {imageOnly && settingsLink}
                 </div>
             </div>

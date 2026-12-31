@@ -194,7 +194,7 @@ test("关闭不请求，草稿变化废弃过时预览，未授权时不擅自�
                 );
                 await ctx.render(view("old"));
                 expect(calls).toEqual([]);
-                expect(ctx.mustQuery('[data-ask-action="context"]').getAttribute("aria-label")).toBe("高级上下文，发送范围");
+                expect(ctx.mustQuery('[data-ask-action="context"]').textContent).toBe("发送范围");
                 await ctx.actFlush(() =>
                     ctx.mustQuery('[data-ask-action="context"]').click(),
                 );
@@ -216,6 +216,10 @@ test("关闭不请求，草稿变化废弃过时预览，未授权时不擅自�
                 expect(ctx.document.body.textContent).toContain("Provider");
                 expect(ctx.document.body.textContent).not.toContain(preview.price);
                 expect(ctx.document.body.textContent).not.toContain("历史报价");
+                expect(ctx.document.body.textContent).not.toContain("当前配置不允许联网搜索");
+                await ctx.actFlush(() => ctx.mustQuery('[aria-label="回答范围"]').click());
+                const combined = [...ctx.document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.textContent?.includes("资料结合联网"));
+                await ctx.actFlush(() => combined!.click());
                 expect(ctx.document.body.textContent).toContain("当前配置不允许联网搜索");
                 await ctx.render(view("edited"));
                 await ctx.actFlush(() => {}, 210);
@@ -484,7 +488,7 @@ test("刷新核对保留手工摘要，分支变化要求重新核对", async ()
         );
         await render(5, "背景");
         await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="context"]').click());
-        const details = [...ctx.document.querySelectorAll("details")].find((d) => d.textContent?.includes("阶段摘要"))!;
+        const details = [...ctx.document.querySelectorAll("details")].find((d) => d.querySelector("summary")?.textContent?.startsWith("阶段摘要"))!;
         await ctx.actFlush(() => {
             details.open = true;
             details.dispatchEvent(new Event("toggle"));
@@ -501,7 +505,7 @@ test("刷新核对保留手工摘要，分支变化要求重新核对", async ()
             });
         }
         expect(details.querySelector<HTMLTextAreaElement>('textarea[aria-label="审阅阶段摘要"]')?.value).toBe("手工摘要");
-        await ctx.actFlush(() => [...ctx.document.querySelectorAll("button")].find((b) => b.textContent === "刷新核对")!.click());
+        await ctx.actFlush(() => [...ctx.document.querySelectorAll("button")].find((b) => b.textContent === "重新核对")!.click());
         expect(details.querySelector<HTMLTextAreaElement>('textarea[aria-label="审阅阶段摘要"]')?.value).toBe("手工摘要");
         await render(6);
         expect(details.textContent).toContain("请重新核对");
@@ -534,7 +538,7 @@ test("全文分析展示获准的调用总上限，普通预览保留估算语�
     }));
 
 
-test.each(["message", "conversation"] as const)("仅引用 %s 时可从高级上下文查看发送范围", (type) =>
+test.each(["message", "conversation"] as const)("仅引用 %s 时可从输入区直接核对发送范围", (type) =>
     withMounted(async (ctx) => {
         await ctx.render(
             <EscapeLayerProvider>
@@ -544,8 +548,8 @@ test.each(["message", "conversation"] as const)("仅引用 %s 时可从高级上
                     onOpenMessage={vi.fn()} onOpenDocument={vi.fn()} onCarry={vi.fn()} />
             </EscapeLayerProvider>,
         );
-        const trigger = ctx.mustQuery('button[aria-label="高级上下文，发送范围，已添加资料 1"]');
-        expect(trigger.textContent).toContain("高级上下文");
+        const trigger = ctx.mustQuery('[data-ask-action="context"]');
+        expect(trigger.textContent).toContain(type === "message" ? "消息" : "对话");
     }));
 
 test("主动选择结合联网即开启搜索并保留已选版本", () =>
@@ -572,7 +576,7 @@ test("主动选择结合联网即开启搜索并保留已选版本", () =>
         );
         const trigger = ctx.mustQuery('[data-ask-action="context"]');
         expect(trigger.textContent).toContain("严格引文");
-        expect(trigger.getAttribute("aria-label")).toBe("严格引文，发送范围，已添加资料 1");
+        expect(trigger.getAttribute("aria-label")).toContain("发送范围，已选择，严格引文");
         await ctx.actFlush(() => trigger.click());
         expect(ctx.query('[aria-label="搜索历史"]')).toBeNull();
         const choose = async () => {
@@ -588,3 +592,202 @@ test("主动选择结合联网即开启搜索并保留已选版本", () =>
         expect(change).toHaveBeenCalledWith({ mode: "combined", sources });
     })),
 );
+
+const common = {
+    conversation: null, messages: [], epoch: 0,
+    onOpenMessage: vi.fn(), onOpenDocument: vi.fn(), onCarry: vi.fn(),
+    onRefresh: vi.fn(), onChange: vi.fn(), onPreview: vi.fn(),
+};
+
+test("目标分支只预演真实修订，关面板保留完整清单，关闭期间更改请求才失效", async () => {
+    const publish = vi.fn();
+    const request = {
+        message: "沿分支提问", parentMessageId: "other", conversationId: conversation.id,
+        expectedActiveLeafMessageId: "a", expectedRevision: 3, expectedBranchRevision: 5,
+        attachments: [{ id: "f", type: "text" as const, mimeType: "text/plain", name: "附件", data: "一" }],
+    };
+    const calls: unknown[] = [];
+    await withMockFetch(async (url, init) => {
+        if (requestPath(url).endsWith("/context")) return okEnvelopeResponse({
+            revision: 3, references: [], summary: { valid: true, text: "旧摘要" },
+        });
+        calls.push(await new Response(init?.body).json());
+        return okEnvelopeResponse({ ...preview, summary: false });
+    }, () => withMounted(async (ctx) => {
+        const render = (open: boolean, data = "一", epoch = 0, spaceRevision?: number, revision = 3, detached = false, id = "f") => ctx.render(
+            <EscapeLayerProvider>
+                <ContextInspector {...common} conversation={{ ...conversation, revision }} onPreview={publish} open={open} epoch={epoch} detached={detached}
+                    request={{ ...request, expectedRevision: revision, context: { expectedSpaceRevision: spaceRevision },
+                        attachments: [{ ...request.attachments[0], id, data }] }} />
+            </EscapeLayerProvider>,
+        );
+        await render(true, "一", 0, 5);
+        await ctx.actFlush(() => {}, 210);
+        const overview = ctx.mustQuery('[data-ask-preview="ready"]');
+        expect(overview.textContent).toContain("清空原阶段摘要");
+        expect(overview.textContent).not.toContain("旧摘要");
+        expect(overview.textContent).toContain("同名");
+        expect(overview.textContent).toContain("附件");
+        const planned = { ...request, context: { expectedSpaceRevision: 5 } };
+        expect(calls).toEqual([planned]);
+        await render(false, "一", 0, 5);
+        await render(false, "", 0, 5, 3, true);
+        await render(false, "一", 1);
+        await render(false, "一", 1, 5);
+        await render(false, "一", 2, 5, 4, false, "restored");
+        expect(publish.mock.calls).toEqual([[{ ...preview, summary: false }]]);
+        await render(false, "二", 2, 5, 4, false, "restored");
+        expect(publish).toHaveBeenLastCalledWith(null);
+        expect(calls).toEqual([planned]);
+    }));
+});
+
+test("附件恢复中打开面板不核对半份草稿，恢复后只发布最终问题、附件和范围", async () => {
+    const publish = vi.fn();
+    const calls: unknown[] = [];
+    const file = { id: "1", type: "text" as const, mimeType: "text/plain", name: "一.txt", data: "一" };
+    const final = {
+        message: "修改后的问题", context: { background: "补充说明" },
+        attachments: [file, { ...file, id: "2", name: "二.txt", data: "二" }],
+    };
+    await withMockFetch(async (_, init) => {
+        calls.push(await new Response(init?.body).json());
+        return okEnvelopeResponse(preview);
+    }, () => withMounted(async (ctx) => {
+        const render = (detached: boolean) => ctx.render(<EscapeLayerProvider>
+            <ContextInspector {...common} open detached={detached} onPreview={publish}
+                request={detached ? { message: "原问题", attachments: [file] } : final} />
+        </EscapeLayerProvider>);
+        await render(true);
+        await ctx.actFlush(() => {}, 210);
+        expect(ctx.mustQuery('[data-ask-action="context-recheck"]').hasAttribute("disabled")).toBe(true);
+        expect(calls).toEqual([]);
+        expect(publish).not.toHaveBeenCalled();
+        await render(false);
+        await ctx.actFlush(() => {}, 210);
+        expect(calls).toEqual([final]);
+        expect(publish).toHaveBeenCalledExactlyOnceWith(preview);
+    }));
+});
+
+
+test.each([403, 404, 409])("预演失败 %i 交回发送守卫，关窗不解除拦截", async (code) => {
+    const guard = vi.fn();
+    const publish = vi.fn();
+    await withMockFetch(async () => Response.json({ status: false, message: "范围无法核实" }, { status: code }), () => withMounted(async (ctx) => {
+        const show = (open: boolean) => ctx.render(<EscapeLayerProvider>
+            <ContextInspector {...common} open={open} hideWhenEmpty request={{ message: "核对" }}
+                onPreview={publish} onReviewRequired={guard} />
+        </EscapeLayerProvider>);
+        await show(true);
+        await ctx.actFlush(() => {}, 210);
+        expect(ctx.mustQuery('[data-ask-preview="error"]').textContent).toContain("范围无法核实");
+        await show(false);
+        expect(guard).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("范围无法核实"));
+        expect(publish).toHaveBeenLastCalledWith(null);
+    }));
+});
+
+test("服务端问题交给发送守卫，不标记已核对；重新核对成功后清除告警", async () => {
+    const blocked = { ...preview, problems: ["空间禁止联网"] };
+    const publish = vi.fn();
+    let value = blocked;
+    await withMockFetch(async () => okEnvelopeResponse(value), () => withMounted(async (ctx) => {
+        await ctx.render(<EscapeLayerProvider>
+            <ContextInspector {...common} open onPreview={publish} request={{ message: "核对" }} />
+        </EscapeLayerProvider>);
+        await ctx.actFlush(() => {}, 210);
+        expect(ctx.mustQuery('[data-ask-preview="problem"] [role="alert"]').textContent).toContain("空间禁止联网");
+        expect(ctx.query('[data-ask-preview="ready"]')).toBeNull();
+        expect(publish).toHaveBeenLastCalledWith(blocked);
+        value = preview;
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="context-recheck"]').click());
+        expect(ctx.query('[data-ask-preview="ready"]')).toBeNull();
+        await ctx.actFlush(() => {}, 210);
+        expect(ctx.mustQuery('[data-ask-preview="ready"]').textContent).toContain("已核对");
+        expect(ctx.query('[role="alert"]')).toBeNull();
+        expect(publish).toHaveBeenLastCalledWith(preview);
+    }));
+});
+
+test("固定背景只读获准的标题和版本，逐键输入不重复读取，撤权后不再回显", async () => {
+    const calls: string[] = [];
+    const pin = { type: "document" as const, id: "d", version: 3, policy: "snapshot" as const };
+    let revoked = false;
+    await withMockFetch(async (url) => {
+        calls.push(requestPath(url));
+        if (requestPath(url).endsWith("/context"))
+            return okEnvelopeResponse({ revision: 3, references: [pin], summary: null });
+        if (revoked) return new Response(null, { status: 404 });
+        return okEnvelopeResponse([{ ...pin, title: "海岸调查" }]);
+    }, () => withMounted(async (ctx) => {
+        const render = (message: string, epoch = 0) => ctx.render(<EscapeLayerProvider>
+            <ContextInspector {...common} hideWhenEmpty epoch={epoch}
+                conversation={{ ...conversation, pinnedReferences: [{ type: "document", id: "d" }] }}
+                request={{ message }} />
+        </EscapeLayerProvider>);
+        await render("调");
+        await render("调查");
+        expect(ctx.mustQuery('[data-ask-context-pin-title="d"]').textContent).toContain("海岸调查 v3");
+        expect(calls).toEqual(["/api/ai/conversations/c-1/context", "/api/ai/context/references"]);
+        revoked = true;
+        await render("调查", 1);
+        expect(ctx.host.textContent).not.toContain("海岸调查");
+    }));
+});
+
+test("资料升级使用相同来源的获准版本，不误选同名资料", async () => {
+    const change = vi.fn();
+    const sources = [{ sourceId: "a", versionId: "old", revision: 1 }];
+    await withMockFetch(async (url) => {
+        expect(requestPath(url)).toBe("/api/ai/sources");
+        return okEnvelopeResponse(["b", "a"].map((sourceId) => ({
+            sourceId, versionId: sourceId + "-2", revision: 2, version: 2, title: "同名", current: true, available: true,
+        })));
+    }, () => withMounted(async (ctx) => {
+        await ctx.render(<EscapeLayerProvider>
+            <ContextInspector {...common} open onChange={change} referenceError="版本已变化"
+                request={{ message: "", context: { mode: "strict", sources } }} />
+        </EscapeLayerProvider>);
+        expect(ctx.query('[data-ask-update-version="b"]')).toBeNull();
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-update-version="a"]').click());
+        expect(change).toHaveBeenCalledWith({ mode: "strict", sources: [{ sourceId: "a", versionId: "a-2", revision: 2 }] });
+    }));
+});
+
+test("输入区按版本展示同名资料并只移除首项，不重复文档、附件", () => withMounted(async (ctx) => {
+    const change = vi.fn();
+    const sources = [1, 2].map((version) => ({ sourceId: "s", versionId: "v" + version, revision: 2 }));
+    const context = { sources, references: [{ type: "document" as const, id: "d" }], background: "私有背景" };
+    await ctx.render(<EscapeLayerProvider>
+        <ContextInspector {...common} hideWhenEmpty onChange={change} request={{ message: "", context }}
+            entries={sources.map((s, i) => ({ type: "source", id: s.sourceId, versionId: s.versionId, title: "海岸调查", version: i + 1 }))} />
+    </EscapeLayerProvider>);
+    const summary = ctx.mustQuery("[data-ask-range-summary]");
+    expect(summary.textContent).toContain("海岸调查 v1 等 2 项");
+    expect(summary.textContent).toContain("补充背景");
+    expect(summary.textContent).not.toContain("私有背景");
+    expect(summary.textContent).not.toContain("文档");
+    await ctx.actFlush(() => ctx.mustQuery('[data-ask-remove="s"]').click());
+    expect(change).toHaveBeenCalledWith({ ...context, sources: [sources[1]] });
+}));
+
+test("失效文档重新读取最新版本后显式换版，不把原选段位置套到新版", async () => {
+    const change = vi.fn();
+    const refs = [{ type: "document" as const, id: "a", version: 1 }, { type: "document" as const, id: "b", version: 1, start: 2, end: 7 }];
+    await withMockFetch(async (url, init) => {
+        expect(requestPath(url)).toBe("/api/ai/context/references");
+        expect(await new Response(init?.body).json()).toMatchObject({ context: { references: [{ type: "document", id: "a" }] } });
+        return okEnvelopeResponse([{ type: "document", id: "a", title: "新版", version: 3 }]);
+    }, () => withMounted(async (ctx) => {
+        await ctx.render(<EscapeLayerProvider>
+            <ContextInspector {...common} open onChange={change} referenceError="版本已变化"
+                request={{ message: "", context: { references: refs } }} />
+        </EscapeLayerProvider>);
+        expect(ctx.query('[data-ask-update-version="b"]')).toBeNull();
+        expect(change).not.toHaveBeenCalled();
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-update-version="a"]').click());
+        expect(change).toHaveBeenCalledWith({ references: [{ ...refs[0], version: 3 }, refs[1]] });
+    }));
+});
+

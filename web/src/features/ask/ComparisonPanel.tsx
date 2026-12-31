@@ -1,5 +1,7 @@
 import { useAiSubmission } from "../../lib/use-ai-submission.ts";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useArtifactSession } from "./save-to-note.ts";
+import { answerIdentity, ComparisonReader } from "./ComparisonReader.tsx";
 import type {
     AiConversationDto,
     AiMessageDto,
@@ -43,14 +45,21 @@ interface Props {
     models: readonly AiModelDto[];
     messages: readonly AiMessageDto[];
     sources: readonly SourceVersion[];
+    authorizationEpoch?: number;
+    readingLeaf?: string | null;
+    returnFocus?: React.RefObject<HTMLTextAreaElement | null>;
+    sourceError?: React.ReactNode;
     onContinue: (answerId: string) => void;
     onSubmitted?: (task: TaskSnapshot) => void;
 }
-export function ComparisonPanel({ open, onClose, sourceError, ...props }: Props & {
+export function ComparisonPanel({ open, onClose, returnFocus, ...props }: Props & {
     open: boolean;
     onClose: () => void;
-    sourceError?: React.ReactNode;
 }) {
+    const continuing = useRef(false);
+    useEffect(() => {
+        if (open) continuing.current = false;
+    }, [open]);
     const [retryKeys] = useState(() => new Map<string, string>());
     const [denial, setDenial] = useState<Denial>();
     function dismissDenial() {
@@ -64,16 +73,20 @@ export function ComparisonPanel({ open, onClose, sourceError, ...props }: Props 
                 onClose();
             }
         }}>
-            <DialogContent scrollable className="ask-comparison">
+            <DialogContent scrollable className="ask-comparison"
+                finalFocus={() => continuing.current ? returnFocus?.current : undefined}>
                 <DialogHeader className="flex items-center justify-between gap-2">
                     <DialogTitle>比较回答</DialogTitle>
                     <DialogClose>关闭</DialogClose>
                 </DialogHeader>
-                {sourceError}
                 {open && (
                     <Questions
                         key={JSON.stringify([props.conversation.userId, props.conversation.id, props.conversation.spaceId])}
                         {...props}
+                        onContinue={(id) => {
+                            continuing.current = true;
+                            props.onContinue(id);
+                        }}
                         retryKeys={retryKeys}
                         denial={denial}
                         dismissDenial={dismissDenial}
@@ -102,7 +115,7 @@ function Questions(props: ComparisonSession) {
             m.status === "complete",
     );
     const active = props.messages.find(
-        (m) => m.id === props.conversation.activeLeafMessageId,
+        (m) => m.id === (props.readingLeaf ?? props.conversation.activeLeafMessageId),
     );
     const [selected, setId] = useState<string>();
     const activeId =
@@ -113,15 +126,10 @@ function Questions(props: ComparisonSession) {
         questions.at(-1)?.id;
     if (id !== selected) setId(id);
     if (!id) return <p>先在对话中提出一个问题，再选择模型比较回答。</p>;
-    const snapshotKey = JSON.stringify([
-        props.denial?.questionId === id ? props.denial.generation : 0,
-        id, props.conversation.spaceId, props.conversation.revision, props.conversation.branchRevision,
-        props.messages.filter((m) => m.parentMessageId === id && m.excluded).map((m) => m.id),
-        props.sources.map((s) => [s.sourceId, s.versionId, s.revision, s.available, s.current, s.spaceId]),
-    ]);
+    const generation = props.denial?.questionId === id ? props.denial.generation : 0;
     const items = questions.map((q, i) => ({
         value: q.id,
-        label: `第 ${i + 1} 问 · ${visibleMessageText(q).slice(0, 56) || new Date(q.createdAt).toLocaleString()}`,
+        label: `第 ${i + 1} 问 · ${visibleMessageText(q).slice(0, 56) || new Date(q.createdAt).toLocaleString("zh-CN")}`,
     }));
     return (
         <>
@@ -132,7 +140,7 @@ function Questions(props: ComparisonSession) {
                     if (value) setId(value);
                 }}
             >
-                <SelectTrigger aria-label="选择问题">
+                <SelectTrigger className="touch-target" data-hit-axis="y" aria-label="选择问题">
                     {items.find((item) => item.value === id)?.label}
                 </SelectTrigger>
                 <SelectContent>
@@ -143,7 +151,7 @@ function Questions(props: ComparisonSession) {
                     ))}
                 </SelectContent>
             </Select>
-            <Comparison key={snapshotKey} {...props} questionId={id} />
+            <Comparison key={JSON.stringify([id, generation])} {...props} questionId={id} />
         </>
     );
 }
@@ -165,30 +173,17 @@ const states = {
     succeeded: "已完成",
     unknown: "结果未知，可能已执行，请勿重复提交",
 };
-function TaskDetails({
-    task,
-    cancel,
-}: {
-    task: TaskSnapshot;
-    cancel: () => void;
-}) {
+function uncertain(task: TaskSnapshot) {
+    return task.status === "unknown" || task.attempts.some((a) => a.status === "unknown" || a.receiptConflict);
+}
+function TaskDetails({ task }: { task: TaskSnapshot }) {
     const progress = task.progress as ComparisonProgress | null;
     return (
         <section>
             <strong>
                 {progress ? comparisonModes[progress.mode] : "比较"} ·{" "}
-                {states[task.status]}
+                {states[uncertain(task) ? "unknown" : task.status]}
             </strong>
-            {isTaskActive(task.status) && (
-                <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={task.status === "cancel_requested"}
-                    onClick={cancel}
-                >
-                    停止
-                </Button>
-            )}
             {task.reason && <p>{task.reason}</p>}
             {task.status === "partial" && (
                 <p>部分模型未完成。可在并排查看中沿已保存的回答继续，不会自动重试。</p>
@@ -210,6 +205,7 @@ function TaskDetails({
                 return (
                     <p key={attempt.attemptId}>
                         {target?.providerName ?? "原服务商"} / {attempt.modelId} · {attemptUsage(attempt)}
+                        {attempt.receiptConflict ? " · 回执冲突" : attempt.status === "unknown" && " · 结果未知"}
                     </p>
                 );
             })}
@@ -218,8 +214,12 @@ function TaskDetails({
 }
 function Comparison({
     conversation,
+    authorizationEpoch,
+    messages,
     models,
     sources,
+    sourceError,
+    readingLeaf,
     onContinue,
     onSubmitted,
     questionId,
@@ -228,7 +228,27 @@ function Comparison({
     dismissDenial,
     onDenied,
 }: QuestionProps) {
+    const session = useArtifactSession();
+    const documents = session?.documentEvents;
+    const [documentEpoch, setDocumentEpoch] = useState(0);
+    useLayoutEffect(() => {
+        if (!documents) return;
+        const invalidate = () => setDocumentEpoch((n) => n + 1);
+        const locks = documents.subscribeLock(invalidate);
+        // Ordinary saves can invalidate transitive document references not exposed by ComparisonView.
+        const updates = documents.subscribeAll(invalidate);
+        return () => { locks(); updates(); };
+    }, [documents]);
+    // ReplayAccess can redact linked conversations and documents without changing this branch.
+    // Withdraw the snapshot, not the reader's position, setup choices or pending submission.
+    const snapshotKey = JSON.stringify([
+        authorizationEpoch, documentEpoch, session?.generation, conversation.revision, conversation.branchRevision,
+        messages.filter((m) => m.parentMessageId === questionId && m.excluded).map((m) => m.id),
+    ]);
+    const [loadedKey, setLoadedKey] = useState(snapshotKey);
     const [view, setView] = useState<ComparisonView>();
+    const [positions] = useState(() => new Map<string, number>());
+    const [pair, setPair] = useState<string[]>([]);
     const can = useAiAccess();
     const canSend =
         can("comparison", "send") &&
@@ -238,13 +258,14 @@ function Comparison({
         "local",
     );
     const mode = canSend ? requestedMode : "local";
-    const [targets, setTargets] = useState<string[]>([]);
-    const [answers, setAnswers] = useState<string[]>([]);
-    const [selection, setSelected] = useState<string[]>([]);
     const canUseSources = can("knowledge", "send");
-    const selected = canUseSources ? selection : [];
     const [actionError, setActionError] = useState("");
     const [loadError, setLoadError] = useState("");
+    if (loadedKey !== snapshotKey) {
+        setLoadedKey(snapshotKey);
+        setView(undefined);
+        setLoadError("");
+    }
     const error = actionError || (denial?.questionId === questionId ? denial.message : "");
     function clearActionError() {
         setActionError("");
@@ -266,12 +287,14 @@ function Comparison({
         }, deadline - Date.now());
         return () => clearTimeout(timer);
     }, [deadline]);
-    useEffect(() => {
+    useLayoutEffect(() => {
+        if (session === null) return;
         const controller = new AbortController();
         let timer: ReturnType<typeof setTimeout>;
         async function load() {
             try {
                 const next = await api<ComparisonView>(path, {
+                    expectedUserId: conversation.userId,
                     signal: controller.signal,
                 });
                 if (controller.signal.aborted) return;
@@ -284,46 +307,29 @@ function Comparison({
             } catch (e) {
                 if (!controller.signal.aborted) {
                     setView(undefined);
-                    reset();
                     setLoadError(failure(e));
                 }
             }
         }
-        void load();
+        // The window can mount and dispose an initial render in the same commit.
+        queueMicrotask(() => { if (!controller.signal.aborted) void load(); });
         return () => {
             controller.abort();
             clearTimeout(timer);
         };
-    }, [path, refresh]);
+    }, [conversation.userId, path, refresh, session, snapshotKey]);
     async function act(fn: () => Promise<void>) {
         setBusy(true);
         clearActionError();
         try {
             await fn();
         } catch (e) {
-            if (e instanceof ApiError && (e.code === 403 || e.code === 404))
+            if (e instanceof ApiError && (e.code === 403 || e.code === 404 || e.code === 409))
                 onDenied(questionId, failure(e));
             else setActionError(failure(e));
         } finally {
             setBusy(false);
         }
-    }
-    function renderTask(task: TaskSnapshot) {
-        return (
-            <TaskDetails
-                key={task.taskId}
-                task={task}
-                cancel={() =>
-                    void act(async () => {
-                        await api(
-                            `/api/ai/tasks/${task.taskId}/cancel`,
-                            json("POST", {}),
-                        );
-                        setRefresh((n) => n + 1);
-                    })
-                }
-            />
-        );
     }
     const reload = (
         <Button
@@ -333,23 +339,117 @@ function Comparison({
             onClick={() => {
                 clearActionError();
                 setLoadError("");
-                reset();
                 setRefresh((n) => n + 1);
             }}
         >
             刷新
         </Button>
     );
+    const unknown = view?.tasks.some(uncertain) ?? false;
+    const setup = mode !== "local" && (
+        <ComparisonSetup key="setup" view={view} conversation={conversation} sources={sources} sourceError={sourceError}
+            models={models} mode={mode} setMode={setMode} busy={busy} canUseSources={canUseSources}
+            blocked={!!active || unknown} onSubmit={(payload) => void act(() => submit(payload))} />
+    );
     if (!view)
-        return loadError || error ? (
+        return <>{loadError || error ? (
             <p role="alert">
                 {error} {loadError !== error && loadError} {reload}
             </p>
         ) : (
             <p>加载中…</p>
-        );
+        )}{setup}</>;
+    const { question, tasks, answers } = view;
+    const latest = tasks[0];
+    const progress = latest?.progress as ComparisonProgress | null;
+    const missing = progress?.children.filter((child) => !child.messageId && !active) ?? [];
+    async function submit(payload: ComparisonRequest) {
+        if (busy || active || unknown || !canSend) return;
+        const signature = JSON.stringify(payload);
+        const requestKey = retryKeys.get(signature) ?? createRandomId();
+        retryKeys.set(signature, requestKey);
+        const task = await api<TaskSnapshot>("/api/ai/tasks", {
+            ...json("POST", { kind: "comparison", requestKey, payload }),
+            signal: submissionSignal(),
+        });
+        if (retryKeys.get(signature) === requestKey) retryKeys.delete(signature);
+        onSubmitted?.(task);
+        setMode("local");
+        setPair([]);
+        setView((current) => current && ({
+            ...current,
+            tasks: [task, ...current.tasks.filter((t) => t.taskId !== task.taskId)],
+        }));
+        setRefresh((n) => n + 1);
+    }
+    return (
+        <>
+            <div className="comparison-actions">
+                <details>
+                    <summary className="touch-target" data-hit-axis="y">完整问题</summary>
+                    <p className="comparison-text">{question.text}</p>
+                </details>
+                {reload}
+                {canSend && (
+                    <Button disabled={busy || (!setup && unknown)} data-ask-action={setup ? "compare-read" : "compare-setup"}
+                        onClick={() => setMode(setup ? "local" : "parallel")}>
+                        {setup ? "返回阅读" : "发起比较"}
+                    </Button>
+                )}
+            </div>
+            {(active || unknown || error || (latest && latest.status !== "succeeded") || !!missing.length) && (
+                <div className="comparison-notices">
+                    {unknown && <p role="alert">{tasks.some((task) => task.attempts.some((a) => a.receiptConflict)) && "回执冲突。"}
+                        {states.unknown}，请核实调用详情。</p>}
+                    {active && <p role="status">{states[active.status]}{" "}
+                        <Button size="sm" disabled={busy || active.status === "cancel_requested"}
+                            onClick={() => void act(async () => {
+                                await api(`/api/ai/tasks/${active.taskId}/cancel`, json("POST", {}));
+                                setRefresh((n) => n + 1);
+                            })}>停止</Button>
+                    </p>}
+                    {latest && !isTaskActive(latest.status) && !uncertain(latest) && latest.status !== "succeeded" && (
+                        <p role="status">{progress && comparisonModes[progress.mode]} · {states[latest.status]} {latest.reason}</p>
+                    )}
+                    {!!missing.length && <p>缺席：{missing.map((child) => child.providerName + " / " + child.modelId).join("、")}</p>}
+                    {error && <p role="alert">{error}</p>}
+                </div>
+            )}
+            {setup || (answers.length ? (
+                <ComparisonReader answers={answers} models={models} positions={positions} pair={pair} onPair={setPair}
+                    readingLeaf={readingLeaf ?? conversation.activeLeafMessageId} onContinue={onContinue} />
+            ) : (
+                <p>还没有可比较的完整文字回答。{canSend && !active && !unknown && "可发起比较，让多个模型独立回答。"}</p>
+            ))}
+            {!!tasks.length && (
+                <details className="comparison-history">
+                    <summary className="touch-target" data-hit-axis="y">调用详情（{tasks.length}）</summary>
+                    {tasks.map((task) => <TaskDetails key={task.taskId} task={task} />)}
+                </details>
+            )}
+        </>
+    );
+}
+
+function ComparisonSetup({
+    view, mode, setMode, busy, blocked, onSubmit, conversation, models, canUseSources, sources, sourceError,
+}: Pick<Props, "conversation" | "models" | "sources" | "sourceError"> & {
+    view: ComparisonView | undefined;
+    mode: ComparisonMode;
+    setMode: (value: ComparisonMode) => void;
+    busy: boolean;
+    blocked: boolean;
+    canUseSources: boolean;
+    onSubmit: (payload: ComparisonRequest) => void;
+}) {
+    const forwarding = mode !== "parallel";
+    const [targets, setTargets] = useState<string[]>([]);
+    const [answers, setAnswers] = useState<string[]>([]);
+    const [selected, setSelected] = useState<string[]>([]);
+    const [changed, setChanged] = useState(false);
+    const [questionDigest, setQuestionDigest] = useState(view?.question.digest);
+    if (!view) return null;
     const { question } = view;
-    const forwarding = mode === "review" || mode === "synthesis";
     const options = models.filter(
         (m) =>
             m.configurationId &&
@@ -360,7 +460,16 @@ function Comparison({
             m.supportsStreaming &&
             m.capabilityStates?.chat.effective !== false,
     );
-    const recipients = options.filter((m) => targets.includes(m.id));
+    function recipientKey(m: AiModelDto) {
+        return JSON.stringify([m.id, m.providerId, m.providerName, m.modelId, m.displayName, m.configurationId]);
+    }
+    function sourceKey(s: SourceVersion) {
+        return JSON.stringify([s.sourceId, s.versionId, s.revision, s.spaceId, s.title]);
+    }
+    function answerKey(a: ComparisonView["answers"][number]) {
+        return JSON.stringify([a.id, a.digest, a.providerName]);
+    }
+    const recipients = options.filter((m) => targets.includes(recipientKey(m)));
     const material = !canUseSources
         ? []
         : sources.filter(
@@ -371,281 +480,168 @@ function Comparison({
                   !s.gaps.length &&
                   (!conversation.spaceId || s.spaceId === conversation.spaceId),
           );
-    const chosen = material.filter((s) => selected.includes(s.sourceId));
-    const included = view.answers.filter((a) => answers.includes(a.id));
-    const payload: ComparisonRequest | null =
-        mode === "local"
-            ? null
-            : {
-                  conversationId: conversation.id,
-                  expectedRevision: view.revision,
-                  expectedBranchRevision: view.branchRevision,
-                  mode,
-                  question: { id: question.id, digest: question.digest },
-                  targets: recipients.map((m) => ({
-                      modelPk: m.id,
-                      configurationId: m.configurationId!,
-                  })),
-                  answers: forwarding
-                      ? included.map(({ id, digest }) => ({ id, digest }))
-                      : [],
-                  sources: chosen.map(({ sourceId, versionId, revision }) => ({
-                      sourceId,
-                      versionId,
-                      revision,
-                  })),
-                  allowForwarding: forwarding,
-              };
-    const ready =
-        recipients.length >= (mode === "parallel" ? 2 : 1) &&
-        recipients.length === targets.length &&
-        chosen.length === selected.length &&
-        (!forwarding ||
-            (included.length > 0 && included.length === answers.length));
+    const chosen = material.filter((s) => selected.includes(sourceKey(s)));
+    const included = view.answers.filter((a) => answers.includes(answerKey(a)));
+    const payload: ComparisonRequest = {
+        conversationId: conversation.id,
+        expectedRevision: view.revision,
+        expectedBranchRevision: view.branchRevision,
+        mode,
+        question: { id: question.id, digest: question.digest },
+        targets: recipients.map((m) => ({ modelPk: m.id, configurationId: m.configurationId! })),
+        answers: forwarding ? included.map(({ id, digest }) => ({ id, digest })) : [],
+        sources: chosen.map(({ sourceId, versionId, revision }) => ({ sourceId, versionId, revision })),
+        allowForwarding: forwarding,
+    };
+    if (questionDigest !== question.digest || recipients.length !== targets.length ||
+        chosen.length !== selected.length || included.length !== answers.length) {
+        setQuestionDigest(question.digest);
+        setChanged(true);
+        reset();
+    }
+    const ready = recipients.length >= (mode === "parallel" ? 2 : 1) && (!forwarding || included.length > 0);
     function reset() {
         setTargets([]);
         setAnswers([]);
         setSelected([]);
     }
-    async function send() {
-        if (!payload || !ready || busy || active) return;
-        const signature = JSON.stringify(payload);
-        const requestKey = retryKeys.get(signature) ?? createRandomId();
-        retryKeys.set(signature, requestKey);
-        const task = await api<TaskSnapshot>(
-            "/api/ai/tasks",
-            {
-                ...json("POST", { kind: "comparison", requestKey, payload }),
-                signal: submissionSignal(),
-            },
-        );
-        if (retryKeys.get(signature) === requestKey) retryKeys.delete(signature);
-        onSubmitted?.(task);
-        reset();
-        setMode("local");
-        setView((current) => current && ({
-            ...current,
-            tasks: [task, ...current.tasks.filter((t) => t.taskId !== task.taskId)],
-        }));
-        setRefresh((n) => n + 1);
-    }
     return (
         <div className="comparison-scroll">
-            <details>
-                <summary>查看完整问题</summary>
-                <p className="comparison-text">{question.text}</p>
-            </details>
-            {canSend && (
-                <Tabs
-                    value={mode}
-                    onValueChange={(next) => {
-                        reset();
-                        setMode(next as ComparisonMode | "local");
-                    }}
-                >
-                    <TabsList aria-label="比较方式">
-                        <TabsTrigger disabled={busy} value="local" data-comparison-mode="local">
-                            并排查看
+            <p className="comparison-text">{question.text}</p>
+            <Tabs value={mode} onValueChange={(next) => {
+                if (!next || next === mode) return;
+                reset();
+                setChanged(false);
+                setMode(next as ComparisonMode);
+            }}>
+                <TabsList aria-label="比较方式">
+                    {Object.entries(comparisonModes).map(([value, label]) => (
+                        <TabsTrigger key={value} value={value} data-comparison-mode={value} disabled={busy}>
+                            {label}
                         </TabsTrigger>
-                        {Object.entries(comparisonModes).map(
-                            ([value, label]) => (
-                                <TabsTrigger
-                                    key={value}
-                                    value={value}
-                                    data-comparison-mode={value}
-                                    disabled={busy}
-                                >
-                                    {label}
-                                </TabsTrigger>
-                            ),
-                        )}
-                    </TabsList>
-                </Tabs>
-            )}
-            {mode === "local" && (
-                <p>
-                    选择回答只切换视图，下次发送时沿该分支继续。
-                    {reload}
-                </p>
-            )}
-            {mode === "parallel" && <p>各模型独立回答本次问题，不转发已有回答。</p>}
-            {view.tasks[0] && renderTask(view.tasks[0])}
-            {view.tasks.length > 1 && (
-                <details>
-                    <summary>此前调用与消耗</summary>
-                    {view.tasks.slice(1).map(renderTask)}
-                </details>
-            )}
-            {mode !== "parallel" && (
-                <div className="comparison-answers">
-                    {!view.answers.length && (
-                        <p>
-                            还没有可比较的文字回答。
-                            {canSend && "选择「并行回答」生成候选。"}
-                        </p>
-                    )}
-                    {view.answers.map((a, i) => (
-                        <article key={a.id} data-comparison-answer={a.id}>
-                            <label>
-                                {forwarding && (
-                                    <Checkbox
-                                        aria-label={`转发回答 ${i + 1}`}
-                                        checked={answers.includes(a.id)}
-                                        disabled={
-                                            busy ||
-                                            (answers.length >= 12 &&
-                                                !answers.includes(a.id))
-                                        }
-                                        onCheckedChange={() => {
-                                            setAnswers(toggle(answers, a.id));
-                                        }}
-                                    />
-                                )}
-                                <strong>
-                                    回答 {i + 1} ·{" "}
-                                    {a.providerName ?? "原服务商"} /{" "}
-                                    {a.modelId ?? "未知模型"}
-                                </strong>
-                            </label>
-                            <p>
-                                {a.mode && comparisonModes[a.mode]} 输入{" "}
-                                {a.inputTokens ?? "未知"} / 输出{" "}
-                                {a.outputTokens ?? "未知"} token
-                            </p>
-                            {!!a.used?.length && (
-                                <p>
-                                    引用顺序：
-                                    {a.used
-                                        .map((id) => {
-                                            const n = view.answers.findIndex(
-                                                (x) => x.id === id,
-                                            );
-                                            return n < 0
-                                                ? "不可用"
-                                                : `回答 ${n + 1}`;
-                                        })
-                                        .join("、")}
-                                </p>
-                            )}
-                            {!!a.missing?.length && (
-                                <p>缺席：{a.missing.join("、")}</p>
-                            )}
-                            <p className="comparison-text">{a.text}</p>
-                            {!forwarding && (
-                                <Button
-                                    data-ask-action="comparison-continue"
-                                    disabled={busy}
-                                    onClick={() => onContinue(a.id)}
-                                >
-                                    沿回答 {i + 1} 继续
-                                </Button>
-                            )}
-                        </article>
                     ))}
-                </div>
+                </TabsList>
+            </Tabs>
+            {changed && <p role="alert">发送范围有变化，已清除原选择。请重新核对。</p>}
+            {sourceError}
+            <fieldset disabled={busy}>
+                <legend>
+                    接收模型（
+                    {mode === "parallel"
+                        ? "2 至 4 个"
+                        : mode === "review"
+                          ? "1 至 4 个"
+                          : "1 个"}
+                    ）
+                </legend>
+                {!options.length && (
+                    <p>
+                        没有可用的对话模型，请在设置中检查服务商和模型。
+                    </p>
+                )}
+                {options.map((m) => (
+                    <label key={m.id} data-comparison-target={m.id}>
+                        <Checkbox
+                            checked={targets.includes(recipientKey(m))}
+                            disabled={
+                                targets.length >= 4 &&
+                                !targets.includes(recipientKey(m))
+                            }
+                            onCheckedChange={() => {
+                                setChanged(false);
+                                setTargets(
+                                    mode === "synthesis" &&
+                                        !targets.includes(recipientKey(m))
+                                        ? [recipientKey(m)]
+                                        : toggle(targets, recipientKey(m)),
+                                );
+                            }}
+                        />
+                        {m.providerName ?? m.providerId} /{" "}
+                        {m.displayName}（{m.modelId}）
+                    </label>
+                ))}
+            </fieldset>
+            {!!material.length && (
+                <fieldset disabled={busy}>
+                    <legend>额外资料（仅本次，发送全部文字）</legend>
+                    {material.map((s) => (
+                        <label key={s.sourceId} data-comparison-source={s.sourceId}>
+                            <Checkbox
+                                checked={selected.includes(sourceKey(s))}
+                                disabled={
+                                    selected.length >= 20 &&
+                                    !selected.includes(sourceKey(s))
+                                }
+                                onCheckedChange={() => {
+                                    setSelected(
+                                        toggle(selected, sourceKey(s)),
+                                    );
+                                }}
+                            />
+                            {s.title} · 第 {s.version} 版 ·{" "}
+                            {s.characters} 字符
+                        </label>
+                    ))}
+                </fieldset>
             )}
-            {payload && (
-                <>
-                    <fieldset disabled={busy}>
-                        <legend>
-                            接收模型（
-                            {mode === "parallel"
-                                ? "2 至 4 个"
-                                : mode === "review"
-                                  ? "1 至 4 个"
-                                  : "1 个"}
-                            ）
-                        </legend>
-                        {!options.length && (
-                            <p>
-                                没有可用的对话模型，请在设置中检查服务商和模型。
-                            </p>
-                        )}
-                        {options.map((m) => (
-                            <label key={m.id} data-comparison-target={m.id}>
-                                <Checkbox
-                                    checked={targets.includes(m.id)}
-                                    disabled={
-                                        targets.length >= 4 &&
-                                        !targets.includes(m.id)
-                                    }
-                                    onCheckedChange={() => {
-                                        setTargets(
-                                            mode === "synthesis" &&
-                                                !targets.includes(m.id)
-                                                ? [m.id]
-                                                : toggle(targets, m.id),
-                                        );
-                                    }}
-                                />
-                                {m.providerName ?? m.providerId} /{" "}
-                                {m.displayName}（{m.modelId}）
-                            </label>
-                        ))}
-                    </fieldset>
-                    {!!material.length && (
-                        <fieldset disabled={busy}>
-                            <legend>额外资料（仅本次，发送全部文字）</legend>
-                            {material.map((s) => (
-                                <label key={s.sourceId}>
-                                    <Checkbox
-                                        checked={selected.includes(s.sourceId)}
-                                        disabled={
-                                            selected.length >= 20 &&
-                                            !selected.includes(s.sourceId)
-                                        }
-                                        onCheckedChange={() => {
-                                            setSelected(
-                                                toggle(selected, s.sourceId),
-                                            );
-                                        }}
-                                    />
-                                    {s.title} · 第 {s.version} 版 ·{" "}
-                                    {s.characters} 字符
+            {forwarding ? (
+                <fieldset disabled={busy}>
+                    <legend>转发回答（最多 12 份）</legend>
+                    {!view.answers.length && <p>没有可转发的回答，请先使用并行回答。</p>}
+                    {view.answers.map((answer, i) => {
+                        const key = answerKey(answer);
+                        const checked = answers.includes(key);
+                        return (
+                            <div key={answer.id}>
+                                <label>
+                                    <Checkbox aria-label={`转发回答 ${i + 1}`} data-comparison-forward={answer.id}
+                                        checked={checked} disabled={!checked && answers.length >= 12}
+                                        onCheckedChange={() => setAnswers(toggle(answers, key))} />
+                                    回答 {i + 1} · {answerIdentity(answer, models)}
                                 </label>
-                            ))}
-                        </fieldset>
-                    )}
-                    <section>
-                        <strong aria-live="polite">
-                            发送范围 · 预计调用 {recipients.length} 次
-                            {forwarding && ` · 转发 ${included.length} 份回答`}
-                        </strong>
-                        <p>
-                            不附带其他历史、附件、记忆或空间背景。超限请减少所选内容。
-                        </p>
-                        {recipients.map((m) => (
-                            <p key={m.id}>
-                                {m.providerName ?? m.providerId} / {m.modelId}{" "}
-                                接收：本次问题
-                                {forwarding &&
-                                    included.map(
-                                        (a) =>
-                                            `、回答 ${view.answers.indexOf(a) + 1}（${a.providerName ?? "原服务商"} / ${a.modelId ?? "未知模型"}）`,
-                                    )}
-                                {chosen.map(
-                                    (s) => `、${s.title}（第 ${s.version} 版）`,
-                                )}
-                            </p>
-                        ))}
-                        {forwarding && <p>所选回答将转发给上述模型，可能跨服务商。</p>}
-                        <Button
-                            variant="default"
-                            disabled={!ready || busy || !!active}
-                            data-ask-action="comparison-send"
-                            data-agent-confirm={forwarding ? "向所选模型转发回答（可能跨服务商）" : "向所选模型发送问题和资料"}
-                            onClick={() => void act(send)}
-                        >
-                            {forwarding ? "转发并开始" : "开始"}{comparisonModes[payload.mode]}
-                        </Button>
-                    </section>
-                </>
-            )}
-            {error && (
-                <p role="alert">
-                    {error} {reload}
+                                <details>
+                                    <summary className="touch-target" data-hit-axis="y">查看转发原文</summary>
+                                    <p className="comparison-text">{answer.text}</p>
+                                </details>
+                            </div>
+                        );
+                    })}
+                </fieldset>
+            ) : <p>各模型独立回答本次问题，不转发已有回答。</p>}
+            <section data-comparison-scope="">
+                <strong aria-live="polite">
+                    发送范围 · 预计调用 {recipients.length} 次
+                    {forwarding && ` · 转发 ${included.length} 份回答`}
+                </strong>
+                <p>
+                    不附带其他历史、附件、记忆或空间背景。超限请减少所选内容。
                 </p>
-            )}
+                {recipients.map((m) => (
+                    <p key={m.id}>
+                        {m.providerName ?? m.providerId} / {m.modelId}{" "}
+                        接收：本次问题
+                        {forwarding &&
+                            included.map(
+                                (a) =>
+                                    `、回答 ${view.answers.indexOf(a) + 1}（${a.providerName ?? "原服务商"} / ${a.modelId ?? "未知模型"}）`,
+                            )}
+                        {chosen.map(
+                            (s) => `、${s.title}（第 ${s.version} 版）`,
+                        )}
+                    </p>
+                ))}
+                {forwarding && <p>所选回答将转发给上述模型，可能跨服务商。</p>}
+                <Button
+                    variant="default"
+                    disabled={!ready || busy || blocked}
+                    data-ask-action="comparison-send"
+                    data-agent-confirm={forwarding ? "向所选模型转发回答（可能跨服务商）" : "向所选模型发送问题和资料"}
+                    onClick={() => onSubmit(payload)}
+                >
+                    {busy ? "提交中…" : (forwarding ? "转发并开始" : "开始") + comparisonModes[mode]}
+                </Button>
+            </section>
         </div>
     );
 }

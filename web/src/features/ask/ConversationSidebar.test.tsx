@@ -374,6 +374,8 @@ test("历史抽屉按归属、归档和最近关闭分组，正文命中只请�
             const hit =
                 ctx.host.querySelector<HTMLButtonElement>(".ask-history-hit")!;
             assertEquals(hit.querySelector("mark")?.textContent, "交接");
+            assertEquals(hit.querySelector("[data-ask-history-snippet]")?.textContent, "查找交接正文");
+            assertStringIncludes(hit.textContent ?? "", new Date(1).toLocaleString("zh-CN"));
             await ctx.actFlush(() => hit.click());
             assertEquals(locations, [["old", "branch"]]);
         } finally {
@@ -381,6 +383,35 @@ test("历史抽屉按归属、归档和最近关闭分组，正文命中只请�
         }
     });
 });
+
+test("仅同名可见会话显示不受标题渐隐影响的本地时间，分批和置顶不改变辨识", () =>
+    withMounted(async (ctx) => {
+        const now = new Date(2026, 5, 2, 9, 15, 4).getTime();
+        const title = "海岸调研".repeat(20);
+        const rows = [
+            { ...makeConversation("first", title, now), pinnedAt: now },
+            makeConversation("only", "可见", now),
+            { ...makeConversation("hidden", "可见", now), archivedAt: now },
+            ...Array.from({ length: 42 }, (_, i) => makeConversation(String(i), "材料" + i, now - i)),
+            makeConversation("last", title, now - 1000),
+        ];
+        await ctx.render(
+            <EscapeLayerProvider>
+                <TooltipProvider>
+                    <ConversationSidebar history={rows} activeId={null} streamingConversationIds={new Set()}
+                        drawerOpen={false} onDrawerOpenChange={vi.fn()} onSelectConversation={vi.fn()}
+                        onNewConversation={vi.fn()} onRenameConversation={vi.fn()} onDeleteConversation={vi.fn()} />
+                </TooltipProvider>
+            </EscapeLayerProvider>,
+        );
+        assertEquals(ctx.host.querySelector('[data-ask-conversation="last"]'), null);
+        const times = ctx.host.querySelectorAll("time");
+        assertEquals(times.length, 1);
+        assertEquals(times[0].parentElement?.getAttribute("data-ask-conversation"), "first");
+        assertEquals(times[0].getAttribute("datetime"), new Date(now).toISOString());
+        assertStringIncludes(times[0].textContent ?? "", "09:15:04");
+        assertEquals(ctx.host.textContent?.includes("first"), false);
+    }));
 
 test("长历史：直接进入旧对话仍可定位，触底追加后键盘可连续遍历、不切换分支", ({ onTestFinished }) =>
     withMounted(async (ctx) => {
@@ -401,14 +432,14 @@ test("长历史：直接进入旧对话仍可定位，触底追加后键盘可�
             }
             disconnect() {}
         });
-        const renderSidebar = (activeId: string) => ctx.render(
+        const renderSidebar = (activeId: string, drawerOpen = false) => ctx.render(
             <EscapeLayerProvider>
                 <TooltipProvider>
                     <ConversationSidebar
                         history={rows}
                         activeId={activeId}
                         streamingConversationIds={new Set()}
-                        drawerOpen={false}
+                        drawerOpen={drawerOpen}
                         onDrawerOpenChange={() => {}}
                         onSelectConversation={(id) => opened.push(id)}
                         onNewConversation={() => {}}
@@ -470,5 +501,16 @@ test("长历史：直接进入旧对话仍可定位，触底追加后键盘可�
         assertEquals(active(), "c-166");
         assertEquals(opened, []);
         await ctx.actFlush(() => items().at(-1)!.click());
+        assertEquals(opened, ["c-166"]);
+        await renderSidebar("c-110", true);
+        const drawer = ctx.document.querySelector<HTMLElement>("[data-ask-drawer]")!;
+        const selected = drawer.querySelector<HTMLElement>('[data-ask-conversation][aria-current="page"]')!;
+        assertEquals(ctx.document.activeElement === selected, true);
+        const drawerList = drawer.querySelector<HTMLElement>(".ask-sidebar__list")!;
+        drawerList.getBoundingClientRect = () => ({ top: 10, bottom: 210 } as DOMRect);
+        drawer.querySelector<HTMLElement>('[data-ask-conversation="c-109"]')!.getBoundingClientRect =
+            () => ({ top: 580, bottom: 610 } as DOMRect);
+        await renderSidebar("c-109", true);
+        assertEquals(drawerList.scrollTop, 400);
         assertEquals(opened, ["c-166"]);
     }));

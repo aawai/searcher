@@ -335,6 +335,115 @@ test("P1-10/P2-04/P2-14: 切换用户失败不渲染旧详情；并发不限(nul
 });
 
 
+test("管理员改默认模型后即使额度读取失败也只保留同服务商的一个默认项", async () => {
+    mockApi.mockReset();
+    const models = ["a", "b", "c"].map(id => ({
+        id, providerId: id === "c" ? "other" : "shared", modelId: id, displayName: id,
+        enabled: true, visibleToUsers: true, supportsText: true, supportsStreaming: true,
+        reasoningEfforts: [], isDefault: id !== "b", updatedAt: 1,
+    }));
+    const writes: string[] = [];
+    const policy = { period: "month", timeZone: "UTC", currency: "USD", maxConcurrent: 2 };
+    mockApi.mockImplementation(async (path: string, init?: { method?: string; body?: unknown }) => {
+        if (path === "/api/ai/providers") return ["shared", "other"].map(id => ({ id, name: id, scope: "system", enabled: true }));
+        if (path === "/api/ai/models") return models;
+        if (init?.method === "PATCH") {
+            const model = models.find(m => path === "/api/ai/models/" + m.id)!;
+            expect(init.body).toEqual({ isDefault: true });
+            writes.push(model.id);
+            return { ...model, isDefault: true, updatedAt: 1 + writes.length };
+        }
+        if (path.startsWith("/api/admin/ai/quotas?")) {
+            if (writes.length) throw new Error("读取额度失败");
+            return {
+                system: { policy, revision: 0, usage: { calls: 0, images: 0, tokens: 0, settledMicros: 0, reservedMicros: 0, currency: "USD" } },
+                defaultUser: { policy, revision: 0 }, providers: [], users: { items: [], total: 0, page: 1, pageSize: 20 },
+            };
+        }
+        if (path === "/api/ai/web-search") return { source: "none", enabled: false };
+        return null;
+    });
+    await withMounted(async ctx => {
+        const { AdminAiView } = await import("./AdminAiView.tsx");
+        await ctx.render(<EscapeLayerProvider><AdminAiView /></EscapeLayerProvider>);
+        const button = (id: string) => ctx.mustQuery<HTMLButtonElement>(
+            '[data-ai-model="' + id + '"] [data-ai-action="default-model"]');
+        const active = () => models.filter(m => button(m.id).getAttribute("aria-pressed") === "true").map(m => m.id);
+        expect(active()).toEqual(["a", "c"]);
+        await ctx.actFlush(() => button("b").click());
+        expect(active()).toEqual(["b", "c"]);
+        await ctx.actFlush(() => button("a").click());
+        expect(active()).toEqual(["a", "c"]);
+        expect(writes).toEqual(["b", "a"]);
+    });
+});
+
+test("模型已保存但额度刷新失败：保留新基线和独立费率草稿，重试只读列表", async () => {
+    mockApi.mockReset();
+    const policy = { period: "month", timeZone: "UTC", currency: "USD", maxConcurrent: 2 };
+    const manual = { kind: "metered", currency: "CNY", unit: "1M", prices: { input: "1" } };
+    let model = {
+        id: "m", providerId: "sp", modelId: "model", displayName: "Model", alias: "原名", enabled: true,
+        visibleToUsers: true, supportsText: true, supportsStreaming: true, reasoningEfforts: [],
+        configurationId: "before",
+    };
+    let failRefresh = false;
+    const writes: unknown[] = [];
+    mockApi.mockImplementation(async (path: string, init?: { method?: string; body?: unknown }) => {
+        if (init?.method === "PATCH") writes.push(init.body);
+        if (path === "/api/ai/providers") return [{ id: "sp", name: "Shared", scope: "system", enabled: true, updatedAt: 123 }];
+        if (path === "/api/ai/models") return [model];
+        if (path === "/api/ai/models/m") {
+            model = { ...model, alias: "新名", configurationId: "after" };
+            failRefresh = true;
+            return model;
+        }
+        if (path === "/api/ai/models/m/pricing") return { revision: "price-v1", manual, effective: null, automatic: null };
+        if (path === "/api/ai/web-search") return { source: "none", enabled: false };
+        if (path.startsWith("/api/admin/ai/quotas?")) {
+            if (failRefresh) throw new Error("读取额度失败");
+            return {
+                system: { policy, revision: 0, usage: { calls: 1, images: 0, tokens: 0, settledMicros: 0, reservedMicros: 0, currency: "USD" } },
+                defaultUser: { policy, revision: 0 }, providers: [], users: { items: [], total: 0, page: 1, pageSize: 20 },
+            };
+        }
+        return null;
+    });
+    await withMounted(async ctx => {
+        const { AdminAiView } = await import("./AdminAiView.tsx");
+        await ctx.render(<EscapeLayerProvider><AdminAiView /></EscapeLayerProvider>);
+        await ctx.actFlush(() => ctx.mustQuery('[aria-label^="能力设置 "]').click());
+        const prices = Array.from(ctx.document.querySelectorAll("details")).find(el => el.textContent?.includes("模型价格与估算"))!;
+        await ctx.actFlush(() => {
+            prices.open = true;
+            prices.dispatchEvent(new Event("toggle"));
+        });
+        const rate = 'input[aria-label="输入单价"]';
+        const fill = (selector: string, value: string) => ctx.actFlush(() => {
+            const input = ctx.mustQuery<HTMLInputElement>(selector);
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await fill(rate, "2.01");
+        await fill("#ai-model-alias", "新名");
+        const save = () => ctx.mustQuery<HTMLButtonElement>('[data-ai-action="save-capabilities"]');
+        await ctx.actFlush(() => save().click());
+        const dialog = ctx.mustQuery('[role="dialog"]');
+        expect(dialog.textContent).toContain("模型已保存，但列表刷新失败");
+        expect(ctx.mustQuery<HTMLInputElement>("#ai-model-alias").value).toBe("新名");
+        expect(ctx.mustQuery<HTMLInputElement>(rate).value).toBe("2.01");
+        expect(save().disabled).toBe(true);
+        failRefresh = false;
+        const button = (label: string) => Array.from(dialog.querySelectorAll("button")).find(el => el.textContent === label)!;
+        await ctx.actFlush(() => button("重试刷新").click());
+        expect(dialog.textContent).not.toContain("列表刷新失败");
+        expect(save().disabled).toBe(true);
+        expect(writes).toEqual([{ alias: "新名" }]);
+        await ctx.actFlush(() => button("保存费率").click());
+        expect(writes[1]).toEqual({ revision: "price-v1", manual: { ...manual, prices: { input: "2.01" } } });
+    });
+});
+
 test("批量修改期间检索并翻页，原子操作失败后刷新当前页且保留原因", async () => {
     mockApi.mockReset();
     let finish!: () => void;

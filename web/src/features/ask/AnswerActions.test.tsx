@@ -15,13 +15,14 @@ test.each(["interrupted", "failed", "complete", "report", "image"] as const)("�
     withMounted(async ({ render, actFlush, document, mustQuery }) => {
         const message = makeAiMessage({
             id: "reply", role: "assistant",
+            ...(kind === "report" ? { content: "报告正文已保存在历史中，缺少附件 B" } : {}),
             status: kind === "report" ? "interrupted" : kind === "image" ? "complete" : kind,
             uncertainOutcome: kind !== "image" && kind !== "report",
             excluded: kind === "image",
             parts: kind === "image" ? [{ type: "image-deleted" }] : kind === "report"
                 ? [{ type: "research-report", taskId: "research", title: "研究", evidenceCount: 2 }] : [],
         });
-        const session = { messages: [message], historyEnabled: true, spaceId: null, spaces: { epoch: 1 },
+        const session = { messages: [message], view: {}, historyEnabled: true, spaceId: null, spaces: { epoch: 1 },
             conversation: { id: message.conversationId } } as unknown as AskSession;
         await render(<PageHostProvider host={{
             location: { pathname: "/", hash: "", search: "", state: null, key: "test" },
@@ -42,6 +43,11 @@ test.each(["interrupted", "failed", "complete", "report", "image"] as const)("�
             expect(mustQuery('[role="menu"]').textContent).toContain("收藏消息");
             return;
         }
+        if (kind === "report") {
+            await actFlush(() => mustQuery('[data-ask-report="research"] > summary').click());
+            expect(mustQuery('[data-ask-report="research"][open]').textContent).toContain("缺少附件 B");
+            expect(mustQuery('[data-ask-report="research"]').textContent).toContain("默认不发送报告全文");
+        }
         const label = kind === "report" ? "部分研究报告" : "结果未知，可能已计费";
         expect(mustQuery('[role="alert"]').textContent).toContain(label);
         await actFlush(() => mustQuery('[aria-label="消息详情"]').click());
@@ -59,7 +65,7 @@ function SaveTrigger({ session }: { session: AskSession }) {
 }
 
 test("从同一回答选区返回后保留编辑和请求键，提交携带工具来源", async () => {
-    const writes: { requestId: string; body: string }[] = [];
+    const writes: { requestId: string; body?: string }[] = [];
     await withMockFetch(async (_url, init) => {
         writes.push(JSON.parse(String(init?.body)));
         throw new Error("网络不可用");
@@ -182,10 +188,11 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
         expect(writes).toHaveLength(1);
         await open(2);
         expect(field().value).toBe("编辑过的回答");
-        await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>('button[type="submit"]').click());
+        expect(ctx.document.querySelector('[data-ask-action="submit-document"]')).toBeNull();
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="check-document-receipt"]').click());
         expect(writes).toHaveLength(2);
         expect(writes[0].requestId).toBeTruthy();
-        expect(writes[1]).toEqual(writes[0]);
+        expect(writes[1]).toEqual({ requestId: writes[0].requestId });
         expect(writes[0].body).toContain("https://example.org/source");
         expect(writes[0].body).toContain("doc · v4 · 字符 3–6");
         await click("返回对话");

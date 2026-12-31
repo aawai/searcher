@@ -1,6 +1,6 @@
 .ask-spaces {
     color: var(--foreground);
-    font-size: 0.875rem;
+    font-size: var(--font-body-size);
     line-height: 1.55;
     min-width: 0;
     overflow-wrap: anywhere;
@@ -10,11 +10,11 @@
     }
     & small {
         color: var(--muted);
-        font-size: 0.8125rem;
+        font-size: var(--font-metadata-size);
     }
     & label {
         display: grid;
-        gap: 6px;
+        gap: var(--space-2);
     }
     & :is(input, textarea) {
         min-width: 0;
@@ -24,7 +24,7 @@
         outline: 2px solid var(--ring);
         outline-offset: 2px;
     }
-    & :is(button, summary) {
+    & :is(button:not([role="checkbox"]), summary) {
         min-height: var(--control-height);
         max-width: 100%;
     }
@@ -53,6 +53,7 @@
     }
 }
 .ask-space-home {
+    container: space-home / inline-size;
     flex: 1;
     min-height: 0;
     overflow: auto;
@@ -61,23 +62,28 @@
     margin-inline: auto;
     padding: clamp(12px, 4%, 36px);
     & > * + * {
-        margin-block-start: 12px;
+        margin-block-start: var(--space-4);
     }
     & h2 {
         margin: 0;
-        font-size: 1.25rem;
+        font-size: var(--font-title-size);
         line-height: 1.3;
     }
     & .ask-space-result {
         display: flex;
         justify-content: space-between;
         width: 100%;
-        gap: 12px;
+        gap: var(--space-2);
+        min-width: 0;
         margin-block-start: 0;
     }
     & .ask-space-result span {
-        flex-shrink: 0;
-        max-width: 65%;
+        flex: 1;
+        min-width: 0;
+        text-align: start;
+    }
+    & .ask-space-result :is(time, small) {
+        flex: none;
     }
     & .ask-space-section {
         border-block-start: 1px solid var(--border-subtle);
@@ -102,6 +108,9 @@
     border-block-start: 1px solid var(--border-subtle);
 }
 .ask-space-nav {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
     & .ask-space-toggle {
         flex: 1;
         justify-content: flex-start;
@@ -114,18 +123,16 @@
         justify-content: space-between;
     }
     & .ask-space-line {
-        gap: 0;
+        gap: var(--space-1);
     }
-    & :is(.ask-space-grow, .ask-sidebar__item-title) {
+    & .ask-space-grow {
         color: var(--window-sidebar-item-ink);
         font: inherit;
     }
-    & button[aria-current="page"] {
-        color: var(--window-sidebar-active-ink);
-        background: var(--window-sidebar-active-bg);
-    }
     & .ask-space-children {
-        padding-inline-start: 24px;
+        margin-block: var(--space-1);
+        padding-inline-start: var(--space-4);
+        gap: var(--space-half);
         display: grid;
         grid-template-columns: minmax(0, 1fr);
     }
@@ -133,11 +140,36 @@
         justify-content: flex-start;
     }
 }
-@media (pointer: coarse) {
-    .ask-spaces :is(button, summary) {
-        min-height: var(--row-min-height);
+@container space-home (width < 24rem) {
+    .ask-space-home .ask-space-result:has(time) {
+        display: grid;
+        justify-items: start;
+        grid-template-columns: minmax(0, 1fr) auto;
+        row-gap: 0;
+        padding-block: var(--space-1);
+        & span { max-width: 100%; }
+        & time { grid-column: 1 / -1; }
     }
-    .ask-space-nav .ask-space-line > button {
-        min-width: var(--row-min-height);
+}
+@media (pointer: coarse) {
+    .ask-space-nav .ask-space-line {
+        gap: var(--space-2);
+        margin-block: calc((var(--touch-hit-size) - var(--control-height)) / 2);
+    }
+    .ask-space-nav .ask-space-children {
+        gap: 0;
+    }
+    .ask-spaces :is(summary, .ask-space-result, .button--link) {
+        position: relative;
+        --touch-target-size: var(--touch-hit-size);
+        margin-block: calc((var(--touch-hit-size) - var(--control-height)) / 2);
+    }
+    .ask-spaces .ask-space-result::after {
+        inset-inline: 0;
+    }
+    .ask-spaces summary::after {
+        content: "";
+        position: absolute;
+        inset: calc((100% - var(--touch-hit-size)) / 2) 0;
     }
 }

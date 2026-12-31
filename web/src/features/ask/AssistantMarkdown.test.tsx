@@ -11,6 +11,213 @@ import {
     AssistantMarkdown,
 } from "./AssistantMarkdownCore.tsx";
 import { splitMarkdownBlocks } from "./markdown-blocks.ts";
+import { ReadOnlyAnswer } from "./ReadOnlyAnswer.tsx";
+
+test("ReadOnlyAnswer preserves formatted sources without mounting passive resources or unsafe links", async () => {
+    const content = [
+        "# 海岸",
+        "",
+        "> ![远端](https://media.example/remote) ![](/api/private)",
+        "",
+        "[![带链][image]](https://example.org/source)",
+        "",
+        "[危险](javascript:alert%281%29) [空]()",
+        "",
+        "| 位置 | 图片 |",
+        "| --- | --- |",
+        "| 岸边 | ![站内](/api/protected) |",
+        "",
+        '<picture><source srcset="https://media.example/2x"><img src="/api/raw"></picture>',
+        "",
+        "[image]: https://media.example/reference",
+    ].join("\n");
+    await withMounted(async (ctx) => {
+        await ctx.render(<ReadOnlyAnswer content={content} />);
+        const body = ctx.mustQuery("[data-ask-read-only]");
+        assertEquals(body.querySelector("h1")?.textContent, "海岸");
+        assertEquals(body.querySelector("blockquote p")?.textContent, "远端 图片未加载");
+        assertEquals(body.querySelector("td:last-child")?.textContent, "站内");
+        assertEquals(body.querySelector("img, picture, source, [src], [srcset], link"), null);
+        assertEquals(body.querySelectorAll("a").length, 1);
+        const link = ctx.mustQuery<HTMLAnchorElement>("a", body);
+        assertEquals(link.textContent, "带链");
+        assertEquals(link.href, "https://example.org/source");
+        assertEquals(link.target, "_blank");
+        assert(link.relList.contains("noreferrer"));
+        assert(body.textContent?.includes("危险 空"));
+    });
+});
+
+test("AssistantMarkdown read-only mode never creates SVG previews and ordinary chat still previews", async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="1"/></svg>';
+    const text = ["svg", "xml", ""].map((lang) =>
+        ["```" + lang, svg, "```"].join("\n")
+    ).join("\n\n") + "\n\n![原图](/api/image)";
+    await withMounted(async (ctx) => {
+        const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:preview");
+        try {
+            await ctx.render(<AssistantMarkdown text={text} readOnly />);
+            assertEquals(create.mock.calls.length, 0);
+            assertEquals(ctx.query("img, svg image, .ask-svg-preview__tabs"), null);
+            assertEquals(
+                Array.from(ctx.host.querySelectorAll("pre code"), (node) => node.textContent),
+                Array(3).fill(svg + "\n"),
+            );
+            await ctx.render(<AssistantMarkdown text={text} />);
+            assertEquals(ctx.mustQuery("img[alt='原图']").getAttribute("src"), "/api/image");
+            assertEquals(ctx.mustQuery(".ask-svg-preview__img").getAttribute("src"), "blob:preview");
+        } finally {
+            create.mockRestore();
+        }
+    });
+});
+
+test("ReadOnlyAnswer copies the original Markdown independently of native selection and reports denial", async () => {
+    await withMounted(async (ctx) => {
+        const content = "回答**重点**与 ![图](/private)";
+        const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValue(undefined);
+        Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+        await ctx.render(<ReadOnlyAnswer content={content} />);
+        const button = ctx.mustQuery("[data-ask-action='copy-comparison-answer']");
+        await ctx.actFlush(() => button.click());
+        assert(ctx.mustQuery("[role=alert]").textContent?.includes("手动复制"));
+        await ctx.actFlush(() => button.click());
+        assertEquals(ctx.query("[role=alert]"), null);
+        assertEquals(ctx.mustQuery("[role=status]").textContent, "已复制");
+        assertEquals(writeText.mock.calls[1], [content]);
+        const range = ctx.document.createRange();
+        range.selectNodeContents(ctx.mustQuery("strong"));
+        const selection = ctx.document.getSelection()!;
+        selection.addRange(range);
+        const copy = new window.Event("copy", { bubbles: true, cancelable: true });
+        ctx.mustQuery("strong").dispatchEvent(copy);
+        assertEquals(copy.defaultPrevented, false);
+        assertEquals(selection.toString(), "重点");
+        assertEquals(writeText.mock.calls.length, 2);
+    });
+});
+
+test("code wrap stays local through streaming and copies the latest unwrapped source", async () => {
+    await withMounted(async (ctx) => {
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+        const prefix = "  const site = '" + "coast/".repeat(30);
+        const raw = prefix + "';  \n\tinspect(site);";
+        const render = (code: string) => ctx.render(
+            <AssistantMarkdown text={["```ts", code, "```", "", "```", "plain", "```"].join("\n")} />,
+        );
+        await render(prefix);
+        const wrap = ctx.mustQuery("[data-ask-action=wrap-code]");
+        const pre = ctx.mustQuery("pre");
+        await ctx.actFlush(() => wrap.click());
+        await render(raw);
+        await ctx.actFlush(() => vi.dynamicImportSettled());
+        assertEquals(wrap.getAttribute("aria-pressed"), "true");
+        assertEquals(pre.dataset.wrap, "true");
+        assertEquals(pre.textContent, raw + "\n");
+        assertEquals(ctx.host.querySelectorAll("pre")[1].dataset.wrap, "false");
+        await ctx.actFlush(() => ctx.mustQuery("[data-ask-action=copy-code]").click());
+        assertEquals(writeText.mock.calls, [[raw]]);
+        await ctx.actFlush(() => wrap.click());
+        assertEquals(pre.dataset.wrap, "false");
+    });
+});
+
+test("SVG source mode wraps without changing the original code or enabling read-only previews", async () => {
+    await withMounted(async (ctx) => {
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+        const raw = '<svg xmlns="http://www.w3.org/2000/svg">  <circle r="2" /> </svg>';
+        const text = ["```svg", raw, "```"].join("\n");
+        await ctx.render(<AssistantMarkdown text={text} />);
+        assertEquals(ctx.query("[data-ask-action=wrap-code]"), null);
+        await ctx.actFlush(() => ctx.mustQuery("[data-ask-action=svg-code]").click());
+        await ctx.actFlush(() => ctx.mustQuery("[data-ask-action=wrap-code]").click());
+        await ctx.actFlush(() => ctx.mustQuery("[data-ask-action=svg-preview]").click());
+        assertEquals(ctx.query("pre"), null);
+        await ctx.actFlush(() => ctx.mustQuery("[data-ask-action=svg-code]").click());
+        assertEquals(ctx.mustQuery("pre").dataset.wrap, "true");
+        await ctx.actFlush(() => ctx.mustQuery("[data-ask-action=copy-code]").click());
+        await ctx.render(<AssistantMarkdown text={text} readOnly />);
+        await ctx.actFlush(() => ctx.mustQuery("[data-ask-action=wrap-code]").click());
+        assertEquals(ctx.query("img, [data-ask-action=svg-preview]"), null);
+        assertEquals(ctx.mustQuery("pre").dataset.wrap, "true");
+        await ctx.actFlush(() => ctx.mustQuery("[data-ask-action=copy-code]").click());
+        assertEquals(writeText.mock.calls, [[raw], [raw]]);
+    });
+});
+
+test("table and code update their remaining directions when only the streamed content changes width", async () => {
+    await withMounted(async (ctx) => {
+        const resized = new Map<Element, () => void>();
+        vi.stubGlobal("ResizeObserver", class {
+            private targets = new Set<Element>();
+            private callback: () => void;
+            constructor(callback: () => void) {
+                this.callback = callback;
+            }
+            observe(target: Element) {
+                this.targets.add(target);
+                resized.set(target, this.callback);
+            }
+            disconnect() {
+                for (const target of this.targets) resized.delete(target);
+            }
+        });
+        try {
+            await ctx.render(<AssistantMarkdown text={"| A | B |\n|---|---|\n| c | d |\n\n```\nabc\n```"} />);
+            for (const kind of ["code", "table"]) {
+                const scroller = ctx.mustQuery(`[data-ask-scroll=${kind}]`);
+                const wrap = scroller.parentElement!;
+                const content = scroller.firstElementChild!;
+                assertEquals(scroller.tabIndex, 0);
+                let width = 360;
+                Object.defineProperties(scroller, {
+                    clientWidth: { value: 200 },
+                    scrollWidth: { get: () => width },
+                });
+                resized.get(content)!();
+                assertEquals(wrap.dataset.overflowRight, "true");
+                scroller.scrollLeft = 160;
+                scroller.dispatchEvent(new window.Event("scroll"));
+                assertEquals(wrap.dataset.overflowLeft, "true");
+                assertEquals(wrap.dataset.overflowRight, undefined);
+                width = 480;
+                resized.get(content)!();
+                assertEquals(wrap.dataset.overflowRight, "true");
+                width = 200;
+                resized.get(content)!();
+                assertEquals(wrap.dataset.overflowLeft, undefined);
+                assertEquals(wrap.dataset.overflowRight, undefined);
+            }
+            await ctx.render(<AssistantMarkdown text="done" />);
+            assertEquals(resized.size, 0);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+});
+
+test("streaming text preserves a native selection and its copy action inside the changed paragraph", async () => {
+    await withMounted(async (ctx) => {
+        const text = "第二段的灯塔观测记录";
+        const render = (suffix: string) => ctx.render(
+            <AssistantMarkdown text={"第一段。\n\n" + text + suffix} readOnly />,
+        );
+        await render("");
+        const paragraph = ctx.mustQuery("p:last-child");
+        const node = paragraph.firstChild!;
+        const selection = ctx.document.getSelection()!;
+        selection.setBaseAndExtent(node, 4, node, 8);
+        for (const suffix of ["：", "：风向", "：风向东北。\n\n下一段"]) {
+            await render(suffix);
+            assertEquals(selection.toString(), "灯塔观测");
+        }
+        const copy = new window.Event("copy", { bubbles: true, cancelable: true });
+        paragraph.dispatchEvent(copy);
+        assertEquals(copy.defaultPrevented, false);
+    });
+});
 
 test("HighlightedCode highlights recognized languages with safe React spans and degrades unknown languages", async () => {
     await withMounted(async (ctx) => {

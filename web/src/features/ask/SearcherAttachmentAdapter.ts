@@ -24,17 +24,24 @@ export class SearcherAttachmentAdapter implements AttachmentAdapter {
     private onProcessingEnd?: (id: string) => void;
     public accept = "*";
 
-    constructor(
-        private onError?: (error: string) => void,
-        private onClearError?: () => void,
-    ) {}
+    private readonly errors = new Map<string, { message: string }>();
 
-    public setOnError(onError?: (error: string) => void) {
-        this.onError = onError;
+    constructor(private readonly onError?: (message: string | null) => void) {}
+
+    private reportError(name: string, reason: string) {
+        const message = name && !reason.includes(name) ? `${name}：${reason}` : reason;
+        this.errors.set(name, { message });
+        this.publishErrors();
     }
 
-    public setOnClearError(onClearError?: () => void) {
-        this.onClearError = onClearError;
+    private publishErrors() {
+        this.onError?.(Array.from(this.errors.values(), (error) => error.message).join("；") || null);
+    }
+
+    public clearErrors() {
+        if (!this.errors.size) return;
+        this.errors.clear();
+        this.onError?.(null);
     }
 
     public setOnProcessingCallbacks(
@@ -60,9 +67,13 @@ export class SearcherAttachmentAdapter implements AttachmentAdapter {
         this.generation++;
         this.currentCount = 0;
         this.activeIds.clear();
+        this.errors.clear();
     }
 
     async add(state: { file: File }): Promise<PendingAttachment> {
+        const name = state.file.name;
+        // Only this specific error can be resolved by the read about to start.
+        const retry = this.errors.get(name);
         const validation = validateAttachmentFile(
             state.file,
             this.currentCount,
@@ -70,7 +81,7 @@ export class SearcherAttachmentAdapter implements AttachmentAdapter {
         );
 
         if (!validation.valid) {
-            this.onError?.(validation.reason);
+            this.reportError(name, validation.reason);
             throw new Error(validation.reason);
         }
         this.currentCount++;
@@ -86,7 +97,7 @@ export class SearcherAttachmentAdapter implements AttachmentAdapter {
             if (generation !== this.generation) throw err;
             if (this.currentCount > 0) this.currentCount--;
             const msg = err instanceof Error ? err.message : String(err);
-            this.onError?.(msg);
+            this.reportError(name, msg);
             throw err;
         } finally {
             this.onProcessingEnd?.(pendingId);
@@ -96,8 +107,10 @@ export class SearcherAttachmentAdapter implements AttachmentAdapter {
             throw new DOMException("草稿已切换", "AbortError");
         const id = item.id;
         this.activeIds.add(id);
-        this.onClearError?.();
-        const name = item.name;
+        if (retry && this.errors.get(name) === retry) {
+            this.errors.delete(name);
+            this.publishErrors();
+        }
 
         if (item.type === "image") {
             return {

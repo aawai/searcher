@@ -27,6 +27,7 @@ export interface SendChatRequestOptions {
     inheritedTools?: ChatStreamRequest["inheritedTools"];
     onMeta?: (meta: StreamMeta) => void;
     onComplete?:()=>void;
+    onScopeRejected?: (message: string) => void;
     editMessageId?: string;
     regenerateMessageId?: string;
     parentMessageId?: string;
@@ -167,6 +168,9 @@ export interface UseAskStreamOptions {
     >;
     loadHistory?: (mode: "silent") => Promise<void>;
     setError: (error: string | null) => void;
+    /** The full workspace presents failures next to their answer, unlike the inline surface. */
+    inlineMessageErrors?: boolean;
+    onStopError?: (taskId: string, error: string) => void;
     setInput?: (text: string) => void;
     newConvHistoryEnabled: boolean;
     newConvSystemInstruction: string | null;
@@ -762,11 +766,15 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     cancelTimer = undefined;
                 }
                 if (boundId) {
-                    void api("/api/ai/tasks/" + encodeURIComponent(boundId) + "/cancel", {
+                    const id = boundId;
+                    void api("/api/ai/tasks/" + encodeURIComponent(id) + "/cancel", {
                         method: "POST", keepalive: true, expectedUserId: currentUser.id,
                     }).catch(() => {
-                        if (isCurrent())
-                            latestRef.current.setError("未能确认停止，请核实生成状态。");
+                        if (!isCurrent()) return;
+                        const message = "未能确认停止，请核实生成状态。";
+                        const latest = latestRef.current;
+                        if (latest.onStopError) latest.onStopError(id, message);
+                        else latest.setError(message);
                     });
                 }
                 controller.abort();
@@ -846,6 +854,10 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 once: true,
             });
 
+            function reportFailure() {
+                if (isCurrent() && acc.errorMessage && !(acc.meta && opts.inlineMessageErrors))
+                    latestRef.current.setError(acc.errorMessage);
+            }
             const handleBlock = (block: string) => {
                 if (controller.signal.aborted) return;
                 const parseResult = parseSseBlock(block);
@@ -854,8 +866,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     tokenBatcher.cancel();
                     acc.streamFailed = true;
                     acc.errorMessage = "返回数据异常，生成未完成。";
-                    if (isCurrent())
-                        latestRef.current.setError(acc.errorMessage);
+                    reportFailure();
                     publishStream();
                     return;
                 }
@@ -883,9 +894,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                             !controller.signal.aborted,
                     );
                 }
-                if (acc.errorMessage && isCurrent()) {
-                    latestRef.current.setError(acc.errorMessage);
-                }
+                reportFailure();
                 publishStream();
             };
 
@@ -936,6 +945,9 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 if (!response.ok || !response.body) {
                     if (stopRequested) return true;
                     const payload = await response.json().catch(() => null);
+                    if (isCurrent() && sendOptions?.request?.previewId && [403, 404, 409].includes(response.status)) {
+                        sendOptions.onScopeRejected?.(payload?.message ?? "发送范围已变化，请重新核对。");
+                    }
                     throw new Error(
                         response.status === 401
                             ? "登录已过期，请重新登录。"
@@ -985,8 +997,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     acc.streamFailed = true;
                     // A server error frame can arrive just before the connection drops.
                     acc.errorMessage ??= e instanceof Error ? e.message : errorMessage(e);
-                    if (isCurrent())
-                        latestRef.current.setError(acc.errorMessage);
+                    reportFailure();
                     publishStream();
                 }
             } finally {

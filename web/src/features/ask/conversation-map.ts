@@ -1,6 +1,6 @@
 import { visibleMessageText } from "@shared/ai/projection.ts";
 import type { AiMessageDto } from "./types.ts";
-import { groupMessagesBy } from "./tree-utils.ts";
+import { groupMessagesBy } from "./reading-window.ts";
 import { parseReferencedNotesMessage } from "@shared/ai/referenced-notes.ts";
 
 /** Minimum number of user turns required before showing the conversation map. */

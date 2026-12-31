@@ -352,6 +352,38 @@ test("只统计可用于对话或图片的模型，未确认的代理型号有�
     }));
 });
 
+test("同名模型按原始 ID 区分，唯一名称仅在能力设置中展开完整身份", async () => {
+    const name = "长别名".repeat(30);
+    const id = "vendor/" + "model-".repeat(35);
+    await withMockFetch(async (url) => {
+        switch (requestPath(url)) {
+            case "/api/ai/providers": return okEnvelopeResponse([provider]);
+            case "/api/ai/models": return okEnvelopeResponse([
+                { ...model("one"), displayName: "同名", modelId: "alpha" },
+                { ...model("two"), displayName: "同名", modelId: "bravo", missing: true },
+                { ...model("three"), displayName: name, alias: name, modelId: id },
+            ]);
+            case "/api/ai/model-defaults": return okEnvelopeResponse({ models: [], defaults: {} });
+            default: throw new Error(requestPath(url));
+        }
+    }, () => withMounted(async ctx => {
+        const { AiSettings } = await import("./AiSettings.tsx");
+        function Page() { return <AiSettings host={usePagePresenter()} />; }
+        await ctx.render(<EscapeLayerProvider><MemoryRouter><Page /></MemoryRouter></EscapeLayerProvider>);
+        expect(ctx.mustQuery('[data-ai-model="one"]').textContent).toContain("alpha");
+        const removed = ctx.mustQuery('[data-ai-model="two"]');
+        expect(removed.textContent).toContain("bravo");
+        expect(removed.textContent).toContain("已下架");
+        expect(removed.querySelector('[data-ai-action="configure-model"]')?.getAttribute("aria-label")).toContain("bravo");
+        const row = ctx.mustQuery('[data-ai-model="three"]');
+        expect(row.textContent).not.toContain(id);
+        await ctx.actFlush(() => row.querySelector<HTMLElement>('[data-ai-action="configure-model"]')!.click());
+        const identity = ctx.mustQuery("[data-model-identity]");
+        expect(identity.textContent).toContain(name);
+        expect(identity.textContent).toContain(id);
+    }));
+});
+
 test("编辑时后台刷新了服务商，保存仍校验打开时的连接版本", async () => {
     authSession.isCurrent.mockReturnValue(true);
     const pending = createDeferred<Response>();

@@ -100,11 +100,13 @@ function SaveEditor({
     const [targetId, setTargetId] = useState(attempt && attempt.target.mode !== "create" ? attempt.target.documentId : "");
     const [targetEpoch, setTargetEpoch] = useState(0);
     const [refresh, setRefresh] = useState(0);
+    const diffPanel = useRef<HTMLDivElement>(null);
+    const refreshButton = useRef<HTMLButtonElement>(null);
     const [replaceSelection, setReplaceSelection] = useState(!!attempt?.selectionFingerprint);
     const [view, setView] = useState<"edit" | "preview" | "diff">("edit");
     const [saved, setSaved] = useState<ArtifactReceipt>();
     const [checked, setChecked] = useState<ArtifactReceipt>();
-    const [conflict, setConflict] = useState(false);
+    const [conflict, setConflict] = useState("");
     const [saving, setBusy] = useState(false);
     const [loadingTarget, setLoadingTarget] = useState(false);
     const busy = saving || loadingTarget;
@@ -173,16 +175,32 @@ function SaveEditor({
               original.slice(exactSelection.end) +
               markdown.slice(body.trimEnd().length)
             : undefined;
+    const staleRange = useRange && !exactSelection;
     const updated =
         mode === "append"
             ? appendToNoteMarkdown(original, markdown)
-            : (selectedUpdate ?? markdown);
+            : staleRange ? original : (selectedUpdate ?? markdown);
     const writing = selectedUpdate ?? markdown;
-    const diff = useMemo(
-        () =>
-            open && view === "diff" ? computeTextDiff(original, updated) : [],
-        [open, view, original, updated],
-    );
+    const diff = useMemo(() => {
+        if (!open || view !== "diff" || !writable) return [];
+        if (mode !== "append" || original === updated) return computeTextDiff(original, updated);
+        // Appending changes only the trimmed suffix. Keep long documents out of the LCS fallback.
+        const prefix = original.trimEnd();
+        return [
+            { type: "equal", text: prefix },
+            ...computeTextDiff(original.slice(prefix.length), updated.slice(prefix.length)),
+        ];
+    }, [open, view, writable, mode, original, updated]);
+    useLayoutEffect(() => {
+        if (!open || loadingTarget) return;
+        if (conflict) refreshButton.current?.focus();
+        else if (view === "diff" && target) {
+            const panel = diffPanel.current;
+            panel?.focus({ preventScroll: true });
+            const change = panel?.querySelector("ins, del") ?? panel;
+            change?.scrollIntoView?.({ block: "start" });
+        }
+    }, [open, loadingTarget, conflict, view, target]);
     function edit(next: string, manual = mixed) {
         const normalized = next.replace(/\r\n?/g, "\n");
         setMixed(manual && normalized !== initial);
@@ -196,11 +214,17 @@ function SaveEditor({
             (next !== "create" && next !== "append" && next !== "replace")
         )
             return;
+        if (next === mode) return;
         setMode(next);
+        setConflict("");
         setError("");
     }
     function choose(id: string) {
-        if (id !== targetId) setReplaceSelection(false);
+        if (busy || !current()) return;
+        if (id !== targetId) {
+            setReplaceSelection(false);
+            setConflict("");
+        }
         setTargetId(id);
         setRefresh((n) => n + 1);
     }
@@ -210,13 +234,20 @@ function SaveEditor({
             setTargetEpoch((n) => n + 1);
             setTarget(undefined);
             setTargetId("");
+            setConflict("");
             setView("edit");
+            return true;
         }
+        return false;
     }
     useLayoutEffect(() => {
-        setTarget(undefined);
         setLoadingTarget(false);
-        if (!open || !writable || mode === "create" || !targetId) return;
+        if (!open || !writable || mode === "create" || !targetId) {
+            setTarget(undefined);
+            setConflict("");
+            return;
+        }
+        setTarget((previous) => previous?.id === targetId ? previous : undefined);
         const controller = new AbortController();
         const { signal } = controller;
         setLoadingTarget(true);
@@ -224,20 +255,20 @@ function SaveEditor({
         api<DocumentDto>("/api/documents/" + encodeURIComponent(targetId), { signal, expectedUserId })
             .then((latest) => {
                 if (signal.aborted || !current()) return;
-                if (latest.isLocked || latest.locked || latest.kind !== "doc") {
-                    setTargetEpoch((n) => n + 1);
-                    throw new Error("此文档无法写入");
-                }
+                if (latest.id !== targetId || latest.isLocked || latest.locked || latest.kind !== "doc")
+                    throw new ApiError(423, "此文档无法写入，请重选。");
                 setTarget(latest);
                 setView("diff");
-                setConflict(false);
+                setConflict("");
             })
             .catch((err) => {
                 if (signal.aborted || !current()) return;
-                clearRevokedTarget(err);
-                setTargetId("");
-                setView("edit");
-                setError(formatSaveToNoteError(err, mode));
+                if (attempt) {
+                    clearRevokedTarget(err);
+                    setError("加载目标文档失败，请先核对上次提交。");
+                } else if (!clearRevokedTarget(err)) {
+                    setConflict("加载失败，本地编辑已保留。请重试。");
+                } else setError(formatSaveToNoteError(err, mode));
             })
             .finally(() => {
                 if (!signal.aborted) setLoadingTarget(false);
@@ -256,6 +287,7 @@ function SaveEditor({
             targetGeneration.current++;
             setTargetId("");
             setTarget(undefined);
+            setConflict("");
             setView("edit");
         }
         const unlock = events.subscribeLock(({ documentId }) => invalidate(documentId));
@@ -298,36 +330,34 @@ function SaveEditor({
             setBusy(false);
         }
     }
+    const canSubmit = writable && !attempt && !readOnly && !busy && !blocked &&
+        !!body.trim() && !staleRange && !conflict &&
+        (mode === "create" || (!!target && target.id === targetId));
     async function submit() {
-        if (
-            !writable ||
-            !current() ||
-            readOnly ||
-            busy ||
-            blocked ||
-            !body.trim() ||
-            (mode !== "create" && (!target || conflict)) ||
-            (useRange && !exactSelection && !reconciling)
-        )
+        if (!canSubmit || !current()) return;
+        if (mode !== "create" && view !== "diff") {
+            setView("diff");
             return;
+        }
+        const generation = targetGeneration.current;
         setRewrite(false);
         setChecked(undefined);
         setBusy(true);
         setError("");
         try {
             const receipt = await saveAnswer(submission());
-            if (current()) setSaved(receipt);
+            if (current() && generation === targetGeneration.current) setSaved(receipt);
         } catch (err) {
-            if (!current()) return;
+            if (!current() || generation !== targetGeneration.current) return;
             clearRevokedTarget(err);
-            setError(formatSaveToNoteError(err, mode));
             if (
                 err instanceof ApiError &&
                 err.code === 409 &&
                 !err.message.includes("本次提交") &&
                 mode !== "create"
             )
-                setConflict(true);
+                setConflict(formatSaveToNoteError(err, mode));
+            else setError(formatSaveToNoteError(err, mode));
         } finally {
             setBusy(false);
         }
@@ -401,7 +431,7 @@ function SaveEditor({
         setTargetId("");
         setReplaceSelection(false);
         setSelection(undefined);
-        setConflict(false);
+        setConflict("");
         setError("");
         setSaved(undefined);
         setMode("create");
@@ -426,20 +456,22 @@ function SaveEditor({
                 </DialogHeader>
                 {saved ? (
                     <>
-                        <div
-                            className="ask-save-note-dialog__success rounded p-3"
-                            role="status"
-                        >
-                            {checked ? "已核对上次提交" : mode === "create"
-                                ? "已存为新文档"
-                                : mode === "append"
-                                  ? "已追加到文档"
-                                  : "已更新文档"}{" "}
-                            {!checked && <>· {mode === "create" ? title : target?.displayTitle}{" "}</>}
-                            · v{saved.version}
+                        <div className="artifact-scroll" data-ask-document-scroll="">
+                            <div
+                                className="ask-save-note-dialog__success rounded p-3"
+                                role="status"
+                            >
+                                {checked ? "已核对上次提交" : mode === "create"
+                                    ? "已存为新文档"
+                                    : mode === "append"
+                                      ? "已追加到文档"
+                                      : "已更新文档"}{" "}
+                                {!checked && <>· {mode === "create" ? title : target?.displayTitle}{" "}</>}
+                                · v{saved.version}
+                            </div>
+                            {(error || readOnly) && <p role="alert">{readOnly ? READ_ONLY_MESSAGE : error}</p>}
                         </div>
-                        {(error || readOnly) && <p role="alert">{readOnly ? READ_ONLY_MESSAGE : error}</p>}
-                        <DialogFooter>
+                        <DialogFooter bordered>
                             <Button
                                 disabled={busy || readOnly || !writable}
                                 variant="outline"
@@ -458,6 +490,7 @@ function SaveEditor({
                                 关闭
                             </Button>
                             <Button
+                                variant="default"
                                 disabled={busy}
                                 onClick={() => {
                                     if (!current()) return;
@@ -473,6 +506,7 @@ function SaveEditor({
                     <>
                         <div
                             className="artifact-scroll"
+                            data-ask-document-scroll=""
                             ref={restoreScroll}
                             onScroll={(e) =>
                                 (scroll.current = e.currentTarget.scrollTop)
@@ -511,7 +545,7 @@ function SaveEditor({
                                         value={mode}
                                         onValueChange={changeMode}
                                     >
-                                        <TabsList className="ask-save-note-dialog__tabs-list w-full">
+                                        <TabsList aria-label="写入方式" className="ask-save-note-dialog__tabs-list">
                                             <TabsTrigger value="create">
                                                 新建文档
                                             </TabsTrigger>
@@ -521,7 +555,7 @@ function SaveEditor({
                                             >
                                                 追加到文档
                                             </TabsTrigger>
-                                            <TabsTrigger value="replace">
+                                            <TabsTrigger value="replace" data-ask-action="replace-document">
                                                 更新正文
                                             </TabsTrigger>
                                         </TabsList>
@@ -542,7 +576,7 @@ function SaveEditor({
                                             <ArtifactTarget
                                                 key={targetEpoch}
                                                 onChoose={choose}
-                                                value={target?.id ?? ""}
+                                                value={targetId}
                                                 disabled={busy}
                                             />
                                             {target && (
@@ -587,20 +621,7 @@ function SaveEditor({
                                                                 )}
                                                             </div>
                                                         )}
-                                                    {conflict && (
-                                                        <Button
-                                                            variant="outline"
-                                                            data-ask-action="refresh-document"
-                                                            onClick={() =>
-                                                                choose(
-                                                                    target.id,
-                                                                )
-                                                            }
-                                                            disabled={busy}
-                                                        >
-                                                            加载新版并比较
-                                                        </Button>
-                                                    )}
+
                                                 </div>
                                             )}
                                         </>
@@ -616,8 +637,8 @@ function SaveEditor({
                                                 setView(v);
                                         }}
                                     >
-                                        <TabsList>
-                                            <TabsTrigger value="edit">
+                                        <TabsList aria-label="正文视图">
+                                            <TabsTrigger value="edit" data-ask-action="edit-document">
                                                 编辑
                                             </TabsTrigger>
                                             <TabsTrigger
@@ -626,7 +647,7 @@ function SaveEditor({
                                             >
                                                 预览
                                             </TabsTrigger>
-                                            <TabsTrigger value="diff">
+                                            <TabsTrigger value="diff" data-ask-action="diff-document">
                                                 差异
                                             </TabsTrigger>
                                         </TabsList>
@@ -637,6 +658,7 @@ function SaveEditor({
                                 <>
                                     <Textarea
                                         aria-label="成果正文"
+                                        data-ask-document-body=""
                                         className="artifact-body"
                                         ref={restoreCursor}
                                         value={body}
@@ -809,8 +831,14 @@ function SaveEditor({
                             ) : (
                                 <div
                                     className="artifact-diff"
+                                    role="region"
                                     aria-label="文档改动"
+                                    data-ask-document-diff={target?.id ?? ""}
+                                    data-ask-document-version={target?.version}
+                                    ref={diffPanel}
+                                    tabIndex={0}
                                 >
+                                    {staleRange && target && <p>以下仅为最新正文，未替换选区。</p>}
                                     {diff.map((s, i) =>
                                         s.type === "delete" ? (
                                             <del key={i}>{s.text}</del>
@@ -822,76 +850,88 @@ function SaveEditor({
                                     )}
                                 </div>
                             )}
-                        </div>
-                        {checked && (
-                            <p role="status">已核对上次提交（v{checked.version}）。当前草稿未提交，可继续编辑。</p>
-                        )}
-                        {attempt && (
-                            <p role="status">{reconciling
-                                ? "目标版本已变化。仅核对上次提交，不会写入当前草稿。"
-                                : "保存结果待核实。请核对上次提交，或先检查已关联的文档。"}放弃核对不会撤销已完成的写入。</p>
-                        )}
-                        {(blocked || error || readOnly) && (
-                            <span
-                                role="alert"
-                                className="ask-save-note-dialog__error rounded p-2"
-                            >
-                                {blocked ? "回答尚未核验，无法写入。" : readOnly ? READ_ONLY_MESSAGE : error}
-                            </span>
-                        )}
-                        <DialogFooter>
-                            {writable && (
+                            {checked && (
+                                <p role="status">已核对上次提交（v{checked.version}）。当前草稿未提交，可继续编辑。</p>
+                            )}
+                            {attempt && writable && (
                                 <Button
                                     variant="ghost"
                                     disabled={busy}
                                     data-ask-action="discard-document"
                                     onClick={discard}
                                 >
-                                    {attempt ? "放弃核对并丢弃草稿" : "拒绝"}
+                                    放弃核对并丢弃草稿
+                                </Button>
+                            )}
+                        </div>
+                        <DialogFooter bordered>
+                            {(blocked || error || readOnly || attempt || conflict) && (
+                                <div className="artifact-feedback">
+                                    {attempt && (
+                                        <p role="status">{reconciling
+                                            ? "目标版本已变化。仅核对上次提交，不会写入当前草稿。"
+                                            : "保存结果待核实。请核对上次提交或检查已关联的文档。"}放弃核对不会撤销已完成的写入。</p>
+                                    )}
+                                    {(blocked || readOnly || error) && (
+                                        <p role="alert" className="ask-save-note-dialog__error rounded p-2">
+                                            {blocked ? "回答尚未核验，无法写入。" : readOnly ? READ_ONLY_MESSAGE : error}
+                                        </p>
+                                    )}
+                                    {conflict && (
+                                        <div className="artifact-conflict" data-ask-document-conflict={targetId}>
+                                            <p role="alert">{conflict}</p>
+                                            <Button
+                                                ref={refreshButton}
+                                                variant="default"
+                                                data-ask-action="refresh-document"
+                                                onClick={() => choose(targetId)}
+                                                disabled={busy}
+                                            >
+                                                {loadingTarget ? "加载中…" : "加载新版并比较"}
+                                            </Button>
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                            {writable && !attempt && (
+                                <Button
+                                    variant="ghost"
+                                    disabled={busy}
+                                    data-ask-action="discard-document"
+                                    onClick={discard}
+                                >
+                                    拒绝
                                 </Button>
                             )}
                             <Button
-                                variant="outline"
+                                variant={writable || attempt ? "outline" : "default"}
                                 disabled={busy}
                                 onClick={() => close()}
                             >
                                 返回对话
                             </Button>
-                            {attempt && (
-                                <Button variant="outline" disabled={busy} onClick={() => void reconcile()}>
-                                    核对上次提交
+                            {attempt ? (
+                                <Button
+                                    variant="default"
+                                    data-ask-action="check-document-receipt"
+                                    disabled={busy}
+                                    onClick={() => void reconcile()}
+                                >
+                                    {saving ? "核对中…" : "核对上次提交"}
                                 </Button>
-                            )}
-                            {writable && !reconciling && (
+                            ) : writable && !conflict && (
                                 <Button
                                     type="submit"
-                                    disabled={
-                                        busy ||
-                                        readOnly ||
-                                        blocked ||
-                                        !body.trim() ||
-                                        (mode !== "create" &&
-                                            (!target || conflict)) ||
-                                        (useRange && !exactSelection && !reconciling)
-                                    }
-                                    onClick={() => {
-                                        if (
-                                            mode !== "create" &&
-                                            view !== "diff"
-                                        )
-                                            setView("diff");
-                                        else void submit();
-                                    }}
+                                    variant="default"
+                                    data-ask-action="submit-document"
+                                    disabled={!canSubmit}
+                                    onClick={() => void submit()}
                                 >
-                                    {attempt && (mode === "create" || view === "diff")
-                                        ? "核对并重试"
-                                        : mode === "create"
-                                        ? "创建"
-                                        : view !== "diff"
-                                          ? "比较改动"
-                                          : mode === "append"
-                                            ? "接受并追加"
-                                            : "接受并更新"}
+                                    {saving ? "保存中…"
+                                        : loadingTarget ? "加载中…"
+                                        : mode === "create" ? "创建"
+                                        : view !== "diff" ? "比较改动"
+                                        : mode === "append" ? "接受并追加" : "接受并更新"}
                                 </Button>
                             )}
                         </DialogFooter>

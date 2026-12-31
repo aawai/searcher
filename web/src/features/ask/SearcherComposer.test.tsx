@@ -158,6 +158,74 @@ function renderComposer({
     );
 }
 
+test("选词回车保留原生行为与输入焦点，换行后普通回车只发送一次", () =>
+    withMounted(async (ctx) => {
+        const sent = vi.fn(async () => true);
+        let aui!: ReturnType<typeof useAui>;
+        await ctx.render(renderComposer({ onNewMessage: sent, onComposer: (runtime) => { aui = runtime; } }));
+        await ctx.actFlush(() => aui.composer.setText("草稿"));
+        const field = ctx.mustQuery<HTMLTextAreaElement>('[aria-label="向 AI 提问"]');
+        await ctx.actFlush(() => {
+            field.focus();
+            field.dispatchEvent(new window.CompositionEvent("compositionstart", { bubbles: true }));
+            expect(ctx.keyDown(field, "Enter", { isComposing: true }).defaultPrevented).toBe(false);
+            expect(ctx.keyDown(field, "Enter").defaultPrevented).toBe(false);
+            field.dispatchEvent(new window.CompositionEvent("compositionend", { bubbles: true }));
+            expect(ctx.keyDown(field, "Enter", { keyCode: 229 }).defaultPrevented).toBe(false);
+            expect(ctx.keyDown(field, "Enter", { shiftKey: true }).defaultPrevented).toBe(false);
+        });
+        expect(sent).not.toHaveBeenCalled();
+        expect(ctx.document.activeElement).toBe(field);
+        expect(field.value).toBe("草稿");
+        await ctx.actFlush(() => { ctx.keyDown(field, "Enter"); });
+        expect(sent).toHaveBeenCalledTimes(1);
+    }));
+
+test("附件失败与字段关联，成功添加或重选只清除对应文件的错误", () =>
+    withMounted(async (ctx) => {
+        await ctx.render(renderComposer({}));
+        const field = ctx.mustQuery('[aria-label="向 AI 提问"]');
+        const input = ctx.mustQuery<HTMLInputElement>('input[type="file"]');
+        const upload = (files: File[]) => ctx.actFlush(() => {
+            Object.defineProperty(input, "files", { value: files, configurable: true });
+            input.dispatchEvent(new window.Event("change", { bubbles: true }));
+        }, 40);
+        await upload([new File([], "first.txt"), new File([], "second.txt"), makePngFile()]);
+        const alert = ctx.mustQuery('[role="alert"]');
+        const description = ctx.document.getElementById(field.getAttribute("aria-describedby")!);
+        expect(alert.contains(description)).toBe(true);
+        expect(description?.textContent).toContain("first.txt");
+        expect(description?.textContent).toContain("second.txt");
+        expect(ctx.mustQuery(".ask-composer__attachment-name").textContent).toBe("sample.png");
+        await upload([new File(["ok"], "first.txt")]);
+        expect(alert.textContent).not.toContain("first.txt");
+        expect(alert.textContent).toContain("second.txt");
+        await ctx.actFlush(() => ctx.mustQuery('[aria-label="关闭错误提示"]').click());
+        expect(ctx.query('[role="alert"]')).toBeNull();
+        expect(field.hasAttribute("aria-describedby")).toBe(false);
+        expect(ctx.document.activeElement).toBe(field);
+    }));
+
+test("同名旧读取晚到，不能清除后来重选的失败提示", () =>
+    withMounted(async () => {
+        const slow = makePngFile("photo.png");
+        const { reader, finishRead } = holdImageRead(slow);
+        const reported = vi.fn();
+        const adapter = new SearcherAttachmentAdapter(reported);
+        const invalid = makePngFile("photo.png");
+        Object.defineProperty(invalid, "size", { value: 6 * 1024 * 1024 });
+        try {
+            await expect(adapter.add({ file: invalid })).rejects.toThrow("5 MB");
+            const pending = adapter.add({ file: slow });
+            await expect(adapter.add({ file: invalid })).rejects.toThrow("5 MB");
+            finishRead();
+            await pending;
+            expect(reported).toHaveBeenLastCalledWith(expect.stringContaining("photo.png"));
+        } finally {
+            reader.mockRestore();
+        }
+    }));
+
 test("an attachment still being decoded cannot complete in another draft", async () => {
     await withMounted(async () => {
         const adapter = new SearcherAttachmentAdapter();
@@ -210,7 +278,8 @@ test("a slow image blocks partial sends by button, Enter and submit until the wh
             expect(field.value).toBe("Compare these");
             await ctx.actFlush(finishRead, 40);
             await ctx.actFlush(() => send().click(), 40);
-            expect(sent).toHaveBeenCalledExactlyOnceWith("Compare these", files.map(({ name }) => expect.objectContaining({ name })));
+            expect(sent).toHaveBeenCalledExactlyOnceWith("Compare these",
+                files.map(({ name }) => expect.objectContaining({ name })), expect.anything());
         } finally {
             reader.mockRestore();
         }
@@ -360,12 +429,13 @@ for (const action of ["clear", "choose", "remote", "edit", "logout", "localLogou
     });
 });
 
-for (const change of ["edit", "switch", "prepare", "restore", "erase"]) test("pending composer rollback respects " + change, async () => {
+for (const change of ["edit", "switch", "prepare", "restore", "erase", "reading"]) test("pending composer rollback respects " + change, async () => {
     await withMounted(async (ctx) => {
         const result = Promise.withResolvers<boolean>();
         let aui!: ReturnType<typeof useAui>;
         let draft!: ReturnType<typeof useConversationDraft>;
         let submitted = false;
+        let ownsComposer!: () => boolean;
         function Editor() {
             const [key, setKey] = useMentionState(0);
             const [command, setCommand] = useMentionState({ text: "", version: 0 });
@@ -379,9 +449,10 @@ for (const change of ["edit", "switch", "prepare", "restore", "erase"]) test("pe
                 <SearcherAssistantRuntimeProvider
                     isRunning={false} messages={[]} draftKey={key} draftCommand={command}
                     onDraftChange={draft.change} onAttachmentCountChange={draft.attachments}
-                    onNewMessage={async (_, files) => {
+                    onNewMessage={async (_, files, submission) => {
+                        ownsComposer = submission.ownsComposer;
                         submitted = files?.[0]?.name === "original.png";
-                        const settle = draft.capture();
+                        const settle = draft.capture(ownsComposer);
                         const ok = await result.promise;
                         settle(ok);
                         return ok;
@@ -420,6 +491,31 @@ for (const change of ["edit", "switch", "prepare", "restore", "erase"]) test("pe
         }
         await ctx.actFlush(() => { aui.composer.send(); });
         expect(submitted).toBe(true);
+        if (change === "reading") {
+            expect(ownsComposer()).toBe(true);
+            const next = makePngFile("next.png");
+            const { reader, finishRead } = holdImageRead(next);
+            try {
+                let adding!: Promise<void>;
+                await ctx.actFlush(() => { adding = aui.composer.addAttachment(next); });
+                expect(ownsComposer()).toBe(false);
+                await ctx.actFlush(() => result.resolve(false));
+                await ctx.actFlush(async () => { finishRead(); await adding; });
+                expect(aui.composer.getState().attachments.map(item => item.name)).toEqual(["next.png"]);
+                expect(aui.composer.getState().text).toBe("");
+                expect(draft.missing).toBe(false);
+                const original = draft.versions.find(record => record.text === "original");
+                expect(original?.attachments).toBe(true);
+                expect(draft.current?.text).toBe("");
+                await ctx.actFlush(() => draft.choose(original!));
+                expect(aui.composer.getState().text).toBe("original");
+                expect(aui.composer.getState().attachments).toHaveLength(0);
+                expect(draft.missing).toBe(true);
+            } finally {
+                reader.mockRestore();
+            }
+            return;
+        }
         if (change === "erase") {
             await ctx.actFlush(() => aui.composer.setText("next"));
             await ctx.actFlush(() => aui.composer.setText(""));

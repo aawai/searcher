@@ -101,6 +101,10 @@ export const RUNTIME_CSS_VARIABLE_REGISTRY: Record<string, string> = {
         "ui-sdk popup runtime owner: anchor-relative transform origin for menu open/close transitions",
     "--available-height":
         "ui-sdk floating runtime owner: viewport space available to the anchored popup",
+    "--available-width":
+        "ui-sdk floating runtime owner: horizontal space inside collision padding on the placed popup",
+    "--anchor-height":
+        "ui-sdk floating runtime owner: measured anchor height used to fit a popup inside its host",
     "--anchor-width":
         "ui-sdk select/popover runtime owner: trigger width matched by the anchored popup",
 };

@@ -28,7 +28,7 @@ import {
 } from "./shared-ui.tsx";
 import { AiIconPromptSettings } from "./AiIconPromptSettings.tsx";
 import { authPath, routes } from "./routes.ts";
-import { selectBatchToggleCandidates } from "../features/ai-settings/ai-settings-helpers.ts";
+import { applyModelUpdate, mergeModel, selectBatchToggleCandidates } from "../features/ai-settings/ai-settings-helpers.ts";
 import {
     ProviderDialog,
     type ProviderSavePayload,
@@ -40,26 +40,6 @@ import "./settings.css";
 import "./ai-settings.css";
 
 type ChangeModelResult = { ok: true; model: AiModelDto } | { ok: false; message: string };
-
-// A provider refresh can withdraw a model before an earlier PATCH replies.
-// Only an explicit default selection may promote a previously unselected row.
-function mergeModel(model: AiModelDto, updated: AiModelDto | undefined) {
-    if (!updated || model.updatedAt > updated.updatedAt) return model;
-    return updated.isDefault && !model.isDefault ? { ...updated, isDefault: false } : updated;
-}
-
-function selectDefault(models: AiModelDto[], updated: AiModelDto) {
-    const target = models.find((model) => model.id === updated.id);
-    if (!target || target.updatedAt > updated.updatedAt || models.some((model) =>
-        model.providerId === updated.providerId && model.isDefault && model.updatedAt > updated.updatedAt
-    )) return models;
-    return models.map((model) => {
-        if (model.id === updated.id) return updated;
-        return model.providerId === updated.providerId && model.isDefault
-            ? { ...model, isDefault: false }
-            : model;
-    });
-}
 
 function modelEnablePatch(
     scope: AiProviderDto["scope"],
@@ -272,10 +252,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             if (!authSession.isCurrent()) return { ok: false, message: "" };
             notifyAiModelsChanged();
             if (!mounted.current) return { ok: false, message: "" };
-            setModels((prev) => providerId && updated.isDefault
-                ? selectDefault(prev, updated)
-                : prev.map((model) => model.id === id ? mergeModel(model, updated) : model)
-            );
+            setModels((prev) => applyModelUpdate(prev, updated, !!providerId));
             await load();
             if (!mounted.current || !authSession.isCurrent()) return { ok: false, message: "" };
             return { ok: true, model: updated };

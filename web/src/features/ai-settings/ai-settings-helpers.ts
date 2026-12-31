@@ -164,6 +164,28 @@ export function buildReasoningOverride(
     };
 }
 
+// A provider refresh can withdraw a model before an earlier PATCH replies.
+// Only an explicit default selection may promote a previously unselected row.
+export function mergeModel(model: AiModelDto, updated: AiModelDto | undefined) {
+    if (!updated || model.updatedAt > updated.updatedAt) return model;
+    return updated.isDefault && !model.isDefault ? { ...updated, isDefault: false } : updated;
+}
+
+export function applyModelUpdate(models: AiModelDto[], updated: AiModelDto, selectingDefault: boolean) {
+    if (!selectingDefault || !updated.isDefault)
+        return models.map(model => model.id === updated.id ? mergeModel(model, updated) : model);
+    const target = models.find((model) => model.id === updated.id);
+    if (!target || target.updatedAt > updated.updatedAt || models.some((model) =>
+        model.providerId === updated.providerId && model.isDefault && model.updatedAt > updated.updatedAt
+    )) return models;
+    return models.map((model) => {
+        if (model.id === updated.id) return updated;
+        return model.providerId === updated.providerId && model.isDefault
+            ? { ...model, isDefault: false }
+            : model;
+    });
+}
+
 export function selectBatchToggleCandidates(
     scope: AiProviderDto["scope"],
     targetModels: readonly AiModelDto[],

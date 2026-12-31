@@ -1,13 +1,61 @@
 import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
-import { act, useState } from "react";
+import { act, useLayoutEffect, useState } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { withMounted } from "../testing/react.ts";
 import {
     NavigationGuardProvider,
     useDestructiveAction,
+    useNavigationBarrier,
     useNavigationGuard,
 } from "./navigation-guards.tsx";
+
+test("后台回交在取消后恢复，在批准后仍等待实际路由提交", async () => {
+    await withMounted(async ctx => {
+        const loading = Promise.withResolvers<void>();
+        let busy!: () => boolean;
+        let attempted = 0;
+        function Owner() {
+            const read = useNavigationBarrier();
+            const requestAction = useDestructiveAction();
+            const guard = useNavigationGuard({ blocks: () => true, warnOnUnload: () => false });
+            useLayoutEffect(() => { busy = read; }, [read]);
+            return guard ? <><button id="cancel" onClick={guard.reset} />
+                <button id="approve" onClick={guard.proceed} /></>
+                : <button id="request" onClick={() => requestAction(() => { attempted++; })} />;
+        }
+        const router = createMemoryRouter([{
+            path: "*", element: <NavigationGuardProvider><Owner /></NavigationGuardProvider>,
+            loader: ({ request }) => new URL(request.url).pathname === "/ask" ? loading.promise.then(() => null) : null,
+            hydrateFallbackElement: null,
+        }], { initialEntries: ["/ask/first"] });
+        try {
+            await ctx.render(<RouterProvider router={router} />);
+            const next = () => ctx.actFlush(() => { void router.navigate("/ask"); });
+            await next();
+            assert(busy());
+            await ctx.actFlush(() => ctx.mustQuery("#cancel").click());
+            assert(!busy());
+            // Confirming an account operation is not evidence of a route change.
+            await ctx.actFlush(() => ctx.mustQuery("#request").click());
+            assert(busy());
+            await ctx.actFlush(() => ctx.mustQuery("#approve").click());
+            assertEquals(attempted, 1);
+            assert(!busy());
+            assertEquals(router.state.location.pathname, "/ask/first");
+            await next();
+            await ctx.actFlush(() => ctx.mustQuery("#approve").click());
+            assertEquals(router.state.location.pathname, "/ask/first");
+            assert(busy());
+            await ctx.actFlush(() => loading.resolve());
+            assertEquals(router.state.location.pathname, "/ask");
+            assert(!busy());
+        } finally {
+            loading.resolve();
+            router.dispose();
+        }
+    });
+});
 
 test("navigation guards preserve the original destination until every owner approves", async () => {
     await withMounted(async (ctx) => {

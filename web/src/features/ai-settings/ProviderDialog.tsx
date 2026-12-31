@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select.tsx";
 import { SecretInput } from "../../components/searcher/SecretInput.tsx";
 import { FormField, FormFields, StatusBanner } from "../../components/searcher/semantic.tsx";
-import { api, json } from "../../lib/api.ts";
+import { api, ApiError, json } from "../../lib/api.ts";
 import { useAiPolicy } from "../ask/ai-access.tsx";
 import { ProviderModelReview } from "./ProviderModelReview.tsx";
 
@@ -71,21 +71,45 @@ const presets = [
     { value: "custom", label: "自定义", url: "" },
 ];
 
+type Review = ProviderPreview | "manual" | null;
+
 export function ProviderDialog(props: ProviderDialogProps) {
-    const title = props.action === "manual" ? "按 ID 添加" : props.action === "review" ? "检查模型更新" : props.editingProvider ? "编辑服务商" : "添加服务商";
+    const key = JSON.stringify([props.expectedUserId, props.editingProvider?.id, props.action, props.quickConnect, props.fixedScope]);
+    return <ProviderSession key={key} {...props} />;
+}
+
+function ProviderSession(props: ProviderDialogProps) {
+    const initial = props.action === "manual" ? "manual" : null;
+    const [review, setReview] = useState<Review>(initial);
+    const [authorizing, setAuthorizing] = useState(false);
+    useEffect(() => {
+        if (!props.open) {
+            setReview(initial);
+            setAuthorizing(false);
+        }
+    }, [props.open, initial]);
+    const title = review === "manual" ? "按 ID 添加" : review ? "核对模型" : props.action === "review" ? "检查模型更新" : props.editingProvider ? "编辑服务商" : "添加服务商";
     return (
         <Dialog open={props.open} onOpenChange={(open) => {
-            if (!open && !props.working) props.onClose();
+            if (!open && !props.working && !authorizing) props.onClose();
         }}>
-            <DialogContent aria-label={title} scrollable className="ai-provider-dialog max-h-[85dvh]">
+            <DialogContent aria-label={title} scrollable className="ai-provider-dialog" data-provider-stage={review ? "review" : "connection"}>
                 <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
-                {props.open && <ProviderForm key={JSON.stringify([props.expectedUserId, props.editingProvider?.id, props.action])} {...props} />}
+                {props.open && <ProviderForm {...props} review={review} setReview={setReview} authorizing={authorizing} setAuthorizing={setAuthorizing} />}
             </DialogContent>
         </Dialog>
     );
 }
 
-function ProviderForm({ editingProvider: editing, expectedUserId, action, quickConnect = false, allowSystemScope = false, fixedScope, models, defaults, isAdmin, working, onClose, onSave }: ProviderDialogProps) {
+function ProviderForm({ editingProvider, expectedUserId, action, quickConnect = false, allowSystemScope = false, fixedScope, models, defaults, isAdmin, working, onClose, onSave,
+    review, setReview, authorizing, setAuthorizing }: ProviderDialogProps & {
+        review: Review;
+        setReview: (next: Review) => void;
+        authorizing: boolean;
+        setAuthorizing: (next: boolean) => void;
+    }) {
+    const [refreshed, setRefreshed] = useState<AiProviderDto>();
+    const editing = refreshed ?? editingProvider;
     const isQuick = quickConnect && !editing && !action;
     const defaultPreset = isQuick ? presets[0] : presets.find((p) => p.value === "custom")!;
     const { can, authorize, state, refresh } = useAiPolicy();
@@ -100,9 +124,9 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
     const [scope, setScope] = useState<"user" | "system">(fixedScope ?? editing?.scope ?? "user");
     const [enabled, setEnabled] = useState<boolean>();
     const [approve, setApprove] = useState(false);
-    const [review, setReview] = useState<ProviderPreview | "manual" | null>(action === "manual" ? "manual" : null);
+    const [revisionConflict, setRevisionConflict] = useState(false);
     const [error, setError] = useState("");
-    const [previousSelection, setPreviousSelection] = useState<string[]>([]);
+    const [previousSelection, setPreviousSelection] = useState<ProviderSelection & { selected?: string[] }>();
     const [conflicted, setConflicted] = useState(false);
     const [loading, setLoading] = useState(false);
     const request = useRef<AbortController | null>(null);
@@ -110,7 +134,6 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
     const quickKeyRef = useRef<{ fingerprint: string; key: string }>({ fingerprint: "", key: "" });
     const apiKeyInputRef = useRef<HTMLInputElement>(null);
     const active = useRef(false);
-    const [authorizing, setAuthorizing] = useState(false);
     const previousStep = useRef(review);
     const fetchButton = useRef<HTMLButtonElement>(null);
     const manualButton = useRef<HTMLButtonElement>(null);
@@ -135,30 +158,42 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
         };
     }, []);
 
-    const resolved = resolveProviderProtocol(baseUrl.trim(), protocol);
-    const local = isLocalOllama(baseUrl.trim());
-    const keyless = authMode === "none" && local && protocol === "ollama";
-    const resolvedName = name.trim() || (isQuick ? hostFallbackName(baseUrl) : "");
+    const reviewingSaved = action && editing;
+    const currentUrl = reviewingSaved ? reviewingSaved.baseUrl : baseUrl.trim();
+    const currentProtocol = reviewingSaved ? reviewingSaved.protocol ?? "openai-compatible" : protocol;
+    const currentAuth = reviewingSaved ? reviewingSaved.authMode ?? "key" : authMode;
+    const resolved = resolveProviderProtocol(currentUrl, currentProtocol);
+    const local = isLocalOllama(currentUrl);
+    const keyless = currentAuth === "none" && local && resolved === "ollama";
+    const resolvedName = reviewingSaved ? reviewingSaved.name : name.trim() || (isQuick ? hostFallbackName(baseUrl) : "");
     const connection = {
-        name: resolvedName, baseUrl: baseUrl.trim(), apiKey: keyless ? "" : apiKey.trim(), scope,
+        name: resolvedName, baseUrl: currentUrl, apiKey: keyless ? "" : apiKey.trim(), scope,
         discoveryMode: resolved === "openai-compatible" && editing ? editing.discoveryMode : "auto" as const,
-        protocol, authMode,
+        protocol: currentProtocol, authMode: currentAuth,
     };
     // Compare before interpreting /models: it may be part of the saved tenant root.
     const address = normalizedAddress(connection.baseUrl);
     const savedRoot = editing && address === editing.baseUrl;
-    const sameAddress = savedRoot && (editing.authMode ?? "key") === authMode &&
+    const sameAddress = savedRoot && (editing.authMode ?? "key") === currentAuth &&
         (editing.protocol ?? "openai-compatible") === resolved;
     const url = URL.parse(connection.baseUrl);
-    const valid = connection.name && url && /^https?:$/.test(url.protocol) && !url.username && !url.password && !url.search && !url.hash && (keyless || sameAddress || connection.apiKey);
+    const validAddress = url && /^https?:$/.test(url.protocol) && !url.username && !url.password && !url.search && !url.hash;
+    const valid = connection.name && validAddress && (keyless || sameAddress || connection.apiKey);
     const busy = working || loading || authorizing;
     const shared = scope === "system";
     const pending = isAdmin && shared && editing?.sharedUsagePending;
+    const approvalBlocked = pending && approve && !writable;
     const destination = savedRoot ? editing.baseUrl : providerApiRoot(connection.baseUrl, resolved);
-    const recipient = connection.baseUrl && (!url || !/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash)
+    const recipient = connection.baseUrl && !validAddress
         ? "请填写 HTTP 或 HTTPS 地址，不含登录凭据、查询参数或片段。"
         : keyless ? "本机免认证，不发送密钥：" + destination : destination
-        ? `密钥接收地址：${destination}${/^http:\/\//i.test(destination) ? "（HTTP 明文）" : ""}` : "请先填写接收密钥的地址";
+        ? `密钥接收地址：${destination}` : "请先填写接收密钥的地址";
+    const http = validAddress && url.protocol === "http:";
+    const warning = http && (
+        <p id="ai-http-risk" data-ai-risk="http" role="alert">
+            {keyless ? "HTTP 明文传输，请求内容未加密。" : "HTTP 明文传输，密钥可能泄露。"}
+        </p>
+    );
     const reviewProtocol = review && review !== "manual" ? review.protocol ?? resolved : resolved;
     const scopeNote = shared
         ? "系统共享：所有登录用户均可使用已开放的模型，费用由服务商账户承担，受共享用量限额约束。"
@@ -169,6 +204,7 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
             setError("");
             setApiKey("");
             setAuthMode("key");
+            setPreviousSelection(undefined);
             setApprove(false);
         }
         setBaseUrl(value);
@@ -181,28 +217,42 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
     }
 
     async function fetchPreview() {
-        if (!valid || busy || request.current || saving.current) return;
+        if (!valid || busy || request.current || saving.current || (action && !writable)) return;
         const controller = new AbortController();
         request.current = controller;
         setLoading(true);
         setError("");
         try {
+            if (revisionConflict && reviewingSaved) {
+                const providers = await api<AiProviderDto[]>("/api/ai/providers", { signal: controller.signal, expectedUserId });
+                if (controller.signal.aborted) return;
+                const latest = providers.find((item) => item.id === reviewingSaved.id && item.scope === scope);
+                if (!latest) {
+                    setError("服务商或使用范围已变更，请关闭后重新选择服务商。");
+                    return;
+                }
+                setRefreshed(latest);
+                setRevisionConflict(false);
+                return;
+            }
             const path = action && editing ? "/api/ai/providers/" + encodeURIComponent(editing.id) + "/preview" : "/api/ai/providers/preview";
             const result = await api<ProviderPreview>(path, {
                 ...json("POST", action ? { expectedUpdatedAt: editing?.updatedAt } : connection), signal: controller.signal, expectedUserId,
             });
             if (controller.signal.aborted) return;
             if (result.models.length) setReview(result);
-            else setError("目录中没有模型，请检查地址或按 ID 添加。");
+            else setError(writable ? "目录中没有模型，请检查地址或按 ID 添加。" : "目录中没有模型，请检查地址。");
         } catch (e) {
-            if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "获取失败，请重试");
+            if (controller.signal.aborted) return;
+            if (reviewingSaved && e instanceof ApiError && e.code === 409) setRevisionConflict(true);
+            setError(e instanceof Error ? e.message : "获取失败，请重试");
         } finally {
             if (request.current === controller) stopPreview();
         }
     }
 
     async function save(selection: ProviderSelection & { selected?: string[]; requestKey?: string }) {
-        if (!valid || busy || conflicted || saving.current || (!writable && (action || review === "manual"))) return;
+        if (!valid || busy || conflicted || approvalBlocked || saving.current || (!writable && (action || review === "manual"))) return;
         saving.current = true;
         setAuthorizing(true);
         setError("");
@@ -221,13 +271,13 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
             });
             if (!active.current) return;
             if (message && typeof message !== "string") {
-                if (selection.selected) setPreviousSelection(selection.selected);
+                setPreviousSelection(selection);
                 setConflicted(true);
                 setError(message.conflict);
             } else if (message) setError(message);
         } finally {
             saving.current = false;
-            setAuthorizing(false);
+            if (active.current) setAuthorizing(false);
         }
     }
 
@@ -241,13 +291,19 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
         return quickKeyRef.current.key;
     }
 
+    const mustReview = isQuick && !!previousSelection;
     const suggestManualFallback = isQuick && !review && /(?:模型|目录|未获取|\/models)/i.test(error);
+    const summary = <div className="ai-provider-summary">
+        <p><strong>{connection.name}</strong> · {protocols[reviewProtocol]} · {keyless ? "本机免认证" : "API Key 认证"}</p>
+        <p>{scopeNote}</p>
+        <p>{recipient}</p>
+    </div>;
     const notice = <>
         {error && (
-            <StatusBanner ref={errorNotice} tone="error" className="flex flex-wrap items-center justify-between gap-2">
+            <StatusBanner ref={errorNotice} data-ai-conflict={conflicted || revisionConflict ? "provider" : undefined} tone="error" className="flex flex-wrap items-center justify-between gap-2">
                 <span className="min-w-0 flex-1">{error}</span>
                 {suggestManualFallback && writable && (
-                    <Button type="button" variant="outline" size="sm" onClick={() => {
+                    <Button type="button" variant="outline" size="sm" data-ai-action="manual-models" disabled={busy || !valid} onClick={() => {
                         setError("");
                         setReview("manual");
                     }}>填写模型 ID</Button>
@@ -266,35 +322,37 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
             preview={review === "manual" ? null : review}
             writable={writable} working={busy} onSave={save} shared={shared} conflicted={conflicted} previousSelection={previousSelection}
             onBack={() => { setReview(null); setError(""); setConflicted(false); }}
-            onClose={onClose} error={notice}
+            onClose={onClose} error={notice} warning={warning}
         >
-            <p className="break-all">{connection.name} · {scopeNote}</p>
-            <p className="break-all">{recipient}</p>
-            <p>{protocols[reviewProtocol]} · {keyless ? "本机免认证" : "API Key 认证"}</p>
+            {summary}
         </ProviderModelReview>
     );
 
     if (action && editing) return (
         <>
             <div className="ai-provider-fields grid gap-3">
-                <p className="break-all">{connection.name} · {protocols[resolved]} · {scopeNote}</p>
-                <p className="break-all">{recipient}</p>
+                {summary}
+                {refreshed && <p>已更新连接，请核对地址、协议与使用范围后再获取目录。</p>}
                 <p>只读取目录，不调用模型。核对后仅应用勾选项，保留手动设置。</p>
                 {!writable && <p>当前仅可查看，无法应用识别结果。</p>}
                 {notice}
             </div>
-            <DialogFooter>
-                <Button type="button" variant="outline" onClick={loading ? stopPreview : onClose}>{loading ? "取消获取" : "取消"}</Button>
-                <Button ref={fetchButton} data-ai-action="fetch-models" type="button" disabled={busy || !writable} onClick={() => void fetchPreview()}>{loading ? "获取中…" : "获取模型"}</Button>
+            <DialogFooter bordered>
+                {warning}
+                <Button type="button" variant="outline" disabled={working || authorizing} onClick={loading ? stopPreview : onClose}>{loading ? "取消获取" : "取消"}</Button>
+                <Button ref={fetchButton} variant="default" data-ai-action="fetch-models" aria-live="polite" type="button" aria-describedby={http ? "ai-http-risk" : undefined}
+                    disabled={busy || !writable || !valid} onClick={() => void fetchPreview()}>{loading ? "获取中…" : revisionConflict ? "刷新连接" : "获取模型"}</Button>
             </DialogFooter>
         </>
     );
 
     return (
-        <form className="ai-provider-form" onSubmit={(event) => {
+        <form className="ai-provider-form" onKeyDown={(event) => {
+            if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
+        }} onSubmit={(event) => {
             event.preventDefault();
             if (editing) void save({});
-            else if (isQuick) void save({ requestKey: nextQuickRequestKey() });
+            else if (isQuick && !mustReview) void save({ requestKey: nextQuickRequestKey() });
             else void fetchPreview();
         }}>
             <FormFields className="ai-provider-fields">
@@ -353,6 +411,7 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
                             setApiKey("");
                             setProtocol("ollama");
                             setAuthMode(checked ? "none" : "key");
+                            setPreviousSelection(undefined);
                             setApprove(false);
                         }} />
                         本机免认证（仅限 Searcher 服务器上的 Ollama，不是浏览器所在设备）
@@ -362,11 +421,15 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
                     hint={<span className="break-all">{recipient}{editing && !sameAddress && "。地址或认证方式已变更，请重新填写 Key"}{editing && !editing.enabled && enabled === undefined && "。填写新 Key 后将自动启用"}</span>}>
                     <SecretInput ref={apiKeyInputRef} key={JSON.stringify([address, protocol])} id="ai-api-key" required={!sameAddress}
                         disabled={busy || !connection.baseUrl} autoComplete="off" aria-describedby="ai-api-key-hint"
-                        value={apiKey} onInput={(e) => setApiKey(e.currentTarget.value)}
+                        value={apiKey} onInput={(e) => {
+                            setError("");
+                            if (apiKey.trim() !== e.currentTarget.value.trim()) setApprove(false);
+                            setApiKey(e.currentTarget.value);
+                        }}
                         placeholder={sameAddress ? "留空则不修改" : "sk-..."}
                         showLabel="显示 API Key" hideLabel="隐藏 API Key" />
                 </FormField>}
-                {connection.baseUrl && <p className="text-sm">接口协议：{protocols[resolved]}</p>}
+                <p>{connection.baseUrl && <>接口协议：{protocols[resolved]} · </>}{scopeNote}</p>
                 {editing && (
                     <div className="ai-provider-enable-row flex items-center justify-between gap-3 px-3 py-2 rounded-[var(--control-radius)] bg-[var(--surface)]">
                         <label htmlFor="ai-provider-enabled-switch" className="font-medium cursor-pointer">启用服务商</label>
@@ -384,6 +447,7 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
                                     onValueChange={(next) => {
                                         if (next === "user" || next === "system") {
                                             setScope(next);
+                                            setPreviousSelection(undefined);
                                             setApprove(false);
                                         }
                                     }}>
@@ -397,6 +461,8 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
                                 if (!next || next === protocol) return;
                                 setApiKey("");
                                 setAuthMode("key");
+                                setPreviousSelection(undefined);
+                                setError("");
                                 touched.current.protocol = true;
                                 setProtocol(next as ProtocolChoice);
                                 setApprove(false);
@@ -409,40 +475,42 @@ function ProviderForm({ editingProvider: editing, expectedUserId, action, quickC
                         </FormField>
                         {isQuick && writable && (
                             <div className="flex flex-wrap gap-2">
-                                <Button type="button" variant="outline" size="sm" disabled={busy || !valid} onClick={() => void fetchPreview()}>
+                                {!mustReview && <Button data-ai-action="fetch-models" type="button" variant="outline" size="sm" disabled={busy || !valid} onClick={() => void fetchPreview()}>
                                     预览并筛选模型
-                                </Button>
-                                <Button type="button" variant="outline" size="sm" disabled={busy || !valid} onClick={() => setReview("manual")}>
+                                </Button>}
+                                {!suggestManualFallback && <Button data-ai-action="manual-models" type="button" variant="outline" size="sm" disabled={busy || !valid} onClick={() => setReview("manual")}>
                                     填写模型 ID
-                                </Button>
+                                </Button>}
                             </div>
                         )}
                     </div>
                 </details>
-                {isAdmin && allowSystemScope && <p>{scopeNote}</p>}
+                {mustReview && <p>目录已变更，请重新获取并核对模型。</p>}
                 {pending && (
                     <label className="flex items-start gap-2">
-                        <Checkbox checked={approve} disabled={busy || !writable} onCheckedChange={setApprove} />
+                        <Checkbox data-ai-action="approve-shared-usage" checked={approve} disabled={busy || (!writable && !approve)} onCheckedChange={setApprove} />
                         同意开放新的付费用途（包括图片生成和编辑）；不勾选则保持原范围
-                        {!writable && "。当前部署未开放模型配置权限"}
+                        {!writable && (approve ? "。权限已变更，请取消勾选后再保存连接。" : "。当前部署未开放模型配置权限")}
                     </label>
                 )}
                 {notice}
             </FormFields>
-            <DialogFooter>
-                <Button type="button" variant="outline" disabled={working} onClick={loading ? stopPreview : onClose}>
+            <DialogFooter bordered>
+                {warning}
+                <Button type="button" variant="outline" disabled={working || authorizing} onClick={loading ? stopPreview : onClose}>
                     {loading ? "取消获取" : "取消"}
                 </Button>
                 {!isQuick && !editing && writable && (
-                    <Button ref={manualButton} type="button" variant="outline" disabled={busy || !valid} onClick={(event) => {
+                    <Button data-ai-action="manual-models" ref={manualButton} type="button" variant="outline" disabled={busy || !valid} onClick={(event) => {
                         if (event.currentTarget.closest("form")?.reportValidity()) {
                             setError("");
                             setReview("manual");
                         }
                     }}>按 ID 添加</Button>
                 )}
-                <Button ref={fetchButton} type="submit" disabled={busy || !valid}>
-                    {loading ? "获取中…" : working ? "保存中…" : editing ? "保存" : isQuick ? "连接并保存" : "获取模型"}
+                <Button ref={fetchButton} variant="default" aria-live="polite" type="submit" disabled={busy || !valid || approvalBlocked}
+                    aria-describedby={http ? "ai-http-risk" : undefined} data-ai-action={editing || (isQuick && !mustReview) ? "save-provider" : "fetch-models"}>
+                    {loading ? "获取中…" : working || authorizing ? "保存中…" : editing ? "保存" : isQuick && !mustReview ? "连接并保存" : "获取模型"}
                 </Button>
             </DialogFooter>
         </form>

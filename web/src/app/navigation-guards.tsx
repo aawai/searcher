@@ -59,6 +59,7 @@ type Pending = {
 type ContextValue = {
     register: (id: symbol, guard: GuardRef) => () => void;
     pending: Pending | null;
+    inFlight: () => boolean;
     proceed: (decision: Pending) => void;
     reset: (decision: Pending) => void;
     requestDestructiveAction: RequestDestructiveAction;
@@ -72,7 +73,7 @@ function historyIndex(): number | null {
     return typeof index === "number" && Number.isInteger(index) ? index : null;
 }
 
-function historyKey(): string | null {
+export function historyKey(): string | null {
     const state: unknown = globalThis.history?.state;
     if (!state || typeof state !== "object" || !("idx" in state)) return null;
     if (!("key" in state) || state.key === undefined) return "default";
@@ -385,9 +386,12 @@ export function NavigationGuardProvider({ children }: { children: ReactNode }) {
             globalThis.removeEventListener("beforeunload", preventUnload);
     }, []);
 
+    // Background work must not start a second navigation in the interval
+    // between approving the last guard and committing the new location.
+    const inFlight = useCallback(() => !!(current.current || candidate.current || replay.current || committed.current), []);
     const value = useMemo(
-        () => ({ register, pending, proceed, reset, requestDestructiveAction }),
-        [register, pending, proceed, reset, requestDestructiveAction],
+        () => ({ register, pending, inFlight, proceed, reset, requestDestructiveAction }),
+        [register, pending, inFlight, proceed, reset, requestDestructiveAction],
     );
     return (
         <NavigationGuardContext.Provider value={value}>
@@ -401,6 +405,15 @@ export function useNavigationPending(): boolean {
     const context = useContext(NavigationGuardContext);
     if (!context) throw new Error("NavigationGuardProvider is required");
     return context.pending !== null;
+}
+
+const awaitingDecision = () => true;
+
+/** Read in an effect or handler. A cancelled decision releases paused work. */
+export function useNavigationBarrier() {
+    const context = useContext(NavigationGuardContext);
+    if (!context) throw new Error("NavigationGuardProvider is required");
+    return context.pending ? awaitingDecision : context.inFlight;
 }
 
 /** Ask only the owners whose content the requested revocation affects. */

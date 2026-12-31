@@ -282,6 +282,44 @@ test("only whitelisted identifiers survive a restart, never attachment payloads,
     });
 });
 
+test.each([false, true])("only an accepted image moves the live editor with its files and private background (temporary %s)", async temporary => {
+    await withMounted(async ({ render, actFlush }) => {
+        let draft!: ReturnType<typeof useConversationDraft>;
+        const restore = vi.fn();
+        function Editor({ id, leaf }: { id: string | null; leaf: string | null }) {
+            draft = useConversationDraft({ accountId: "writer", conversationId: id, branchId: leaf, temporary,
+                onRestore: restore, validateReference: () => true });
+            return null;
+        }
+        await render(<Editor id={null} leaf={null} />);
+        const key = draft.composerKey;
+        const refs = [{ messageId: "passage" }];
+        await actFlush(() => draft.change("unsent", refs, 1, { hadBackground: true }));
+        restore.mockClear();
+        draft.followImage("bound", "first");
+        await render(<Editor id="bound" leaf={null} />);
+        await actFlush(() => draft.change("newer"));
+        await render(<Editor id="bound" leaf="first" />);
+        draft.followImage("bound", "second");
+        await render(<Editor id="bound" leaf="second" />);
+        expect(draft.current).toMatchObject({ text: "newer", refs, attachments: true,
+            limits: { hadBackground: true }, scope: { conversationId: "bound", branchId: "second" } });
+        expect(draft.missing).toBe(false);
+        expect(restore).not.toHaveBeenCalled();
+        expect(draft.composerKey).toBe(key);
+        draft.followImage("bound", "third");
+        await render(<Editor id="bound" leaf="side:other" />);
+        expect(draft.current).toBeUndefined();
+        expect(draft.composerKey).not.toBe(key);
+        await actFlush(() => draft.change("side draft"));
+        await render(<Editor id="bound" leaf="third" />);
+        expect(draft.current).toBeUndefined();
+        await render(<Editor id="bound" leaf="second" />);
+        expect(draft.current?.text).toBe("newer");
+        expect(draft.missing).toBe(true);
+    });
+});
+
 test("branch restore validates stale references, old acknowledgement cannot remove edits, temporary conversion clears siblings", async () => {
     await withMounted(async ({ render, actFlush }) => {
         let d!: ReturnType<typeof useConversationDraft>;
@@ -536,6 +574,38 @@ test("selection is trimmed and anchored to one answer, even across inline markup
         expect(selectedAnswer(host, range)).toBeNull();
     });
 });
+
+test.each([true, false])("分离的新稿仍可编辑，但确认发送前不能删除任一冲突版本（受理：%s）", accepted =>
+    withMounted(async ({ render, actFlush, host }) => {
+        let draft!: ReturnType<typeof useConversationDraft>;
+        function Editor() {
+            draft = useConversationDraft({
+                accountId: "owner", conversationId: "chat", branchId: null, temporary: false,
+                onRestore: vi.fn(), validateReference: () => true,
+            });
+            return <EscapeLayerProvider><DraftNotice draft={draft} /></EscapeLayerProvider>;
+        }
+        await render(<Editor />);
+        await actFlush(() => draft.change("审核中的原稿"));
+        const original = draft.current!;
+        let settle!: ReturnType<typeof draft.capture>;
+        await actFlush(() => { settle = draft.capture(); });
+        await actFlush(() => draft.change("新稿"));
+        const buttons = () => Array.from(host.querySelectorAll<HTMLButtonElement>("details button"));
+        expect(buttons().map(b => b.disabled)).toEqual([true, true]);
+        await actFlush(() => draft.choose(original));
+        expect(draft.current?.text).toBe("新稿");
+        await actFlush(() => draft.change("仍可编辑的新稿"));
+        await actFlush(() => settle(accepted));
+        if (accepted) {
+            expect(draft.versions.map(v => v.text)).toEqual(["仍可编辑的新稿"]);
+            expect(buttons()).toHaveLength(0);
+        } else {
+            expect(buttons().map(b => b.disabled)).toEqual([false, false]);
+            await actFlush(() => draft.choose(original));
+            expect(draft.current?.text).toBe("审核中的原稿");
+        }
+    }));
 
 test.each([true, false])("等待发送确认时不允许清除，回执成功：%s", (accepted) =>
     withMounted(async ({ render, actFlush, mustQuery }) => {

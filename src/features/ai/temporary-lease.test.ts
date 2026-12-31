@@ -31,7 +31,7 @@ import { TemporaryLeaseOwner } from "../../../web/src/features/ask/temporary-lea
 async function withLeaseFixture(
     fn: (fx: {
         service: AiService;
-        owner: (onWarn?: (msg: string) => void) => TemporaryLeaseOwner;
+        owner: (onWarn?: (msg: string) => void, onHealthy?: () => void) => TemporaryLeaseOwner;
         delayAcquire: (
             v?: { acquired: () => void; until: Promise<void> },
         ) => void;
@@ -115,8 +115,8 @@ async function withLeaseFixture(
     try {
         await fn({
             service,
-            owner: (onWarn = () => {}) => {
-                const o = new TemporaryLeaseOwner(onWarn);
+            owner: (onWarn = () => {}, onHealthy) => {
+                const o = new TemporaryLeaseOwner(onWarn, onHealthy);
                 owners.push(o);
                 return o;
             },
@@ -212,7 +212,12 @@ test("offline lease renewal warns and preserves the session after reconnection",
         const origClear = globalThis.clearTimeout;
         let timer: (() => void) | undefined;
         const warned = Promise.withResolvers<string>();
-        const owner = fx.owner(warned.resolve);
+        const healthy = Promise.withResolvers<void>();
+        let interrupted = false;
+        const owner = fx.owner((message) => {
+            interrupted = true;
+            warned.resolve(message);
+        }, () => { if (interrupted) healthy.resolve(); });
         try {
             globalThis.setTimeout = ((cb: () => void) => {
                 timer = cb;
@@ -230,6 +235,7 @@ test("offline lease renewal warns and preserves the session after reconnection",
             if (!timer) throw new Error("renewal retry was not registered");
             timer();
             await fx.renewalsSettled();
+            await healthy.promise;
             now += 21 * 60_000;
             assertEquals(
                 await fx.service.purgeExpiredTemporaryConversations(),

@@ -40,8 +40,8 @@ it("切回对话只更新同轮次的回答，不覆盖本地流、不从旁支�
     expect(projected.head).toBe(answer.id);
     const sameHead = { ...stream, head: answer.id };
     const restored = projectGeneration({ ...view, leaf: answer.id, reading: sameHead });
-    expect(generationAnnouncement(all, sameHead, restored)).toEqual({ status: "streaming", length: progress.text.length });
-    expect(generationAnnouncement(all, sameHead, sameHead).length).toBe(answer.content.length);
+    expect(generationAnnouncement([active], sameHead, restored)).toBe("streaming");
+    expect(generationAnnouncement([active], sameHead, sameHead)).toBe("complete");
     expect(projected.messages.filter((m) => m.id === answer.id)).toEqual([
         expect.objectContaining({ content: "restored", parts: [{ type: "text", text: "restored" }, ...progress.parts] }),
     ]);

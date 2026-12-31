@@ -494,7 +494,11 @@ export const ConversationHeader = memo(function ConversationHeader({
                         </TooltipTrigger>
                         <TooltipContent>对话设置</TooltipContent>
                     </Tooltip>
-                    <DropdownMenuContent sideOffset={6} aria-label="对话菜单">
+                    <DropdownMenuContent
+                        className="ask-conversation-menu"
+                        sideOffset={6}
+                        aria-label="对话菜单"
+                    >
                         {messages.length > 0 && (
                             <DropdownMenuItem onClick={onOpenSearch}>
                                 <ChromeIcon

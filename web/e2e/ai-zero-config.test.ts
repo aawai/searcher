@@ -121,14 +121,13 @@ test("V01/V03/V04/V16: 空会话就地快速连接、推荐默认、手动兜底
                 await dialog(manualPage).locator("#ai-api-key").fill("sk-private-manual");
                 await dialog(manualPage).locator('button[type="submit"]').click();
                 // Real 404 from /models surfaces error banner with inline manual fallback button.
-                await dialog(manualPage).locator('[role="alert"]').waitFor({ state: "visible" });
-                // e2e-copy-ok: inline manual fallback button in quick-connect error banner
-                await dialog(manualPage).locator('[role="alert"] button').filter({ hasText: "填写模型 ID" }).click();
+                const manual = dialog(manualPage).locator('[role="alert"] [data-ai-action="manual-models"]');
+                await manual.waitFor({ state: "visible" });
+                expect(await dialog(manualPage).locator('[role="alert"][data-ai-risk="http"]').isVisible()).toBe(true);
+                await manual.click();
                 await dialog(manualPage).locator("#ai-manual-ids").fill("my-private-v1");
-                // e2e-copy-ok: explicit a11y label for chat purpose checkbox of dynamic manual model ID
-                await dialog(manualPage).locator('[aria-label="my-private-v1 对话"]').click();
-                // e2e-copy-ok: submit button in ProviderModelReview manual mode
-                await dialog(manualPage).locator("button").filter({ hasText: "添加并应用" }).click();
+                await dialog(manualPage).locator('section[aria-label="my-private-v1"] [data-model-choice="chat"]').click();
+                await dialog(manualPage).locator('[data-ai-action="apply-models"]').click();
                 await dialog(manualPage).waitFor({ state: "hidden" });
                 await expect.poll(() => readsAfterSave).toBeGreaterThan(0);
                 const beforeRetry = submissions;
@@ -517,7 +516,10 @@ test("V10/V11/V14/V15: 管理后台 /admin/ai、单用户覆盖、个人设置�
         await userPage.locator('[role="menuitemradio"]').filter({ hasText: "SysHiddenModel" }).click();
         await composerInput(userPage).fill("shared turn 1");
         await composerInput(userPage).press("Enter");
-        await userPage.locator("[data-answer-id]").filter({ hasText: "shared-ok" }).first().waitFor();
+        const firstAnswer = userPage.locator("[data-answer-id]").filter({ hasText: "shared-ok" }).first();
+        await firstAnswer.waitFor();
+        const parent = await firstAnswer.getAttribute("data-answer-id");
+        expect(parent).toBeTruthy();
 
         await composerInput(userPage).fill("shared turn 2");
         await composerInput(userPage).press("Enter");
@@ -528,13 +530,16 @@ test("V10/V11/V14/V15: 管理后台 /admin/ai、单用户覆盖、个人设置�
         await userPage.locator('[data-ask-action="model"]').click();
         // e2e-copy-ok: seeded personal model display name
         await userPage.locator('[role="menuitemradio"]').filter({ hasText: "MyPersonalModel" }).click();
-        // After shared quota failure leaves the failed turn in branch-review mode, return to continuation or retry.
-        // e2e-copy-ok: branch review recovery button after failed turn
-        const returnBtn = userPage.locator(".ask-session-navigation button").filter({ hasText: "返回续写位置" });
-        if ((await returnBtn.count()) > 0) await returnBtn.click();
-
         await composerInput(userPage).fill("personal turn ok");
+        await userPage.locator('[data-ask-action="send"]:enabled:not([data-empty])').waitFor();
+        // Auto-following a failed reply must not require a manual branch reset.
+        expect(await userPage.locator('[data-ask-action="return-branch"]').count()).toBe(0);
+        const dispatch = userPage.waitForRequest("**/api/ai/chat/stream");
         await composerInput(userPage).press("Enter");
+        expect((await dispatch).postDataJSON()).toMatchObject({
+            message: "personal turn ok", providerId: "p_personal",
+            parentMessageId: parent, expectedActiveLeafMessageId: parent,
+        });
         // e2e-copy-ok: fake AI fixture streamed reply token
         await userPage.locator("[data-answer-id]").filter({ hasText: "shared-ok" }).nth(1).waitFor();
     });

@@ -1,7 +1,7 @@
 import { test } from "vitest";
 import { assertEquals } from "@std/assert";
 import type { AiMessageDto } from "./types.ts";
-import { readingWindow } from "./tree-utils.ts";
+import { readingWindow } from "./reading-window.ts";
 import {
     buildConversationMapTurns,
     resolveActiveTurnId,

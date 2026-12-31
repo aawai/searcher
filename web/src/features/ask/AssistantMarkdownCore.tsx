@@ -11,7 +11,7 @@ import {
     useRef,
     useState,
 } from "react";
-import { Check, Code2, Copy, Download, Eye, Maximize2 } from "lucide-react";
+import { Check, Code2, Copy, Download, Eye, Maximize2, WrapText } from "lucide-react";
 import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -51,10 +51,14 @@ function ScrollableCodePre({
     className,
     lang,
     code,
+    wrap,
+    readOnly,
 }: {
     className?: string;
     lang: string;
     code: string;
+    wrap: boolean;
+    readOnly?: boolean;
 }) {
     const wrapRef = useRef<HTMLDivElement>(null);
     const preRef = useHorizontalOverflowFade(wrapRef);
@@ -62,19 +66,26 @@ function ScrollableCodePre({
         <div
             ref={wrapRef}
             className="ask-codeblock__body overflow-fade-x relative max-w-full"
+            data-ask-overflow="code"
         >
             <pre
                 ref={preRef as React.RefObject<HTMLPreElement>}
                 className="ask-codeblock__pre overflow-x-auto"
+                data-ask-scroll="code"
+                data-wrap={wrap}
                 tabIndex={0}
                 role="region"
                 aria-label="代码块"
             >
-                <HighlightedCode
-                    className={className}
-                    lang={lang}
-                    code={code}
-                />
+                {readOnly ? (
+                    <code className={className}>{code}</code>
+                ) : (
+                    <HighlightedCode
+                        className={className}
+                        lang={lang}
+                        code={code}
+                    />
+                )}
             </pre>
         </div>
     );
@@ -87,10 +98,12 @@ function ScrollableTable({ children }: { children?: ReactNode }) {
         <div
             ref={wrapRef}
             className="ask-table-wrap overflow-fade-x relative max-w-full"
+            data-ask-overflow="table"
         >
             <div
                 ref={scrollRef as React.RefObject<HTMLDivElement>}
                 className="ask-table-scroll max-w-full overflow-x-auto"
+                data-ask-scroll="table"
                 tabIndex={0}
                 role="region"
                 aria-label="回复中的表格"
@@ -98,6 +111,84 @@ function ScrollableTable({ children }: { children?: ReactNode }) {
                 <table>{children}</table>
             </div>
         </div>
+    );
+}
+
+function CodeHeader({
+    children,
+    actions,
+    rawCode,
+    wrap,
+    onToggleWrap,
+}: {
+    children: ReactNode;
+    actions?: ReactNode;
+    rawCode: string;
+    wrap: boolean;
+    onToggleWrap?: () => void;
+}) {
+    const [feedback, setFeedback] = useState<"copied" | "failed" | null>(null);
+    const copied = feedback === "copied";
+    useEffect(() => {
+        if (!copied) return;
+        const timer = setTimeout(() => setFeedback(null), 2000);
+        return () => clearTimeout(timer);
+    }, [copied]);
+
+    async function handleCopy() {
+        try {
+            await navigator.clipboard.writeText(rawCode);
+            setFeedback("copied");
+        } catch {
+            setFeedback("failed");
+        }
+    }
+
+    return (
+        <>
+            <div className="ask-codeblock__header flex flex-wrap items-center justify-between gap-2 py-1 pr-1.5 pl-3">
+                {children}
+                <div className="ask-codeblock__actions ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
+                    {actions}
+                    {onToggleWrap && (
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            data-ask-action="wrap-code"
+                            data-hit-axis="y"
+                            aria-pressed={wrap}
+                            aria-label="自动换行"
+                            onClick={onToggleWrap}
+                        >
+                            <WrapText size="1em" className="icon-sm" aria-hidden="true" />
+                            <span>换行</span>
+                        </Button>
+                    )}
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        data-ask-action="copy-code"
+                        data-hit-axis="y"
+                        onClick={handleCopy}
+                        aria-label={copied ? "已复制代码" : "复制代码"}
+                    >
+                        <ChromeIcon
+                            name={copied ? "check" : "copy"}
+                            fallback={copied ? Check : Copy}
+                            size="1em"
+                            className="icon-sm"
+                            aria-hidden="true"
+                        />
+                        <span>{copied ? "已复制" : "复制"}</span>
+                    </Button>
+                </div>
+            </div>
+            {feedback === "failed" && (
+                <p role="alert" className="ask-codeblock__error m-0 px-3 py-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--danger)]">
+                    复制失败，请选中代码手动复制
+                </p>
+            )}
+        </>
     );
 }
 
@@ -117,8 +208,7 @@ function SvgCodeBlock({
     const [mode, setMode] = useState<"preview" | "code">("preview");
     const [renderFailed, setRenderFailed] = useState(false);
     const [lightboxOpen, setLightboxOpen] = useState(false);
-    const [copied, setCopied] = useState(false);
-    const [copyError, setCopyError] = useState(false);
+    const [wrap, setWrap] = useState(false);
     const [blobUrl, setBlobUrl] = useState<string | null>(null);
 
     useEffect(() => {
@@ -132,17 +222,6 @@ function SvgCodeBlock({
             URL.revokeObjectURL(url);
         };
     }, [sanitizedSvg]);
-
-    async function handleCopy() {
-        setCopyError(false);
-        try {
-            await navigator.clipboard.writeText(rawCode);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-        } catch {
-            setCopyError(true);
-        }
-    }
 
     function handleDownload() {
         if (!blobUrl) return;
@@ -162,60 +241,20 @@ function SvgCodeBlock({
         true,
         [showPreview, renderFailed],
     );
-    const CopyIcon = copied ? Check : Copy;
 
     return (
         <div className="ask-codeblock ask-codeblock--svg">
-            <div className="ask-codeblock__header flex min-h-[34px] flex-wrap items-center justify-between gap-2 gap-y-1 py-1 pr-1.5 pl-3">
-                <div className="ask-codeblock__header-left flex min-w-0 shrink-0 items-center gap-1.5">
-                    <span className="ask-codeblock__lang shrink-0 tracking-[0.01em] whitespace-nowrap text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
-                        {lang || "svg"}
-                    </span>
-                    <div
-                        ref={svgTabsRef}
-                        data-indicator-variant="thumb"
-                        className="ask-svg-preview__tabs sliding-indicator inline-flex shrink-0 items-center rounded-[var(--radius-pill)] p-0.5"
-                        role="group"
-                        aria-label="SVG 视图切换"
-                    >
-                        <button
-                            type="button"
-                            className="ask-svg-preview__tab inline-flex min-h-[22px] shrink-0 cursor-pointer items-center gap-1 rounded-[var(--radius-pill)] border-0 bg-transparent px-2 text-[length:var(--font-metadata-size)] leading-none font-medium whitespace-nowrap"
-                            aria-pressed={showPreview}
-                            disabled={renderFailed}
-                            onClick={() => setMode("preview")}
-                        >
-                            <ChromeIcon
-                                name="eye"
-                                fallback={Eye}
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                            <span>预览</span>
-                        </button>
-                        <button
-                            type="button"
-                            className="ask-svg-preview__tab inline-flex min-h-[22px] shrink-0 cursor-pointer items-center gap-1 rounded-[var(--radius-pill)] border-0 bg-transparent px-2 text-[length:var(--font-metadata-size)] leading-none font-medium whitespace-nowrap"
-                            aria-pressed={!showPreview}
-                            onClick={() => setMode("code")}
-                        >
-                            <Code2
-                                size="1em"
-                                className="icon-sm"
-                                aria-hidden="true"
-                            />
-                            <span>代码</span>
-                        </button>
-                    </div>
-                </div>
-                <div className="ask-codeblock__actions ml-auto flex min-w-0 shrink-0 flex-nowrap items-center justify-end gap-1">
+            <CodeHeader
+                rawCode={rawCode}
+                wrap={wrap}
+                onToggleWrap={showPreview ? undefined : () => setWrap(!wrap)}
+                actions={<>
                     {showPreview && (
                         <Button
                             variant="ghost"
                             size="sm"
                             onClick={() => setLightboxOpen(true)}
-                            className="ask-codeblock__copy-btn"
+                            data-hit-axis="y"
                             aria-label="放大查看 SVG 图像"
                         >
                             <ChromeIcon
@@ -233,7 +272,7 @@ function SvgCodeBlock({
                         size="sm"
                         onClick={handleDownload}
                         disabled={!blobUrl}
-                        className="ask-codeblock__copy-btn"
+                        data-hit-axis="y"
                         aria-label="下载 SVG 图像"
                     >
                         <ChromeIcon
@@ -245,32 +284,43 @@ function SvgCodeBlock({
                         />
                         <span>下载</span>
                     </Button>
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={handleCopy}
-                        className="ask-codeblock__copy-btn"
-                        aria-label={copied ? "已复制代码" : "复制代码"}
+                </>}
+            >
+                <div className="ask-codeblock__header-left flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span className="ask-codeblock__lang">{lang || "svg"}</span>
+                    <div
+                        ref={svgTabsRef}
+                        data-indicator-variant="thumb"
+                        className="ask-svg-preview__tabs sliding-indicator inline-flex shrink-0 items-center rounded-[var(--radius-pill)] p-0.5"
+                        role="group"
+                        aria-label="SVG 视图切换"
                     >
-                        <ChromeIcon
-                            name={copied ? "check" : "copy"}
-                            fallback={CopyIcon}
-                            size="1em"
-                            className="icon-sm"
-                            aria-hidden="true"
-                        />
-                        <span>{copied ? "已复制" : "复制"}</span>
-                    </Button>
+                        <button
+                            type="button"
+                            className="ask-svg-preview__tab touch-target"
+                            data-ask-action="svg-preview"
+                            data-hit-axis="y"
+                            aria-pressed={showPreview}
+                            disabled={renderFailed}
+                            onClick={() => setMode("preview")}
+                        >
+                            <ChromeIcon name="eye" fallback={Eye} size="1em" className="icon-sm" aria-hidden="true" />
+                            <span>预览</span>
+                        </button>
+                        <button
+                            type="button"
+                            className="ask-svg-preview__tab touch-target"
+                            data-ask-action="svg-code"
+                            data-hit-axis="y"
+                            aria-pressed={!showPreview}
+                            onClick={() => setMode("code")}
+                        >
+                            <Code2 size="1em" className="icon-sm" aria-hidden="true" />
+                            <span>代码</span>
+                        </button>
+                    </div>
                 </div>
-            </div>
-            {copyError && (
-                <p
-                    role="alert"
-                    className="ask-codeblock__error m-0 px-3 py-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--danger)]"
-                >
-                    复制失败
-                </p>
-            )}
+            </CodeHeader>
             {renderFailed && (
                 <p
                     role="status"
@@ -307,6 +357,7 @@ function SvgCodeBlock({
                     className={className}
                     lang={lang || "svg"}
                     code={rawText}
+                    wrap={wrap}
                 />
             )}
 
@@ -332,32 +383,61 @@ function SvgCodeBlock({
 
 const REMARK_PLUGINS = [remarkGfm];
 const REHYPE_PLUGINS = [rehypeSanitize];
+
+type MarkdownTree = Parameters<ReturnType<typeof rehypeSanitize>>[0];
+
+// Replace resource nodes before React can mount or preload them, including nested linked images.
+function rehypeReadOnlyResources() {
+    function rewrite(parent: Pick<MarkdownTree, "children">) {
+        for (const [index, node] of parent.children.entries()) {
+            if (node.type !== "element") continue;
+            if (node.tagName === "img" || node.tagName === "source") {
+                const alt = node.properties.alt;
+                parent.children[index] = {
+                    type: "text",
+                    value: node.tagName === "source" ? "" :
+                        typeof alt === "string" && alt.trim() ? alt : "图片未加载",
+                };
+                continue;
+            }
+            if (node.tagName === "picture") {
+                node.tagName = "span";
+                node.properties = {};
+            }
+            rewrite(node);
+        }
+    }
+    return (tree: MarkdownTree) => rewrite(tree);
+}
+
+const READ_ONLY_PLUGINS = [rehypeSanitize, rehypeReadOnlyResources];
 const InPreContext = createContext(false);
 
 function CodeBlock({
     className,
     children,
+    readOnly,
 }: {
+    readOnly?: boolean;
     className?: string;
     children?: React.ReactNode;
 }) {
     const inPre = useContext(InPreContext);
-    const [copied, setCopied] = useState(false);
-    const [copyError, setCopyError] = useState(false);
+    const [wrap, setWrap] = useState(false);
     const match = /language-(\w+)/.exec(className || "");
     const lang = match ? match[1] : "";
     const rawText = String(children ?? "");
     const rawCode = rawText.replace(/\n$/, "");
     const svgPreview = useMemo(
-        () => prepareSvgPreview(lang, rawCode),
-        [lang, rawCode],
+        () => readOnly ? null : prepareSvgPreview(lang, rawCode),
+        [lang, rawCode, readOnly],
     );
 
     if (!inPre && !match && !rawText.includes("\n")) {
         return <code className="ask-inline-code">{children}</code>;
     }
 
-    if (svgPreview.ok) {
+    if (svgPreview?.ok) {
         return (
             <SvgCodeBlock
                 lang={lang}
@@ -369,51 +449,17 @@ function CodeBlock({
         );
     }
 
-    async function handleCopy() {
-        setCopyError(false);
-        try {
-            await navigator.clipboard.writeText(rawCode);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-        } catch {
-            setCopyError(true);
-        }
-    }
-
-    const CopyIcon = copied ? Check : Copy;
     return (
         <div className="ask-codeblock">
-            <div className="ask-codeblock__header flex min-h-[34px] items-center justify-between gap-2 py-1 pr-1.5 pl-3">
-                <span className="ask-codeblock__lang shrink-0 tracking-[0.01em] whitespace-nowrap text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
-                    {lang}
-                </span>
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={handleCopy}
-                    className="ask-codeblock__copy-btn"
-                    aria-label={copied ? "已复制代码" : "复制代码"}
-                >
-                    <CopyIcon
-                        size="1em"
-                        className="icon-sm"
-                        aria-hidden="true"
-                    />
-                    <span>{copied ? "已复制" : "复制"}</span>
-                </Button>
-            </div>
-            {copyError && (
-                <p
-                    role="alert"
-                    className="ask-codeblock__error m-0 px-3 py-1 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--danger)]"
-                >
-                    复制失败
-                </p>
-            )}
+            <CodeHeader rawCode={rawCode} wrap={wrap} onToggleWrap={() => setWrap(!wrap)}>
+                {lang && <span className="ask-codeblock__lang">{lang}</span>}
+            </CodeHeader>
             <ScrollableCodePre
                 className={className}
                 lang={lang}
                 code={rawText}
+                wrap={wrap}
+                readOnly={readOnly}
             />
         </div>
     );
@@ -453,21 +499,38 @@ const MARKDOWN_COMPONENTS: Components = {
     a: MarkdownLink,
 };
 
+const READ_ONLY_COMPONENTS: Components = {
+    ...MARKDOWN_COMPONENTS,
+    code: ({ className, children }) => (
+        <CodeBlock className={className} readOnly>{children}</CodeBlock>
+    ),
+    a: ({ href, children }) => href?.trim()
+        ? <MarkdownLink href={href}>{children}</MarkdownLink>
+        : <>{children}</>,
+};
+
 const MarkdownBlock = memo(function MarkdownBlock({
     content,
+    readOnly,
 }: {
     content: string;
+    readOnly?: boolean;
 }) {
     return (
         <ReactMarkdown
             remarkPlugins={REMARK_PLUGINS}
-            rehypePlugins={REHYPE_PLUGINS}
-            components={MARKDOWN_COMPONENTS}
+            rehypePlugins={readOnly ? READ_ONLY_PLUGINS : REHYPE_PLUGINS}
+            components={readOnly ? READ_ONLY_COMPONENTS : MARKDOWN_COMPONENTS}
         >
             {content}
         </ReactMarkdown>
     );
 });
+
+interface AssistantMarkdownProps {
+    text: string;
+    readOnly?: boolean;
+}
 
 interface SelectionSnapshot {
     start: number;
@@ -477,7 +540,7 @@ interface SelectionSnapshot {
 
 /** React replaces the text node's value while streaming. Chromium collapses its live range on that mutation. */
 export class AssistantMarkdown extends PureComponent<
-    { text: string },
+    AssistantMarkdownProps,
     object,
     SelectionSnapshot | null
 > {
@@ -504,7 +567,7 @@ export class AssistantMarkdown extends PureComponent<
             : null;
     }
     componentDidUpdate(
-        _props: Readonly<{ text: string }>,
+        _props: Readonly<AssistantMarkdownProps>,
         _state: object,
         previous: SelectionSnapshot | null,
     ) {
@@ -549,9 +612,14 @@ export class AssistantMarkdown extends PureComponent<
             <div
                 ref={this.#root}
                 className="ask-assistant-body markdown min-w-0"
+                data-ask-read-only={this.props.readOnly || undefined}
             >
                 {splitMarkdownBlocks(this.props.text).map((block, index) => (
-                    <MarkdownBlock key={index} content={block} />
+                    <MarkdownBlock
+                        key={index}
+                        content={block}
+                        readOnly={this.props.readOnly}
+                    />
                 ))}
             </div>
         );

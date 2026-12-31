@@ -10,7 +10,13 @@ import {
     aiConversationContexts,
     aiDocumentSnapshots,
 } from "../../db/ai-context-schema.ts";
-import { freezeUnresolvedTasks, purgeConversationTasks, purgeUnleasedTasks } from "./task-state.ts";
+import {
+    assertBranchIdle,
+    freezeUnresolvedTasks,
+    hasActiveConversationTask,
+    purgeConversationTasks,
+    purgeUnleasedTasks,
+} from "./task-state.ts";
 import type {
     AiConversationDto,
     AiMessageDto,
@@ -410,6 +416,11 @@ export class AiConversationService {
                         row.branchRevision,
                         input.expectedBranchRevision,
                     );
+                    if (input.expectedRevision !== undefined) {
+                        requireRevision(row.revision, input.expectedRevision);
+                        // A task can start after the preview without advancing either revision.
+                        assertBranchIdle(DatabaseStore.activeConnection(db), userId, id);
+                    }
                     if (input.activeLeafMessageId !== null) {
                         const [target] = await tx
                             .select({
@@ -562,10 +573,8 @@ export class AiConversationService {
                             409,
                         );
                     // Navigation may race the first task event. Recheck in this write transaction.
-                    if (key === "closed" && input.closed && DatabaseStore.activeConnection(db).prepare(
-                        `SELECT 1 FROM ai_tasks WHERE conversation_id=? AND user_id=?
-                         AND status IN ('queued','running','cancel_requested') LIMIT 1`,
-                    ).get(id, userId)) continue;
+                    if (key === "closed" && input.closed &&
+                        hasActiveConversationTask(DatabaseStore.activeConnection(db), userId, id)) continue;
                     changes[`${key}At`] = input[key] ? now : null;
                 }
                 if (!Object.keys(changes).length)

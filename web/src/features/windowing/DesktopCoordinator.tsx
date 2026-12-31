@@ -23,7 +23,7 @@ import {
 } from "react-router-dom";
 import { DesktopHost } from "../../app/SearchHome.tsx";
 import type { AppOutletContext } from "../../app/outlet-context.ts";
-import { useNavigationPending } from "../../app/navigation-guards.tsx";
+import { historyKey, useNavigationPending } from "../../app/navigation-guards.tsx";
 import { type PageHost, usePagePresenter } from "../../app/page-host.tsx";
 import {
     RouteErrorBoundary,
@@ -190,7 +190,7 @@ function WindowSession(
         DEFAULT_WINDOW_WIDTHS,
     );
     const stateRef = useRef(state);
-    // Background AI replacements also publish synchronously to subsequent actions.
+    // AI naming must publish synchronously to subsequent dock actions.
     useLayoutEffect(() => {
         stateRef.current = state;
     }, [state]);
@@ -388,10 +388,10 @@ function WindowSession(
         (to: To | number, options?: NavigateOptions) => {
             if (typeof to === "number") return navigate(to);
             const record = stateRef.current.windows.find((w) => w.id === "ai");
-            if (
-                !record || !options?.replace ||
-                windowForLocation(locationRef.current, authenticated) === "ai"
-            ) return navigate(to, options);
+            if (!record || !options?.replace) return navigate(to, options);
+            // The browser may already own a different entry while React is
+            // still rendering its previous location. Never replace that entry.
+            const foreground = historyKey() === record.location.key;
             const target = typeof to === "string" ? parsePath(to) : to;
             const next: Location = {
                 ...record.location,
@@ -400,18 +400,21 @@ function WindowSession(
                 hash: target.hash ?? "",
                 state: options.state ?? null,
             };
-            if (windowForLocation(next, authenticated) !== "ai") {
+            // A dock activation may supersede the router transition after the URL
+            // changed but before React committed the assigned conversation id.
+            const naming = record.location.pathname === routes.ask && askConversationId(next.pathname);
+            if (windowForLocation(next, authenticated) !== "ai" || (foreground && !naming)) {
                 return navigate(to, options);
             }
             const key = record.location.key;
-            askEntries.current.set(key, {
+            if (!foreground) askEntries.current.set(key, {
                 from: askEntries.current.get(key)?.from ??
                     locationUrl(record.location),
                 to: locationUrl(next),
             });
             const updateWindows = (windows: WindowState["windows"]) =>
                 windows.map((w) =>
-                    w.id === "ai" ? { ...w, location: next } : w
+                    w.id === "ai" && w.location.key === key ? { ...w, location: next } : w
                 );
             stateRef.current = {
                 ...stateRef.current,
@@ -421,8 +424,9 @@ function WindowSession(
                 ...current,
                 windows: updateWindows(current.windows),
             }));
+            if (foreground) return navigate(to, options);
         },
-        [authenticated, navigate, locationRef],
+        [authenticated, navigate],
     );
     const navigateWindow = useCallback(
         (id: WindowId) => (id === "ai" ? aiNavigate : navigate),

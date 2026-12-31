@@ -23,6 +23,7 @@ import {
     TooltipTrigger,
 } from "../components/ui/tooltip.tsx";
 import { effectiveCapability } from "@shared/ai/capability.ts";
+import { isTaskActive } from "@shared/ai/tasks.ts";
 import { resolveModelSwitchGenerationConfig } from "@shared/ai/reasoning.ts";
 import type {
     AiConversationDto,
@@ -40,12 +41,12 @@ import "../features/ask/ask-workspace.css";
 import { AskNoModelsWorkspace } from "../features/ask/AskNoModelsWorkspace.tsx";
 import { useAiAccess } from "../features/ask/ai-access.tsx";
 import { useAskSession } from "../features/ask/useAskSession.ts";
-import { isDiscardedImageTask } from "../features/ask/useChatTasks.ts";
+import { operationLabels, useAskFeedback } from "../features/ask/useAskFeedback.ts";
 import { useConversationInteraction } from "../features/ask/useConversationInteraction.ts";
 import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog.tsx";
 import { GenerationStatus, RestrictedGenerations } from "../features/ask/GenerationStatus.tsx";
+import { ImageSaveCleanupNotice } from "../features/ask/ImageSaveCleanupNotice.tsx";
 import { ImageInteractionProvider } from "../features/ask/ImageStudio.tsx";
-import { StopResearch } from "../features/ask/ResearchPanel.tsx";
 import { type ConversationEdit, conversationEdit, useConversationHistory } from "../features/ask/useConversationHistory.ts";
 import { useCommittedRef } from "../lib/use-committed-ref.ts";
 import {
@@ -88,6 +89,7 @@ import {
 import {
     DESTRUCTIVE_ACTION_KEY,
     useNavigationGuard,
+    useNavigationBarrier,
 } from "./navigation-guards.tsx";
 import {
     AlertDialog,
@@ -228,7 +230,11 @@ function AskWorkspaceContent({
     }>();
     const [managingModels, setManagingModels] = useState(false);
     const workspaceRef = useRef<HTMLDivElement>(null);
-    const { history, loadHistory, updateHistory } = useConversationHistory(accountId);
+    const feedback = useAskFeedback(accountId, routeId);
+    const { channel, messages: notices } = feedback;
+    const { report, modelNotice: setModelNotice } = channel;
+    const { modelNotice } = notices;
+    const { history, loadHistory, updateHistory } = useConversationHistory(accountId, () => channel.history(null));
     const [conversation, setConversation] =
         useState<ConversationFullData | null>(handedOver);
     const [baseLoaded, setBaseLoaded] = useState(false);
@@ -278,9 +284,11 @@ function AskWorkspaceContent({
         setPrevFullScreen(fullScreen);
         if (fullScreen) setDrawerOpen(false);
     }
-    const [error, setError] = useState<string | null>(null);
-    const [modelNotice, setModelNotice] = useState<string | null>(null);
-    const [leaseOwner] = useState(() => new TemporaryLeaseOwner(setError));
+    const liveChannel = useCommittedRef(channel);
+    const [leaseOwner] = useState(() => new TemporaryLeaseOwner(
+        (message) => liveChannel.current.report("lease", message),
+        () => liveChannel.current.report("lease", null),
+    ));
     const [undoConversation, setUndoConversation] = useState<{
         id: string;
         title: string;
@@ -306,7 +314,6 @@ function AskWorkspaceContent({
     );
     const { tools: toolsConfig } = choice;
     const fixed = choice.value.modelPk;
-    const [stopResearchId, setStopResearchId] = useState<string>();
     const imageModels = !models.length && can("images", "send") ? capabilities?.models : undefined;
     const availableImageEntry = imageModels?.some((model) => effectiveCapability(model, "imageGeneration"))
         ? "generate" : imageModels?.some((model) => effectiveCapability(model, "imageEditing")) ? "edit" : undefined;
@@ -340,7 +347,12 @@ function AskWorkspaceContent({
         conversation,
         setConversation,
         loadHistory,
-        setError,
+        setError: channel.send,
+        inlineMessageErrors: true,
+        onStopError: (id, message) => {
+            channel.stop(id, message);
+            sessionRef.current.tasks.invalidateTask(id, "manual");
+        },
         newConvHistoryEnabled,
         newConvSystemInstruction,
         toolsConfig: effectiveToolsConfig,
@@ -359,7 +371,13 @@ function AskWorkspaceContent({
     // What leaving would lose. Read when a decision is needed, never rendered.
     const streamingRef = useCommittedRef(isStreaming);
     const attachmentsRef = useRef(0);
+    const windowManager = useWindowManager();
+    const [localLeave, setLocalLeave] = useState<"close" | { proceed: () => void } | null>(null);
+    const exiting = host.inWindow && windowManager && !windowManager.windows.some(item => item.id === "ai");
+    const barrier = useNavigationBarrier();
+    const navigationPending = localLeave || exiting ? () => true : barrier;
     const session = useAskSession({
+        navigationPending,
         accountId,
         aiHandoff,
         host,
@@ -376,13 +394,19 @@ function AskWorkspaceContent({
         attachments: attachmentsRef,
         replaceDraft,
         closeDrawer: () => setDrawerOpen(false),
-        onError: setError,
+        feedback,
         sendImmediate: sendChatRequest,
         historyEnabled: newConvHistoryEnabled,
         setHistoryEnabled: setNewConvHistoryEnabled,
         instruction: newConvSystemInstruction,
         requestDraftSwitch,
         onDraftSwitch: () => {
+            // A first turn can finish binding while the local draft switch awaits approval.
+            // Release the conversation at the decision, not the one captured on click.
+            if (!routeId) {
+                purgeTemporaryIfNeeded(convRef.current);
+                setConversation(null);
+            }
             choice.reset();
             setBranchModel(undefined);
             generationEpochRef.current++;
@@ -391,6 +415,7 @@ function AskWorkspaceContent({
             setNewConvSystemInstruction(null);
         },
         retryOpen: openConversation,
+        onImageReturn: () => { openedRouteRef.current = null; },
         tools: effectiveToolsConfig,
         userToolDefaults: userDefaults.tools,
         choice,
@@ -418,11 +443,22 @@ function AskWorkspaceContent({
         },
     });
     const { draft } = session.editor;
-    const researchTask = session.liveTask?.kind === "research" ? session.liveTask.taskId : undefined;
-    if (stopResearchId && stopResearchId !== researchTask) setStopResearchId(undefined);
+    const canReadResearch = session.conversation?.historyEnabled && can("research", "read");
+    useLayoutEffect(() => {
+        if (!canReadResearch && session.researchId) session.setResearchId(undefined);
+    }, [canReadResearch, session.researchId, session.setResearchId]);
     function cancelTask(taskId: string) {
-        void session.tasks.cancel(taskId).catch((error) => setError(errorMessage(error)));
+        void session.tasks.cancel(taskId).then(
+            (confirmed) => { if (confirmed) channel.stop(taskId, null); },
+            (error) => channel.stop(taskId, errorMessage(error)),
+        );
     }
+    const { stopTaskId } = feedback;
+    useLayoutEffect(() => {
+        if (!stopTaskId) return;
+        const receipt = session.tasks.tasks.find(task => task.taskId === stopTaskId);
+        if (receipt && (!isTaskActive(receipt.status) || receipt.status === "cancel_requested")) channel.stop(stopTaskId, null);
+    }, [channel, stopTaskId, session.tasks.tasks]);
     // Catalog updates must not switch the surface that owns an unsent draft or file.
     const noTextEditor = session.imageSurface
         ? session.imageSurface !== "inline"
@@ -439,9 +475,7 @@ function AskWorkspaceContent({
     useLayoutEffect(() => {
         attachmentsRef.current = 0;
         setDraftKey((k) => k + 1);
-    }, [accountId, draft.identity]);
-    const windowManager = useWindowManager();
-    const [localLeave, setLocalLeave] = useState<"close" | { proceed: () => void } | null>(null);
+    }, [accountId, draft.composerKey]);
     const leaveSettled = useRef(false);
     function currentLoss(): AskLoss {
         const current = convRef.current;
@@ -449,12 +483,14 @@ function AskWorkspaceContent({
         return {
             streaming: streamingRef.current || live.streaming,
             backgroundWork: live.tasks.hasActiveWork,
+            adoptingImage: !!live.adoptingImage,
             cancelOnLeave: !live.can("chat", "send") || !!handedOverStopRef.current,
             temporary:
                 !live.historyEnabled &&
                 !!(
-                    (current && !live.tasks.tasks.some((task) =>
-                        task.taskId === current.conversation.id && isDiscardedImageTask(task))) ||
+                    // A terminal task may precede the missing conversation read.
+                    // Keep the guard until the initiating editor actually hands back.
+                    live.adoptingImage || current ||
                     inputRef.current.trim() ||
                     live.editor.draft.current ||
                     streamingRef.current
@@ -473,18 +509,24 @@ function AskWorkspaceContent({
     // content: the window may be minimized, hidden, or left for other windows.
     const blocked = useNavigationGuard({
         blocks: (intent) => {
+            // A closed frame stays mounted for its exit motion, but no longer
+            // owns the dock entry or the next window's itinerary.
+            if (exiting) return false;
             const next = intent.nextLocation;
             if (next.key === DESTRUCTIVE_ACTION_KEY) {
                 return needsConfirmation(currentLoss(), "logout");
             }
             const target = aiTarget(next.pathname);
             if (target === undefined) return false;
-            if (target === (convRef.current?.conversation.id ?? null)) {
-                return false;
-            }
+            // A missing first-image conversation still owns the editor until
+            // onImageReturn releases its route for the automatic handoff.
+            const adopting = sessionRef.current.adoptingImage;
+            const current = convRef.current?.conversation.id ??
+                (openedRouteRef.current === adopting ? adopting : null);
+            if (target === current) return false;
             return needsConfirmation(currentLoss(), "switch");
         },
-        warnOnUnload: () => warnsOnUnload(currentLoss()),
+        warnOnUnload: () => !exiting && warnsOnUnload(currentLoss()),
     });
     // Closing the window asks first when something would be lost.
     const registerCloseGuard = windowManager?.registerCloseGuard;
@@ -516,8 +558,10 @@ function AskWorkspaceContent({
         leaveSettled.current = true;
         setLocalLeave(null);
         if (blocked) blocked.proceed();
-        else if (localLeave === "close") windowManager?.close("ai", { confirmed: true });
-        else localLeave?.proceed();
+        else if (localLeave === "close") {
+            session.abandonImageReturn();
+            windowManager?.close("ai", { confirmed: true });
+        } else localLeave?.proceed();
     }
 
     // Helper: purge temporary conversation on switch or teardown
@@ -564,6 +608,11 @@ function AskWorkspaceContent({
         };
     }, []);
 
+    // A failed sidebar read must not block an otherwise usable conversation.
+    useEffect(() => {
+        if (accountId) sessionRef.current.refreshHistory();
+    }, [accountId, sessionRef]);
+
     // Initial data load (reuses shared aiModels and AppState preferences when available)
     useEffect(() => {
         if (!accountId) return;
@@ -571,11 +620,10 @@ function AskWorkspaceContent({
         setBaseLoading(true);
 
         Promise.all([
-            api<AiProviderDto[]>("/api/ai/providers"),
-            loadHistory(),
+            api<AiProviderDto[]>("/api/ai/providers", { expectedUserId: accountId }),
             loadPreferences(),
         ])
-            .then(([p, , preferences]) => {
+            .then(([p, preferences]) => {
                 if (!alive) return;
                 setProviders(p);
                 const defaults = preferences?.aiGenerationDefaults ?? {};
@@ -593,26 +641,29 @@ function AskWorkspaceContent({
         return () => {
             alive = false;
         };
-    }, [accountId, loadPreferences, loadHistory, baseAttempt]);
+    }, [accountId, loadPreferences, baseAttempt]);
 
     // Another tab can change inherited permissions. The server independently
     // rechecks them on submission, confirmation and every outbound step.
     useEffect(() => {
         if (!accountId || !baseLoaded) return;
-        let current = true;
+        let attempt = 0;
         const reload = () => {
+            const ticket = ++attempt;
             void loadPreferences({ force: true }).then((prefs) => {
-                if (current && prefs) setUserDefaults(prefs.aiGenerationDefaults ?? {});
+                if (ticket !== attempt || !prefs) return;
+                setUserDefaults(prefs.aiGenerationDefaults ?? {});
+                report("preferences", null);
             }, () => {
-                if (current) setModelNotice("无法刷新检索默认值，发送时将重新核对授权。");
+                if (ticket === attempt) report("preferences", "无法刷新，发送时将重新核对授权。");
             });
         };
         window.addEventListener("focus", reload);
         return () => {
-            current = false;
+            attempt++;
             window.removeEventListener("focus", reload);
         };
-    }, [accountId, baseLoaded, loadPreferences]);
+    }, [accountId, baseLoaded, loadPreferences, report]);
 
     // Revocation never implicitly authorizes a new recipient.
     useEffect(() => {
@@ -695,15 +746,7 @@ function AskWorkspaceContent({
         if (!alreadyShown) void openConversation(routeId);
     }, [routeId, loaded, accountId, handedOver]);
 
-    // A conversation started on this page gets its own URL once the server names it.
     const shownConversationId = conversation?.conversation.id;
-    useLayoutEffect(() => {
-        if (shownConversationId && shownConversationId !== routeId) {
-            void navigate(routes.askConversation(shownConversationId), {
-                replace: true,
-            });
-        }
-    }, [shownConversationId]);
 
     function resetGenerationState() {
         userEditedConfigRef.current = false;
@@ -794,9 +837,10 @@ function AskWorkspaceContent({
             });
             updatePreferencesCache(preferences);
             setUserDefaults(preferences.aiGenerationDefaults ?? {});
+            report("defaults", null);
             setModelNotice("已保存个人检索默认值。跟随默认的对话和首页提问将使用这些设置。");
         } catch (error) {
-            setError(errorMessage(error));
+            report("defaults", errorMessage(error));
         } finally {
             setSavingDefaults(false);
         }
@@ -805,29 +849,24 @@ function AskWorkspaceContent({
     async function saveGenerationDefault(config: GenerationConfig | null) {
         const selected = models.find((m) => m.id === selectedModelId);
         if (!selected) return;
-        try {
-            const preferences = await api<PreferencesDto>(
-                "/api/preferences",
-                json("PATCH", {
-                    aiGenerationDefaults: {
-                        models: { [selected.modelId]: config },
-                    },
+        const preferences = await api<PreferencesDto>(
+            "/api/preferences",
+            json("PATCH", {
+                aiGenerationDefaults: {
+                    models: { [selected.modelId]: config },
+                },
+            }),
+        );
+        updatePreferencesCache(preferences);
+        const defaults = preferences.aiGenerationDefaults ?? {};
+        setUserDefaults(defaults);
+        if (config === null) {
+            setGenerationConfig(
+                resolveModelSwitchGenerationConfig({
+                    targetModel: selected,
+                    userDefaults: defaults,
                 }),
             );
-            updatePreferencesCache(preferences);
-            const defaults = preferences.aiGenerationDefaults ?? {};
-            setUserDefaults(defaults);
-            if (config === null) {
-                setGenerationConfig(
-                    resolveModelSwitchGenerationConfig({
-                        targetModel: selected,
-                        userDefaults: defaults,
-                    }),
-                );
-            }
-        } catch (error) {
-            setError(errorMessage(error));
-            throw error;
         }
     }
 
@@ -840,11 +879,12 @@ function AskWorkspaceContent({
 
     // The displayed window may be anchored far from the sending branch.
     // Resolve only on a branch change, never on each streamed text update.
-    const readingLeaf = fixed == null ? session.view.leaf : null;
+    const readingLeaf = fixed == null ? session.view.recipientLeaf : null;
     const receiving = isStreaming || handedOverStreaming;
     useLayoutEffect(() => {
         if (!loaded || receiving || (routeId && routeId !== shownConversationId)) return;
         setBranchModel(undefined);
+        report("model", null);
         if (fixed != null) {
             if (models.some((item) => item.id === fixed)) handleSelectModel(fixed);
             else {
@@ -868,7 +908,7 @@ function AskWorkspaceContent({
             if (resolution.modelId) handleSelectModel(resolution.modelId, { automatic: true });
             setModelNotice(resolution.fallbackNotice);
         }, (error) => {
-            if (current) setError(errorMessage(error));
+            if (current) report("model", errorMessage(error));
         });
         return () => { current = false; };
     }, [loaded, shownConversationId, readingLeaf, receiving, routeId, fixed, models]);
@@ -879,6 +919,8 @@ function AskWorkspaceContent({
         const epoch = generationEpochRef.current;
         // Back → forward can show the current conversation without starting another read.
         const stillOpening = () => epoch === generationEpochRef.current && id === routeIdRef.current;
+        report("open", null);
+        channel.read(null);
         resetStream();
         if (conversation?.conversation.id !== id) {
             purgeTemporaryIfNeeded(conversation);
@@ -907,23 +949,18 @@ function AskWorkspaceContent({
                 );
 
             if (!keepDrawerOpenOnSelectRef.current) setDrawerOpen(false);
-            setError(null);
         } catch (e) {
             if (!stillOpening()) return;
             setConversation(null);
-            setError(errorMessage(e));
+            report("open", errorMessage(e));
         }
     }
 
     function startNewConversation() {
-        purgeTemporaryIfNeeded(conversation);
         resetView();
-        resetGenerationState();
         draft.newDraft();
-        setConversation(null);
         setNewConvHistoryEnabled(true);
         setDrawerOpen(false);
-        setError(null);
         setModelNotice(null);
     }
 
@@ -941,6 +978,7 @@ function AskWorkspaceContent({
             if (options?.checkEpoch && epoch !== generationEpochRef.current) {
                 return null;
             }
+            report("edit", null);
             const merge = conversationEdit(patch, result, options?.original);
             if (!("systemInstruction" in patch)) updateHistory((items) => items.map(merge));
             setConversation((curr) =>
@@ -951,7 +989,7 @@ function AskWorkspaceContent({
             return result;
         } catch (e) {
             if (!options?.checkEpoch || epoch === generationEpochRef.current) {
-                setError(errorMessage(e));
+                report("edit", errorMessage(e));
             }
             return null;
         }
@@ -974,7 +1012,8 @@ function AskWorkspaceContent({
             await api(conversationPath(id), { method: "DELETE" });
             updateHistory((items) => items.filter((item) => item.id !== id));
             draft.forget(id);
-            if (conversation?.conversation.id === id) {
+            if (liveChannel.current !== channel) return;
+            if (convRef.current?.conversation.id === id) {
                 generationEpochRef.current += 1;
                 stopStream();
                 setConversation(null);
@@ -982,9 +1021,10 @@ function AskWorkspaceContent({
                 draft.newDraft();
                 void navigate(routes.ask, { replace: true });
             }
+            report("remove", null);
             setUndoConversation({ id, title });
         } catch (e) {
-            setError(errorMessage(e));
+            report("remove", errorMessage(e));
         }
     }
 
@@ -994,14 +1034,12 @@ function AskWorkspaceContent({
         setUndoConversation(null);
         try {
             await api(`${conversationPath(id)}/restore`, json("POST", {}));
-            const [restoredConv] = await Promise.all([
-                api<ConversationFullData>(conversationPath(id)),
-                loadHistory(),
-            ]);
-
-            setConversation(restoredConv);
+            sessionRef.current.refreshHistory();
+            // Undo restores the list entry, not a navigation into the restored
+            // conversation. The open draft (including local files) keeps its owner.
+            report("restore", null);
         } catch (e) {
-            setError(errorMessage(e));
+            report("restore", errorMessage(e));
         }
     }
 
@@ -1201,13 +1239,15 @@ function AskWorkspaceContent({
                     </Tooltip>,
                     windowLeading,
                 )}
-            <RestrictedGenerations state={session.tasks} />
+            <ImageSaveCleanupNotice />
+            <RestrictedGenerations state={session.tasks} onStopped={(id) => channel.stop(id, null)} />
             <div
                 ref={workspaceRef}
                 className="ask-workspace-layout"
                 data-space-home={session.home ? true : undefined}
             >
                 <ConversationSidebar
+                    desktopCollapsed={desktopSidebarCollapsed}
                     onLocateMessage={session.open}
                     onHistoryChange={session.refreshHistory}
                     onOpenGallery={can("images", "read") ? () => {
@@ -1218,13 +1258,16 @@ function AskWorkspaceContent({
                     spacesSlot={
                         <SpaceNavigator
                             state={session.spaces}
-                            activeId={session.conversation?.id ?? null}
+                            activeId={session.home ? null : (session.conversation?.id ?? null)}
                             streamingConversationIds={session.activeConversationIds}
                             onOpenSpace={(id) => {
                                 session.setHome(id);
                                 setDrawerOpen(false);
                             }}
-                            onOpenConversation={session.open}
+                            onOpenConversation={(id) => {
+                                handleSelectSidebarConversation(id);
+                                if (!keepDrawerOpenOnSelect) setDrawerOpen(false);
+                            }}
                         />
                     }
                     onMoveConversation={
@@ -1238,7 +1281,7 @@ function AskWorkspaceContent({
                     spaceNames={session.names}
                     history={history}
                     historyLoaded={baseLoaded}
-                    activeId={conversation?.conversation.id ?? null}
+                    activeId={session.home ? null : (conversation?.conversation.id ?? null)}
                     streamingConversationIds={session.activeConversationIds}
                     drawerOpen={drawerOpen}
                     onDrawerOpenChange={setDrawerOpen}
@@ -1303,16 +1346,18 @@ function AskWorkspaceContent({
                             windowToolbar={windowToolbar}
                             mergeIntoTitlebar={mergeIntoTitlebar}
                         >
-                            <div className={imageEntry ? "flex items-center justify-center gap-2" : "ask-composer-rail"}>
+                            <div className="ask-composer-tools ask-image-only">
                                 <SessionImages session={session} entry={imageEntry} />
                             </div>
                         </AskNoModelsWorkspace>
                     ) : (
                         <ConversationWorkspace
-                            opening={routeId && routeId !== shownConversationId ? (
-                                <div role="status" data-ask-state="opening" className="m-auto">
-                                    {error ? <Button variant="ghost" onClick={() => void openConversation(routeId)}>重试打开对话</Button>
-                                        : "正在打开对话…"}
+                            opening={!session.returningImage && routeId && routeId !== shownConversationId ? (
+                                <div role={notices.open || notices.read ? "alert" : "status"} data-ask-state="opening" className="m-auto">
+                                    {notices.open || notices.read ? <>
+                                        <span>{notices.open ?? notices.read}</span>
+                                        <Button variant="ghost" data-ask-action="retry-open" onClick={() => session.open(routeId)}>重试打开对话</Button>
+                                    </> : "正在打开对话…"}
                                 </div>
                             ) : null}
                             conversation={conversation?.conversation ?? null}
@@ -1320,19 +1365,20 @@ function AskWorkspaceContent({
                                 conversation?.conversation.id ?? null
                             }
                             allMessages={conversation?.messages ?? []}
-                            isStreaming={isStreaming || handedOverStreaming || !!session.liveTask}
+                            isStreaming={isStreaming || handedOverStreaming || !!session.chatTask}
                             draftCommand={draftCommand}
                             draftKey={draftKey}
                             view={session.view}
                             navigation={<>
                                 <GenerationStatus key={accountId} owner={accountId} conversationId={session.conversation?.id ?? null}
-                                    state={session.tasks} onRecover={session.recoverQuestion} />
+                                    state={session.tasks} draftIdentity={draft.identity} onRecover={session.recoverQuestion}
+                                    onResearch={canReadResearch ? session.setResearchId : undefined} />
                                 <SessionNavigation session={session} />
                             </>}
                             mentions={session.editor.mentions}
                             onMentionsChange={session.editor.changeMentions}
                             imageOnlyActions={modelsLoaded && imageEntry && noTextEditor ? (
-                                <div className="flex items-center justify-center gap-2 py-3">
+                                <div className="ask-composer-tools ask-image-only">
                                     <SessionImages session={session} entry={imageEntry} />
                                 </div>
                             ) : undefined}
@@ -1375,8 +1421,7 @@ function AskWorkspaceContent({
                             onStop={() => {
                                 if (isStreaming) stopStream();
                                 else if (handedOverStreaming) handedOverStopRef.current?.();
-                                else if (researchTask) setStopResearchId(researchTask);
-                                else if (session.liveTask) cancelTask(session.liveTask.taskId);
+                                else if (session.chatTask) cancelTask(session.chatTask.taskId);
                             }}
                             onRegenerate={async (msgId) => {
                                 const targetMsg = conversation?.messages.find(
@@ -1459,13 +1504,6 @@ function AskWorkspaceContent({
                     </Suspense>}
                 </DialogContent>
             </Dialog>
-            <StopResearch
-                stop={!!stopResearchId && stopResearchId === researchTask}
-                setStop={(open) => setStopResearchId(open ? researchTask : undefined)}
-                onConfirm={() => {
-                    if (stopResearchId && stopResearchId === researchTask) cancelTask(stopResearchId);
-                }}
-            />
             <AlertDialog open={keepingTemporary} onOpenChange={setKeepingTemporary}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
@@ -1549,6 +1587,7 @@ function AskWorkspaceContent({
             </AlertDialog>
             <StatusBanner
                 open={runtime.status === "failed"}
+                data-ask-notice="runtime" data-ask-scope="account"
                 tone="error"
                 className="ask-page-banner flex items-center justify-between gap-2"
             >
@@ -1557,6 +1596,7 @@ function AskWorkspaceContent({
             </StatusBanner>
             <StatusBanner
                 open={Boolean(baseError) && runtime.status !== "failed"}
+                data-ask-notice="base" data-ask-scope="account"
                 tone="error"
                 className="ask-page-banner flex items-center justify-between gap-2"
             >
@@ -1572,7 +1612,8 @@ function AskWorkspaceContent({
                 </Button>
             </StatusBanner>
             <StatusBanner
-                open={Boolean(modelNotice) && !baseError && !error && !choice.error && runtime.status !== "failed"}
+                open={Boolean(modelNotice) && !baseError && !notices.send && !choice.error && runtime.status !== "failed"}
+                data-ask-notice="modelNotice" data-ask-scope="visit"
                 tone="info"
                 density="compact"
                 className="ask-page-banner flex items-center justify-between gap-2"
@@ -1589,13 +1630,30 @@ function AskWorkspaceContent({
                     <X size="1em" className="icon-sm" aria-hidden="true" />
                 </Button>
             </StatusBanner>
-            <StatusBanner
-                open={Boolean(error) && !baseError && runtime.status !== "failed"}
-                tone="error"
-                className="ask-page-banner"
-            >
-                {error}
-            </StatusBanner>
+            {(Object.keys(notices) as (keyof typeof notices)[]).map((operation) => {
+                if (operation === "open" || operation === "modelNotice" || operation === "recovered" || operation === "send") return null;
+                if (operation === "read" && !shownConversationId && !session.adoptingImage) return null;
+                const label = operationLabels[operation];
+                const retryRead = operation === "read" && (shownConversationId || session.adoptingImage)
+                    ? () => void session.view.refresh({ conversationId: shownConversationId ?? session.adoptingImage })
+                    : operation === "history" ? session.refreshHistory : undefined;
+                return <StatusBanner key={operation} data-ask-notice={operation} data-ask-scope="visit"
+                    tone={operation === "preferences" ? "warning" : "error"} density="compact"
+                    className="ask-page-banner flex items-center justify-between gap-2">
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{label && label + "："}{notices[operation]}</span>
+                    {retryRead && <Button type="button" data-ask-action={operation === "read" ? "retry-read" : "retry-history"}
+                        variant="ghost" size="sm" onClick={retryRead}>重新读取</Button>}
+                    {operation === "stop" && stopTaskId && <Button type="button" variant="ghost" size="sm"
+                        data-ask-action="verify-stop" onClick={() => {
+                            if (session.tasks.controls.some(task => task.taskId === stopTaskId))
+                                return session.tasks.invalidateTask(stopTaskId, "manual");
+                            void session.tasks.verify(stopTaskId).catch(error =>
+                                channel.stopCheckFailed(stopTaskId, errorMessage(error)));
+                        }}>核实进度</Button>}
+                    {operation === "action" && <Button type="button" variant="ghost" size="icon" aria-label="关闭操作提示"
+                        onClick={() => channel.action(null)}><X size="1em" /></Button>}
+                </StatusBanner>;
+            })}
 
             <ProviderDialog
                 open={quickConnectOpen}

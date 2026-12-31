@@ -71,18 +71,88 @@ const unloaded = (id: string) => rows.map((m) =>
     m.id === id ? { ...m, content: "", unloaded: true } : m
 );
 
-function reader(initial: ConversationFullData, unsent = false, routeId?: string) {
+function reader(initial: ConversationFullData, unsent = false, routeId?: string,
+    onError = (message: string | null) => { if (message) throw new Error(message); },
+) {
     let view: ConversationView;
     function Reader() {
         const [data, setData] = useState<ConversationFullData | null>(initial);
         view = useConversationView({
             data, setData, routeId, isStreaming: false, hasUnsent: () => unsent,
-            onError: (message) => { if (message) throw new Error(message); },
+            onError,
         });
         return <div ref={view.viewport}>{data?.conversation.activeLeafMessageId}</div>;
     }
     return { Reader, current: () => view };
 }
+
+test("自动跟随的失败回答保留原因和重试原文，新问题沿原活动分支发送", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const question = makeAiMessage({ id: "q2", role: "user", parentMessageId: "a", content: "第二问" });
+        const failure = makeAiMessage({ id: "failed", role: "assistant", parentMessageId: "q2", status: "failed" });
+        const messages = [...rows, question, { ...failure, failureReason: "已超限" }];
+        const { Reader, current } = reader({ conversation: base, messages });
+        const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(response({
+            conversation: base, messages: [...rows, question, failure],
+        }));
+        try {
+            await render(<Reader />);
+            await actFlush(() => current().follow("c-1", "failed"));
+            await actFlush(() => current().refresh());
+            expect(current().reading.head).toBe("failed");
+            expect(current().reading.messages.slice(-2)).toMatchObject([
+                { id: "q2", content: "第二问" }, { id: "failed", status: "failed", failureReason: "已超限" },
+            ]);
+            expect(current().leaf).toBe("a");
+            expect(current().reviewing).toBe(false);
+            expect(current().locatingLeaf).toBe(false);
+            await actFlush(() => current().readLeaf("failed"));
+            expect(current().locatingLeaf).toBe(true);
+            await actFlush(async () => { await current().accept(); });
+            expect(fetcher).toHaveBeenCalledTimes(1);
+            await actFlush(() => current().readComparison("b"));
+            expect(current().reviewing).toBe(true);
+            expect(current().leaf).toBe("b");
+        } finally { fetcher.mockRestore(); }
+    }));
+
+test.each([true, false])("非活动分支的重答失败仍以已选分支续写（失败行保留 %s）", (persisted) =>
+    withMounted(async ({ render, actFlush }) => {
+        const failure = makeAiMessage({ id: "failed", role: "assistant", parentMessageId: "root", status: "failed" });
+        const messages = [...rows, failure];
+        const { Reader, current } = reader({ conversation: base, messages });
+        const fetcher = vi.spyOn(globalThis, "fetch")
+            .mockResolvedValueOnce(response({ conversation: base, messages: persisted ? messages : rows }))
+            .mockResolvedValueOnce(response({ ...base, activeLeafMessageId: "b", branchRevision: 2 }));
+        try {
+            await render(<Reader />);
+            await actFlush(() => current().readComparison("b"));
+            await actFlush(() => current().follow("c-1", "failed"));
+            await actFlush(() => current().refresh({ afterTask: true }));
+            expect(current().leaf).toBe("b");
+            expect(current().reviewing).toBe(true);
+            if (persisted) expect(current().reading.head).toBe("failed");
+            await actFlush(async () => { await current().accept(); });
+            expect(await new Response(fetcher.mock.calls[1]?.[1]?.body).json()).toMatchObject({
+                activeLeafMessageId: "b", expectedBranchRevision: 1, expectedRevision: 1,
+            });
+        } finally { fetcher.mockRestore(); }
+    }));
+
+test.each(["temp-assistant", "unpersisted"])("未提交的自动跟随目标 %s 不可切换为活动分支", (id) =>
+    withMounted(async ({ render, actFlush }) => {
+        const messages = [...rows, makeAiMessage({ id: "temp-assistant", role: "assistant", parentMessageId: "root" })];
+        const { Reader, current } = reader({ conversation: base, messages });
+        const fetcher = vi.spyOn(globalThis, "fetch");
+        try {
+            await render(<Reader />);
+            await actFlush(() => current().follow("c-1", id));
+            expect(current().leaf).toBe("a");
+            expect(current().reviewing).toBe(false);
+            await actFlush(async () => { await current().accept(); });
+            expect(fetcher).not.toHaveBeenCalled();
+        } finally { fetcher.mockRestore(); }
+    }));
 
 test("搜索其他分支的提问保留后续回答，显式选中续写位置才截断路径", () =>
     withMounted(async ({ render, actFlush, host }) => {
@@ -203,6 +273,49 @@ test("加载公共祖先时对端更改活动叶，保护本地原分支草稿",
         } finally { fetcher.mockRestore(); }
     }));
 
+test.each(["已加载", "延迟补载", "改选其他候选"])("核对后和切换在途阅读同链祖先：%s", (scenario) =>
+    withMounted(async ({ render, actFlush, host }) => {
+        const { Reader, current } = reader({
+            conversation: base, messages: scenario === "已加载" ? rows : unloaded("root"),
+        });
+        const patch = Promise.withResolvers<Response>();
+        const window = Promise.withResolvers<Response>();
+        const accepted = { ...base, activeLeafMessageId: "end", branchRevision: 2 };
+        const fetcher = vi.spyOn(globalThis, "fetch")
+            .mockReturnValueOnce(patch.promise)
+            .mockReturnValueOnce(window.promise)
+            .mockResolvedValueOnce(response({ conversation: accepted, messages: rows }));
+        try {
+            await render(<Reader />);
+            await actFlush(() => current().readComparison("end"));
+            const submission = current();
+            await actFlush(() => current().locate("question", "start"));
+            expect(current().focus).toEqual({ messageId: "question", block: "start" });
+            expect(submission.navigationCurrent()).toBe(true);
+            const accepting = submission.accept();
+            await actFlush(() => current().locate("root"));
+            expect(current().locatingLeaf).toBe(false);
+            expect(submission.navigationCurrent()).toBe(true);
+            const changed = scenario === "改选其他候选";
+            if (changed) await actFlush(() => current().readComparison("c"));
+            await actFlush(async () => {
+                patch.resolve(response(accepted));
+                expect(await accepting).toEqual(changed ? undefined : accepted);
+                window.resolve(response({ conversation: base, messages: rows }));
+            });
+            expect(submission.navigationCurrent()).toBe(!changed);
+            expect(current().leaf).toBe(changed ? "c" : "end");
+            expect(current().comparisonAnswer).toBe(changed ? "c" : "end");
+            expect(current().focus?.messageId).toBe(changed ? undefined : "root");
+            expect(current().reviewing).toBe(changed);
+            expect(host.textContent).toBe("end");
+            if (scenario === "延迟补载") {
+                expect(current().reading.messages[0].id).toBe("root");
+                expect(fetcher.mock.calls[2][0]).toContain("anchor=root");
+            }
+        } finally { fetcher.mockRestore(); }
+    }));
+
 test.each([
     { target: "a", refresh: false },
     { target: "c", refresh: false },
@@ -252,6 +365,7 @@ test.each([
             const accepting = current().accept();
             if (back) await actFlush(() => current().back());
             if (anchor !== "a") await actFlush(() => current().locate(anchor));
+            if (anchor === "c") expect(current().locatingLeaf).toBe(true);
             await actFlush(async () => {
                 patch.resolve(response(accepted));
                 await accepting;
@@ -321,6 +435,90 @@ test("比较选择只在本地查看指定回答，不跳至后代或写入活�
             expect(current().leaf).toBe("b");
             expect(current().branch.map((m) => m.id)).toEqual(["root", "b"]);
             expect(current().reviewing).toBe(true);
+        } finally { fetcher.mockRestore(); }
+    }));
+
+test("未加载候选立即锁定旧续写，刷新接管定位后仅新候选可按最新修订切换", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const { Reader, current } = reader({ conversation: base, messages: unloaded("c") });
+        const delayed = Promise.withResolvers<Response>();
+        const next = { ...base, revision: 2 };
+        const fetcher = vi.spyOn(globalThis, "fetch")
+            .mockReturnValueOnce(delayed.promise)
+            .mockResolvedValueOnce(response({ conversation: next, messages: rows }))
+            .mockResolvedValueOnce(response({ ...next, activeLeafMessageId: "c", branchRevision: 2 }));
+        try {
+            await render(<Reader />);
+            await actFlush(() => current().readLeaf("b"));
+            const previous = current();
+            let selecting!: Promise<void>;
+            await actFlush(async () => {
+                selecting = previous.readComparison("c");
+                await previous.accept();
+            });
+            expect(current().locatingLeaf).toBe(true);
+            expect(current().reviewing).toBe(false);
+            await actFlush(async () => { await current().accept(); });
+            expect(fetcher).toHaveBeenCalledTimes(1);
+            await actFlush(() => current().refresh());
+            expect(current().leaf).toBe("c");
+            expect(current().locatingLeaf).toBe(false);
+            await actFlush(async () => {
+                delayed.resolve(response({ conversation: base, messages: rows }));
+                await selecting;
+                await previous.accept();
+            });
+            expect(fetcher).toHaveBeenCalledTimes(2);
+            await actFlush(async () => { await current().accept(); });
+            expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).toEqual({
+                activeLeafMessageId: "c", expectedBranchRevision: 1, expectedRevision: 2,
+            });
+        } finally { fetcher.mockRestore(); }
+    }));
+
+test.each(["失败", "未载入", "已删除"])("定位候选%s不允许误发至旧叶，可主动重试", (scenario) =>
+    withMounted(async ({ render, actFlush }) => {
+        const error = vi.fn();
+        const { Reader, current } = reader({ conversation: base, messages: unloaded("c") }, true, undefined, error);
+        const fetcher = vi.spyOn(globalThis, "fetch");
+        if (scenario === "失败") fetcher.mockRejectedValueOnce(new Error("网络中断"));
+        else fetcher.mockResolvedValueOnce(response({
+            conversation: base, messages: scenario === "未载入" ? unloaded("c") : rows.filter((m) => m.id !== "c"),
+        }));
+        fetcher.mockResolvedValueOnce(response({ conversation: base, messages: rows }));
+        try {
+            await render(<Reader />);
+            await actFlush(() => current().readComparison("c"));
+            expect(error).toHaveBeenCalled();
+            expect(current().notice).toContain("重新选择");
+            expect(current().loading).toBe(false);
+            expect(current().locatingLeaf).toBe(true);
+            await actFlush(async () => { await current().accept(); });
+            expect(fetcher).toHaveBeenCalledTimes(1);
+            await actFlush(() => current().readComparison("c"));
+            expect(current().locatingLeaf).toBe(false);
+            expect(current().leaf).toBe("c");
+            expect(current().notice).toBe("");
+        } finally { fetcher.mockRestore(); }
+    }));
+
+test.each(["取消", "改选"])("定位过程中%s，迟到的候选不能覆盖新选择", (action) =>
+    withMounted(async ({ render, actFlush }) => {
+        const { Reader, current } = reader({ conversation: base, messages: unloaded("c") });
+        const delayed = Promise.withResolvers<Response>();
+        const fetcher = vi.spyOn(globalThis, "fetch").mockReturnValueOnce(delayed.promise);
+        try {
+            await render(<Reader />);
+            let selecting!: Promise<void>;
+            await actFlush(() => { selecting = current().readComparison("c"); });
+            await actFlush(() => action === "取消" ? current().back() : current().readComparison("b"));
+            expect(current().locatingLeaf).toBe(false);
+            await actFlush(async () => {
+                delayed.resolve(response({ conversation: base, messages: rows }));
+                await selecting;
+            });
+            expect(current().leaf).toBe(action === "取消" ? "a" : "b");
+            expect(current().notice).toBe("");
         } finally { fetcher.mockRestore(); }
     }));
 

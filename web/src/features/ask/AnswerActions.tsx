@@ -36,9 +36,12 @@ import { SaveToNoteDialog } from "./SaveToNoteDialog.tsx";
 import { MessageEvidence } from "./MessageEvidence.tsx";
 import { ArtifactList } from "./ArtifactList.tsx";
 import { ImageMessage } from "./ImageStudio.tsx";
+import { ImageBatchProvider, useImageBatches } from "./ImageBatchStatus.tsx";
+import { imageCells } from "./image-batch.ts";
 
 interface Actions {
     history: boolean;
+    comparisonAnswer?: string;
     epoch: number;
     spaceId: string | null;
     select: (
@@ -248,6 +251,7 @@ export function AnswerActions({
         setDocumentOpen(undefined);
         setDocumentDrafts((drafts) => drafts.length ? [] : drafts);
     }, [scope, conversation?.id]);
+    const comparisonAnswer = session.view.comparisonAnswer;
     const actions = useMemo<Actions>(() => {
         const flag = async (
             message: AiMessageDto,
@@ -277,6 +281,7 @@ export function AnswerActions({
         };
         return {
             history: historyEnabled,
+            comparisonAnswer,
             spaceId,
             epoch,
             flag,
@@ -359,13 +364,13 @@ export function AnswerActions({
                 }
             },
         };
-    }, [scope, epoch, spaceId, historyEnabled]);
+    }, [scope, epoch, spaceId, historyEnabled, comparisonAnswer]);
     const close = () => setSave(undefined);
     const selected = currentSave(session, scope, save);
     const source = menu && session.messages.find((m) => m.id === menu.message.id);
     return (
         <ActionsContext.Provider value={actions}>
-            {children}
+            <ImageBatchProvider session={session}>{children}</ImageBatchProvider>
             <SelectionActions
                 includePrefix
                 onAction={(action, selection, anchor) => {
@@ -430,20 +435,34 @@ export function AnswerActions({
 }
 export function AnswerEvidence({ message }: { message: AiMessageDto }) {
     const actions = useContext(ActionsContext);
-    const images = message.parts?.filter((part) => part.type === "image-pending" || part.type === "image-failed" ||
-        part.type === "image-result" || part.type === "image-deleted");
+    const batches = useImageBatches();
+    const live = batches?.byId.get(message.id);
+    const images = live?.cells.length ? live.cells : imageCells(message);
+    if (images?.length && (batches?.revoked.has(message.id) || images.some(part =>
+        part.type !== "image-deleted" && batches?.revoked.has(part.taskId)))) return <p>图片已不可用。</p>;
     return (
         <>
             {!!images?.length && (
                 <div className="image-message-grid">
                     {images.map((part, index) => part.type === "image-deleted" ? (
-                        <span key={part.position ?? index + 1} className="text-[var(--muted)]">图片已删除</span>
+                        <span key={part.position ?? index + 1} className="image-progress" data-ask-image-state="deleted"
+                            data-ask-position={part.position ?? index + 1}>{part.position ?? index + 1} · 图片已删除</span>
                     ) : <ImageMessage key={part.position} part={part} />)}
                 </div>
             )}
             {message.parts?.map((part, index) => {
                 if (part.type !== "image-proposal") return null;
+                if (batches && message.createdAt <= batches.blockProposalsThrough)
+                    return <p key={index}>建议已收起，避免重复提交。</p>;
                 const proposalId = message.id + ":" + index;
+                if (batches && message.createdAt <= batches.checkProposalsThrough) {
+                    const busy = batches.historyState === "checking";
+                    return <p key={proposalId} role="status">
+                        {batches.historyState === "failed" ? "未能核实历史图片任务。" : "需先核实历史图片任务，避免重复提交。"}
+                        <Button size="sm" variant="link" disabled={busy} onClick={() => batches.checkHistory(message.createdAt)}
+                            data-ask-action="check-image-history">{busy ? "正在核实" : "核实历史任务"}</Button>
+                    </p>;
+                }
                 return <ImageMessage key={proposalId} proposalId={proposalId} part={part} />;
             })}
             {actions && message.context && (

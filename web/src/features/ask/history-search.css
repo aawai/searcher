@@ -23,9 +23,10 @@
     font-size: var(--font-metadata-size);
     line-height: 1rem;
 }
-.ask-history-filters {
-    width: min(20rem, calc(100vw - 2rem));
-    max-height: min(75dvh, var(--available-height, 75dvh));
+[data-slot="popover-content"].ask-history-filters {
+    width: min(20rem, 100cqi, var(--available-width, 100cqi));
+    max-height: min(calc(100cqb - var(--anchor-height, 0px) - var(--space-2)), var(--available-height, 100cqb));
+    pointer-events: auto;
     overflow: auto;
     overscroll-behavior: contain;
     padding: var(--space-3);
@@ -57,7 +58,7 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     height: auto;
-    min-height: 44px;
+    min-height: var(--control-height);
     gap: 0.25rem;
     padding: 0.5rem;
     text-align: left;
@@ -87,9 +88,27 @@
     width: 0.875rem;
 }
 @media (pointer: coarse) {
+    .ask-history-tools {
+        gap: var(--space-2);
+    }
     .ask-map-header-popover .ask-map-item,
-    .ask-history-tools button,
-    .ask-history-filters :is(input, select, button) {
-        min-height: var(--row-min-height);
+    .ask-history-filters button {
+        --touch-target-size: var(--touch-hit-size);
+    }
+    .ask-history-filters label {
+        position: relative;
+    }
+    .ask-history-filters button::after {
+        inset-inline: 0;
+    }
+    .ask-history-filters label::after {
+        content: "";
+        position: absolute;
+        inset: calc((100% - var(--touch-hit-size)) / 2) 0;
+        z-index: 0;
+    }
+    .ask-history-filters label > * {
+        position: relative;
+        z-index: 1;
     }
 }

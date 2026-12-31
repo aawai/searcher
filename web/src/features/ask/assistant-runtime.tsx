@@ -13,16 +13,16 @@ import type { PendingAttachmentProcessing } from "./SearcherAttachmentAdapter.ts
 
 interface AttachmentErrorContextValue {
     attachmentError: string | null;
-    setAttachmentError: (err: string | null) => void;
     clearAttachmentError: () => void;
     pendingAttachments: readonly PendingAttachmentProcessing[];
+    restoringAttachments: boolean;
 }
 
 const AttachmentErrorContext = createContext<AttachmentErrorContextValue>({
     attachmentError: null,
-    setAttachmentError: () => {},
     clearAttachmentError: () => {},
     pendingAttachments: [],
+    restoringAttachments: false,
 });
 
 export function useAttachmentError() {
@@ -159,6 +159,12 @@ export class MessageConversionCache {
     }
 }
 
+export type ComposerSend = (
+    text: string,
+    attachments: AttachmentInput[] | undefined,
+    submission: { ownsComposer: () => boolean },
+) => Promise<boolean>;
+
 interface SearcherAssistantRuntimeProps {
     children: React.ReactNode;
     isRunning: boolean;
@@ -169,10 +175,7 @@ interface SearcherAssistantRuntimeProps {
     draftKey: number;
     onDraftChange: (text: string) => void;
     onAttachmentCountChange?: (count: number) => void;
-    onNewMessage: (
-        text: string,
-        attachments?: AttachmentInput[],
-    ) => Promise<boolean>;
+    onNewMessage: ComposerSend;
     onEditMessage?: (editMessageId: string, newText: string) => Promise<void>;
     onReloadMessage?: (messageId: string) => Promise<void>;
     onCancel?: () => Promise<void>;
@@ -249,16 +252,7 @@ export function SearcherAssistantRuntimeProvider({
     const [pendingAttachments, setPendingAttachments] = useState<
         PendingAttachmentProcessing[]
     >([]);
-    const attachmentAdapter = useMemo(
-        () =>
-            new SearcherAttachmentAdapter(
-                (err) => setAttachmentError(err),
-                () => setAttachmentError(null),
-            ),
-        [],
-    );
-    attachmentAdapter.setOnError((err) => setAttachmentError(err));
-    attachmentAdapter.setOnClearError(() => setAttachmentError(null));
+    const attachmentAdapter = useMemo(() => new SearcherAttachmentAdapter(setAttachmentError), []);
     attachmentAdapter.setOnProcessingCallbacks(
         (item) => setPendingAttachments((prev) => [...prev, item]),
         (id) =>
@@ -278,7 +272,8 @@ export function SearcherAssistantRuntimeProvider({
         });
     }, [messageCache, messages, activeLeafMessageId]);
 
-    const scope = useCommittedRef(draftKey);
+    const scope = useRef(0);
+    const [restoringAttachments, setRestoringAttachments] = useState(false);
     const submitting = useRef<false | "sent" | "edited">(false);
     const runtime = useExternalStoreRuntime<ThreadMessage>({
         isRunning,
@@ -299,20 +294,30 @@ export function SearcherAssistantRuntimeProvider({
             // Files added after this point belong to the next revision.
             attachmentAdapter.reset();
             setAttachmentError(null);
-            const succeeded = await onNewMessage(text, attachments);
+            const succeeded = await onNewMessage(text, attachments, {
+                // The adapter counts a new file before FileReader can publish the next revision.
+                ownsComposer: () => scope.current === ticket && submitting.current === "sent" && !attachmentAdapter.count,
+            });
             if (scope.current !== ticket || !submitting.current) return;
             submitting.current = false;
             if (!succeeded && !runtime.thread.composer.getState().text && !attachmentAdapter.count) {
                 runtime.thread.composer.setText(text);
-                for (const attachment of msg.attachments ?? []) {
-                    if (scope.current !== ticket) return;
-                    try {
-                        await runtime.thread.composer.addAttachment(
-                            attachment.file ?? attachment,
-                        );
-                    } catch {
-                        // The draft keeps its re-selection warning when restoration fails.
+                if (!msg.attachments?.length) return;
+                // Adapter callbacks cover individual reads, not the gaps between them.
+                setRestoringAttachments(true);
+                try {
+                    for (const attachment of msg.attachments) {
+                        if (scope.current !== ticket) return;
+                        try {
+                            await runtime.thread.composer.addAttachment(
+                                attachment.file ?? attachment,
+                            );
+                        } catch {
+                            // The draft keeps its re-selection warning when restoration fails.
+                        }
                     }
+                } finally {
+                    if (scope.current === ticket) setRestoringAttachments(false);
                 }
             }
         },
@@ -339,6 +344,7 @@ export function SearcherAssistantRuntimeProvider({
 
     const resetting = useRef(false);
     useLayoutEffect(() => () => {
+        scope.current++;
         submitting.current = false;
         attachmentAdapter.reset();
         if (runtime.thread.composer.getState().submission) {
@@ -351,6 +357,8 @@ export function SearcherAssistantRuntimeProvider({
     useLayoutEffect(() => {
         if (draftKey === lastAppliedDraftKeyRef.current) return;
         lastAppliedDraftKeyRef.current = draftKey;
+        scope.current++;
+        setRestoringAttachments(false);
         submitting.current = false;
         setAttachmentError(null);
         setPendingAttachments([]);
@@ -421,11 +429,11 @@ export function SearcherAssistantRuntimeProvider({
     const errorContextValue = useMemo(
         () => ({
             attachmentError,
-            setAttachmentError,
-            clearAttachmentError: () => setAttachmentError(null),
+            clearAttachmentError: () => attachmentAdapter.clearErrors(),
             pendingAttachments,
+            restoringAttachments,
         }),
-        [attachmentError, pendingAttachments],
+        [attachmentAdapter, attachmentError, pendingAttachments, restoringAttachments],
     );
 
     return (

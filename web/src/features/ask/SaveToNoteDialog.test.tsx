@@ -216,6 +216,7 @@ test("SaveToNoteDialog: creates a new note with sources, registers escape layer,
 
 test("SaveToNoteDialog: appends to an existing recent note with separator and handles 409 conflict", async () => {
     let shouldConflict = true;
+    let failRead = false;
     const latestDoc = makeDocumentDto({
         id: "doc-recent-1",
         title: "周报草稿",
@@ -236,13 +237,18 @@ test("SaveToNoteDialog: appends to an existing recent note with separator and ha
             return okEnvelopeResponse({ items: recentNotes, nextCursor: null });
         }
         if (req.url === "/api/documents/doc-recent-1" && req.method === "GET") {
+            if (failRead) {
+                failRead = false;
+                return jsonResponse({ status: false, message: "断网" }, 503);
+            }
             return okEnvelopeResponse(latestDoc);
         }
         if (req.url === "/api/ai/artifacts" && req.method === "POST") {
             if (shouldConflict) {
                 shouldConflict = false;
+                failRead = true;
                 latestDoc.version = 5;
-                latestDoc.body = "其他设备修改的内容";
+                latestDoc.body = "长文段落\n".repeat(650) + "其他设备修改的内容";
                 return jsonResponse(
                     { status: false, message: "版本冲突" },
                     409,
@@ -275,6 +281,10 @@ test("SaveToNoteDialog: appends to an existing recent note with separator and ha
                 </EscapeLayerProvider>,
             );
 
+            const editBody = (value: string) => ctx.actFlush(() =>
+                setInputValue(ctx.mustQuery<HTMLTextAreaElement>("textarea"), value, ctx.env.win),
+            );
+            await editBody("本机编辑");
             await clickButton(ctx, "追加到文档", '[role="tab"]');
             assertEquals(
                 requests[0].url,
@@ -297,19 +307,30 @@ test("SaveToNoteDialog: appends to an existing recent note with separator and ha
                 "已被修改",
             );
 
-            assertEquals(
-                ctx.mustQuery<HTMLButtonElement>('button[type="submit"]')
-                    .disabled,
-                true,
-            );
-            await clickButton(ctx, "加载新版并比较");
+            const conflict = '[data-ask-document-conflict="doc-recent-1"]';
+            const refresh = conflict + ' [data-ask-action="refresh-document"]';
+            assertExists(ctx.query(conflict + ' [role="alert"]'));
+            assertEquals(ctx.query('button[type="submit"]'), null);
+            await ctx.actFlush(() => ctx.mustQuery(refresh).click());
+            assertExists(ctx.query(refresh));
+            assertEquals(ctx.query('button[type="submit"]'), null);
+            assertStringIncludes(ctx.mustQuery(".artifact-diff").textContent!, "本机编辑");
+            await clickButton(ctx, "编辑", '[role="tab"]');
+            assertEquals(ctx.mustQuery<HTMLTextAreaElement>("textarea").value, "本机编辑");
+            await editBody("本机再次编辑");
+            await ctx.actFlush(() => ctx.mustQuery(refresh).click());
+            assertEquals(ctx.query(conflict), null);
+            assertEquals(ctx.query('[role="alert"]'), null);
+            assertEquals(requests.filter((r) => r.method === "POST").length, 1);
+            assertEquals(ctx.mustQuery('[data-ask-document-version="5"] ins').textContent, "\n\n---\n\n本机再次编辑");
+            assertEquals(ctx.query(".artifact-diff del"), null);
             assertStringIncludes(
                 ctx.mustQuery(".artifact-diff").textContent ?? "",
                 "其他设备修改的内容",
             );
             assertStringIncludes(
                 ctx.mustQuery(".artifact-diff").textContent ?? "",
-                "追加的 AI 回复",
+                "本机再次编辑",
             );
             await clickButton(ctx, "追加", 'button[type="submit"]');
             const writes = requests
@@ -329,7 +350,7 @@ test("SaveToNoteDialog: appends to an existing recent note with separator and ha
             assertExists(writes[0].requestId);
             assertExists(writes[1].requestId);
             assertEquals(writes[0].requestId === writes[1].requestId, false);
-            assertEquals(writes[1].body, "追加的 AI 回复");
+            assertEquals(writes[1].body, "本机再次编辑");
             assertStringIncludes(
                 ctx.mustQuery('[role="status"]').textContent ?? "",
                 "已追加到文档",
@@ -340,6 +361,54 @@ test("SaveToNoteDialog: appends to an existing recent note with separator and ha
             assertEquals(openedIds, ["doc-recent-1"]);
         }),
     );
+});
+
+test.each(["changed", "revoked"])("原选区冲突后不套用旧位置，也不自动改写全文：%s", async (outcome) => {
+    const doc = makeDocumentDto({ id: "draft-target", version: 1, body: "原来可以访问的文档" });
+    const { requests, handler } = createFetchRecorder(({ url }) => {
+        if (url.includes("scope=recent")) return okEnvelopeResponse({ items: [doc], nextCursor: null });
+        if (url === "/api/documents/" + doc.id) {
+            if (doc.version === 2 && outcome === "revoked")
+                return jsonResponse({ status: false, message: "不存在" }, 404);
+            return okEnvelopeResponse(doc);
+        }
+        if (url === "/api/ai/artifacts") {
+            doc.version = 2;
+            doc.body = "来自其他设备的新正文";
+            return jsonResponse({ status: false, message: "版本冲突" }, 409);
+        }
+    });
+    await withMockFetch(handler, () => withMounted(async (ctx) => {
+        const { SaveToNoteDialog } = await import("./SaveToNoteDialog.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        await ctx.render(<EscapeLayerProvider>
+            <SaveToNoteDialog open messageId="selection-conflict" content="回答"
+                context={{ mode: "normal", references: [{
+                    type: "document", id: doc.id, version: 1, title: "目标", origin: "selection", start: 1, end: 3,
+                }] } as MessageContext}
+                onOpenChange={() => {}} onOpenDocument={() => {}} />
+        </EscapeLayerProvider>);
+        await ctx.actFlush(() => setInputValue(ctx.mustQuery<HTMLTextAreaElement>("textarea"), "手改的选区内容", ctx.env.win));
+        await clickButton(ctx, "更新正文", '[role="tab"]');
+        await ctx.actFlush(() => ctx.mustQuery('[role="radio"]').click(), 30);
+        await clickButton(ctx, "仅替换原选区");
+        await clickButton(ctx, "接受并更新");
+        await clickButton(ctx, "加载新版并比较");
+        assertEquals(ctx.query("[data-ask-document-conflict]"), null);
+        assertEquals(ctx.document.body.textContent?.includes("原来可以访问的文档"), false);
+        const submit = ctx.mustQuery<HTMLButtonElement>('button[type="submit"]');
+        assertEquals(submit.disabled, true);
+        await ctx.actFlush(() => submit.click());
+        assertEquals(requests.filter((r) => r.method === "POST").length, 1);
+        if (outcome === "changed") {
+            assertStringIncludes(ctx.mustQuery(".artifact-diff").textContent!, doc.body);
+            assertEquals(ctx.query(".artifact-diff del"), null);
+            await clickButton(ctx, "编辑", '[role="tab"]');
+        } else {
+            assertEquals(ctx.query(".artifact-diff"), null);
+        }
+        assertEquals(ctx.mustQuery<HTMLTextAreaElement>("textarea").value, "手改的选区内容");
+    }));
 });
 
 test.each(["selection", "tool", undefined] as const)("成果写回：仅替换提问时的选区，来源 %s", async (origin) => {
@@ -814,9 +883,10 @@ test.each(["storage", "stale", "dirty", "pending", "restricted"])("成果保存�
                     .find((key) => storage.getItem(key)?.includes(requestId))!;
                 const next = JSON.stringify({ ...JSON.parse(storage.getItem(key)!), requestId: "another-window" });
                 storage.setItem(key, next);
-                await clickButton(ctx, "核对并重试");
+                assertEquals(ctx.query('button[type="submit"]'), null);
+                await clickButton(ctx, "核对上次提交");
                 assertEquals(calls, ["/api/ai/artifacts", "/api/ai/artifacts/receipt"]);
-                assertStringIncludes(ctx.document.body.textContent!, "已存为新文档");
+                assertStringIncludes(ctx.document.body.textContent!, "已核对上次提交");
                 assertEquals(storage.getItem(key), next);
                 return;
             }
@@ -963,17 +1033,18 @@ test.each(["create", "append", "replace", "edited-create", "edited-append", "sam
                 assertEquals(ctx.mustQuery<HTMLTextAreaElement>("textarea").value, "核对期间的新输入");
                 return;
             }
-            await submit(mode === "create" ? "核对并重试" : "核对上次提交");
+            assertEquals(ctx.query('button[type="submit"]'), null);
+            await submit("核对上次提交");
             assertEquals(owners, [userId, userId]);
-            if (mode === "create") assertEquals(writes[1], writes[0]);
-            else assertEquals(JSON.parse(writes[1]), { requestId });
+            assertEquals(JSON.parse(writes[1]), { requestId });
+            assertEquals(calls.filter((path) => path === "/api/ai/artifacts").length, 1);
             assertEquals(stored(), false);
-            assertStringIncludes(ctx.document.body.textContent ?? "", mode === "create" ? "已存为新文档" : "已核对上次提交");
+            assertStringIncludes(ctx.document.body.textContent ?? "", "已核对上次提交");
             await ctx.actFlush(async () => { await enterDocumentReadOnly(userId, id, async () => true); });
             const undo = ctx.mustQuery<HTMLButtonElement>('[data-ask-action="undo-document"]');
             assertEquals(undo.disabled, true);
             await ctx.actFlush(() => undo.click());
-            assertEquals(calls.at(-1), mode === "create" ? "/api/ai/artifacts" : "/api/ai/artifacts/receipt");
+            assertEquals(calls.at(-1), "/api/ai/artifacts/receipt");
             await ctx.actFlush(() => exitDocumentReadOnly(userId, id));
             await clickButton(ctx, "关闭");
             await ctx.render(null);

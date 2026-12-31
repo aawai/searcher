@@ -8,6 +8,8 @@ export interface AskLoss {
     cancelOnLeave?: boolean;
     /** The shown conversation is temporary: it is deleted when released. */
     temporary: boolean;
+    /** A first image was accepted but this window has not yet loaded its conversation. */
+    adoptingImage?: boolean;
     /** Unsent text in the composer, or kept for another conversation. */
     draft: boolean;
     /** Attachments chosen but not yet sent. */
@@ -36,7 +38,8 @@ export function needsConfirmation(loss: AskLoss, leave: AskLeave): boolean {
 
 /** A resumable conversation survives a disconnected browser. */
 export function warnsOnUnload(loss: AskLoss): boolean {
-    return (loss.streaming && (loss.temporary || !!loss.cancelOnLeave)) || loss.draft || loss.attachments || loss.imageDraft;
+    return (loss.streaming && (loss.temporary || !!loss.cancelOnLeave)) ||
+        (loss.temporary && !!loss.adoptingImage) || loss.draft || loss.attachments || loss.imageDraft;
 }
 
 export const LEAVE_TITLES: Record<AskLeave, string> = {
@@ -63,11 +66,9 @@ export function lossDescriptions(loss: AskLoss, leave: AskLeave): string[] {
                 : "回答将中断，已生成内容会保留。",
         );
     }
-    if (loss.temporary) {
-        items.push("临时对话离开后将清空且无法恢复。");
-        return items;
-    }
+    if (loss.temporary) items.push("临时对话离开后将清空且无法恢复。");
     if (loss.imageDraft) items.push("未提交的图片草稿和参考图选择将被丢弃。");
+    if (loss.temporary) return items;
     const losesDraft = loss.draft && leave !== "switch";
     if (loss.attachments && losesDraft) {
         items.push("未发送的内容和附件将被丢弃。");

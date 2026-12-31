@@ -29,7 +29,7 @@ import type { OpenAIChatMessage } from "./client.ts";
 import { stripRawToolMarkup } from "./tool-synthesis.ts";
 import { uncertainChatOutcome } from "./conversation-service.ts";
 import { AiServiceError } from "./errors.ts";
-import { requireStage } from "./rollout.ts";
+import { requireSharedApproval, requireStage } from "./rollout.ts";
 import { describePrice, snapshotPrice } from "./pricing.ts";
 import {
     checkExpectedBranch,
@@ -69,7 +69,7 @@ import {
 } from "./evidence.ts";
 import { buildToolDefinitions, type ToolDefinition } from "./tools.ts";
 import { imageProposalTools } from "./image-proposal.ts";
-import { digest } from "./task-state.ts";
+import { assertBranchIdle, assertVisible, digest } from "./task-state.ts";
 import { defaultParamCompatCache } from "./param-compat-cache.ts";
 import { ReplayAccess, type ReplayPolicy } from "./replay-access.ts";
 import {
@@ -323,6 +323,7 @@ async function generationPath(
     store: DatabaseStore,
     userId: string,
     request: ChatStreamRequest,
+    preview: boolean,
     recoveredTaskId?: string,
 ) {
     if (!request.conversationId) {
@@ -335,6 +336,7 @@ async function generationPath(
             throw new AiServiceError("请先指定所属对话");
         return {
             branch: null,
+            switchTarget: null,
             chain: [] as MessageRow[],
             parent: null,
             variantGroupId: null,
@@ -351,6 +353,7 @@ async function generationPath(
             request.editMessageId ??
             request.parentMessageId ??
             branch.activeLeafMessageId;
+        let switchTarget: string | null = null;
         let parent: string | null = null,
             variantGroupId: string | null = null;
         if (targetId) {
@@ -429,11 +432,18 @@ async function generationPath(
                 parent = target.parentMessageId;
             } else {
                 if (!target) throw new AiServiceError("关联的消息不存在", 404);
-                if (
-                    !request.sideThreadId &&
-                    targetId !== branch.activeLeafMessageId
-                )
-                    throw new AiServiceError("续写位置已更新，请刷新后重新选择回答版本。", 409);
+                if (!request.sideThreadId && targetId !== branch.activeLeafMessageId) {
+                    if (!preview ||
+                        request.expectedRevision === undefined ||
+                        request.expectedBranchRevision === undefined ||
+                        request.expectedActiveLeafMessageId === undefined)
+                        throw new AiServiceError("续写位置已更新，请刷新后重新选择回答版本。", 409);
+                    requireStage(userId, "chat", "write");
+                    if (request.context?.references?.some((ref) =>
+                        ref.type === "conversation" && ref.id === id))
+                        throw new AiServiceError("切换分支前请移除对当前对话的整段引用。", 409);
+                    switchTarget = target.id;
+                }
                 parent = target.id;
             }
             if (target.status === "streaming")
@@ -501,7 +511,7 @@ async function generationPath(
             }
             chain.reverse();
         }
-        return { branch, chain, parent, variantGroupId };
+        return { branch, chain, parent, variantGroupId, switchTarget };
     });
 }
 
@@ -511,11 +521,13 @@ function selectMaterials(
     branch: BranchState | null,
     request: ChatStreamRequest,
     now: number,
+    switching = false,
 ) {
     const selection = request.context ?? {};
     const strict = selection.mode === "strict";
-    const background =
-        branch && !strict ? readBackground(db, userId, branch.id, now) : null;
+    const background = !branch || strict ? null
+        : switching ? { references: loadBackground(db, branch).references, summary: null }
+        : readBackground(db, userId, branch.id, now);
     const { saved, references, excerpts, skip } = selectContextReferences(selection, background?.references);
     if (selection.excerptBackground !== undefined &&
         (!selection.excerptMessageIds?.length || !selection.excerptBackground.trim()))
@@ -784,6 +796,30 @@ function guardChatChoices(db: DatabaseSync, userId: string, request: ChatStreamR
     }
 }
 
+// A proposed switch must be usable by an interactive submission before the
+// client changes the branch. Background dispatch additionally requires chat:send.
+export function guardChatStages(
+    db: DatabaseSync,
+    userId: string,
+    plan: Pick<PreparedChat, "request" | "manifest" | "spaceId" | "evidence" | "target">,
+    background: boolean,
+) {
+    const { request, manifest } = plan;
+    const inSpace = plan.spaceId || manifest.memories.length || manifest.historyIds.length;
+    const hasSources = manifest.references.some((r) => r.type === "source");
+    const extendedChat = request.sideThreadId || request.context?.background ||
+        manifest.excerptMessageIds?.length ||
+        manifest.summary || manifest.references.some(
+            (r) => r.type === "message" || r.type === "conversation",
+        );
+    if (inSpace) requireStage(userId, "spaces", "send");
+    if (request.tools?.images) requireStage(userId, "images", "send");
+    if (hasSources) requireStage(userId, "knowledge", "send");
+    if (extendedChat || background) requireStage(userId, "chat", "send");
+    if (inSpace || hasSources || extendedChat || request.tools?.images || plan.evidence.batches.length)
+        requireSharedApproval(db, plan.target.provider.id);
+}
+
 export interface ChatPlanningDeps {
     webSearch: AiWebSearchService;
     store: DatabaseStore;
@@ -820,8 +856,13 @@ export async function prepareChat(
         );
     if (request.regenerateMessageId && request.attachments?.length)
         throw new AiServiceError("重新生成不能新增附件，请编辑原提问或重新提问。");
-    const path = await generationPath(store, userId, request, opts?.recoveredTaskId);
-    const { branch } = path;
+    const path = await generationPath(store, userId, request, !!opts?.preview, opts?.recoveredTaskId);
+    const { switchTarget } = path;
+    // Match updateConversation's branch-only PATCH without changing the request
+    // expectations: these still identify the real branch read by the client.
+    const branch = path.branch && switchTarget
+        ? { ...path.branch, activeLeafMessageId: switchTarget, branchRevision: path.branch.branchRevision + 1 }
+        : path.branch;
     const history = branch?.historyEnabled ?? request.historyEnabled ?? true;
     const spaceId = branch ? branch.spaceId : (request.spaceId ?? null);
     if (spaceId && !history)
@@ -844,9 +885,17 @@ export async function prepareChat(
                           | undefined,
               )
             : undefined;
-    const materials = await store.nativeTransaction((db) =>
-        selectMaterials(db, userId, branch, request, now()),
-    );
+    function checkSwitch(db: DatabaseSync, conversationId: string, targetId: string) {
+        assertVisible(db, userId, conversationId, now());
+        checkExpectedBranch(requireBranch(db, userId, conversationId), request);
+        if (!new ReplayAccess(db, userId, conversationId, { now }).permits(targetId))
+            throw new AiServiceError("关联的消息不存在", 404);
+        assertBranchIdle(db, userId, conversationId);
+    }
+    const materials = await store.nativeTransaction((db) => {
+        if (branch && switchTarget) checkSwitch(db, branch.id, switchTarget);
+        return selectMaterials(db, userId, branch, request, now(), !!switchTarget);
+    });
     const spaceOptions = {
         omitConversationId,
         omittedIds: ctx.omittedIds,
@@ -1538,8 +1587,19 @@ export async function prepareChat(
         // invalidates publication, but does not revoke an in-flight usage receipt.
         return model.updatedAt === target.model.updatedAt;
     }
+    const plannedRequest = { ...request, tools, ...(automaticModel && { automaticModel: true }) };
+    if (branch && switchTarget) {
+        // Async material and route resolution can race a switch or revocation.
+        await store.nativeTransaction((db) => {
+            requireStage(userId, "chat", "write");
+            checkSwitch(db, branch.id, switchTarget);
+            guardChatStages(db, userId, { request: plannedRequest, manifest, spaceId, evidence, target }, false);
+            if (!guardAccess(db, false) || (automaticModel && !target.routingCurrent?.(db)))
+                throw scopeConflict();
+        });
+    }
     return {
-        request: { ...request, tools, ...(automaticModel && { automaticModel: true }) },
+        request: plannedRequest,
         generationParams,
         target,
         required,

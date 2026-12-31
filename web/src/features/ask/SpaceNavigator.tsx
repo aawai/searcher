@@ -21,7 +21,8 @@ import { Textarea } from "../../components/ui/textarea.tsx";
 import { api, json } from "../../lib/api.ts";
 import { useAiEvents } from "./useAiEvents.ts";
 import { spaceUrl, useSpaceResource } from "./space-resource.ts";
-import { useVisibleConversations } from "./useVisibleConversations.tsx";
+import { useConversationKeys, useVisibleConversations } from "./useVisibleConversations.tsx";
+import { ConversationTime, useRepeatedTitles } from "./ConversationTime.tsx";
 import "./spaces.css";
 
 export function useSpaces(
@@ -29,22 +30,30 @@ export function useSpaces(
     onChange?: (event: AiChange) => void,
 ) {
     const [epoch, setEpoch] = useState(0);
-    const refresh = useCallback(() => setEpoch((value) => value + 1), []);
+    const [catalogEpoch, setCatalogEpoch] = useState(0);
+    const refresh = useCallback(() => {
+        setCatalogEpoch((n) => n + 1);
+        setEpoch((n) => n + 1);
+    }, []);
     useAiEvents(userId, (event) => {
-        if (event.kind !== "task") refresh();
+        // Switching branches updates conversation lists, not space membership
+        // or model defaults. A reset or a policy change still drops both.
+        if (event.kind === "conversation") setEpoch((n) => n + 1);
+        else if (event.kind !== "task") refresh();
         onChange?.(event);
     });
     const { data, error, loading, unavailable } = useSpaceResource<SpaceSummary[]>(
         userId ? "/api/ai/spaces" : null,
-        epoch,
+        catalogEpoch,
         userId ?? "",
+        epoch, // Refresh counts without dropping authorized space metadata.
     );
     return {
-        spaces: data ?? [], error, loading, refresh, epoch, userId,
+        spaces: data ?? [], error, loading, refresh, epoch, catalogEpoch, userId,
         ...(unavailable && { unavailable }),
     };
 }
-export type SpaceState = ReturnType<typeof useSpaces>;
+export type SpaceState = Omit<ReturnType<typeof useSpaces>, "catalogEpoch">;
 interface NavigatorProps {
     state: SpaceState;
     activeId: string | null;
@@ -76,6 +85,8 @@ function AccountNavigator({
         state.epoch,
     );
     const { items, boundary, expand } = useVisibleConversations(list.data, expanded, activeId);
+    const onBoundaryKeyDown = useConversationKeys("[data-ask-space-conversation]", expand);
+    const repeatedTitles = useRepeatedTitles(list.data);
     if (!state.userId) return null;
     return (
         <div className="ask-spaces ask-space-nav">
@@ -117,6 +128,7 @@ function AccountNavigator({
                             size="icon"
                             variant="ghost"
                             aria-expanded={expanded === space.id}
+                            data-ask-space-toggle={space.id}
                             aria-label={(expanded === space.id ? "收起对话：" : "展开对话：") + space.name}
                             onClick={() =>
                                 setExpanded(
@@ -141,21 +153,30 @@ function AccountNavigator({
                         </Button>
                     </div>
                     {expanded === space.id && (
-                        <div className="ask-space-children">
+                        <div className="ask-space-children" onKeyDown={onBoundaryKeyDown}>
                             {list.loading && <small>加载中…</small>}
                             {list.error && (
                                 <Button onClick={list.refresh}>重试</Button>
                             )}
                             {list.data?.length === 0 && <small>暂无对话</small>}
                             {items?.map((item) => (
-                                <Button
-                                    variant="ghost"
+                                <div
                                     key={item.id}
-                                    className="ask-sidebar__item-title"
-                                    aria-current={activeId === item.id ? "page" : undefined}
-                                    onClick={() => onOpenConversation(item.id)}
+                                    className={`ask-sidebar__item flex min-w-0 items-center rounded-[var(--control-radius)]${activeId === item.id ? " is-active" : ""}`}
+                                    data-streaming={streamingConversationIds.has(item.id) || undefined}
                                 >
-                                    <span>{item.title}</span>
+                                    <Button
+                                        variant="content"
+                                        className="ask-sidebar__item-title"
+                                        data-ask-space-conversation={item.id}
+                                        data-hit-axis="y"
+                                        aria-current={activeId === item.id ? "page" : undefined}
+                                        title={item.title}
+                                        onClick={() => onOpenConversation(item.id)}
+                                    >
+                                        <span className="ask-sidebar__item-text min-w-0">{item.title}</span>
+                                        {repeatedTitles.has(item.title) && <ConversationTime value={item.updatedAt} />}
+                                    </Button>
                                     {streamingConversationIds.has(item.id) && (
                                         <span
                                             className="ask-sidebar__streaming-dot"
@@ -164,7 +185,7 @@ function AccountNavigator({
                                             aria-label="正在生成"
                                         />
                                     )}
-                                </Button>
+                                </div>
                             ))}
                             {boundary}
                             {expand && (

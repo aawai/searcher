@@ -10,7 +10,7 @@ import {
     NativeSelect,
     NativeSelectOption,
 } from "../../components/ui/native-select.tsx";
-import { api } from "../../lib/api.ts";
+import { api, ApiError } from "../../lib/api.ts";
 import { splitHighlightSegments } from "./ask-ui-helpers.ts";
 import type { AiConversationDto } from "./types.ts";
 import "./history-search.css";
@@ -27,9 +27,11 @@ export type HistoryView = keyof typeof views;
 export interface HistorySearchState {
     view: HistoryView;
     controls: React.ReactNode;
-    renderControls: (allowOpen: boolean) => React.ReactNode;
+    renderControls: (allowOpen: boolean, anchor?: HTMLElement | null) => React.ReactNode;
     closeFilters: () => void;
     remote: boolean;
+    loadMore?: () => void;
+    loadingMore: boolean;
     results: (
         locate: (id: string, message: string | null) => void,
         renderConversation?: (item: AiConversationDto) => React.ReactNode,
@@ -221,15 +223,17 @@ export function useHistorySearch(
                     },
                     (error: unknown) => {
                         if (!controller.signal.aborted && scope.session?.isCurrent() !== false)
-                            setResult({
+                            setResult((prev) => ({
                                 key,
                                 scope,
                                 cursor: next,
+                                page: next && prev?.key === key && prev.scope === scope &&
+                                    (!(error instanceof ApiError) || error.code >= 500) ? prev.page : undefined,
                                 error:
                                     error instanceof Error
                                         ? error.message
                                         : "搜索失败",
-                            });
+                            }));
                     },
                 );
             },
@@ -251,20 +255,23 @@ export function useHistorySearch(
         setView("recent");
         setFilters({});
     }
-    const renderControls = (allowOpen: boolean) => (
+    const renderControls: HistorySearchState["renderControls"] = (allowOpen, anchor) => (
         <div className="ask-history-tools">
             <Popover
                 open={allowOpen && expanded}
+                container={anchor?.parentElement}
                 onOpenChange={(next) => setExpanded(allowOpen ? next : false)}
             >
                 <PopoverTrigger render={
                     <Button variant="ghost" size="icon" className="ask-history-filter-trigger"
+                        data-ask-action="history-filter"
                         aria-label={activeCount ? `筛选历史对话，已选 ${activeCount} 项` : "筛选历史对话"} />
                 }>
                     <ChromeIcon name="sliders" fallback={SlidersHorizontal} size={16} aria-hidden="true" />
                     {activeCount > 0 && <span aria-hidden="true">{activeCount}</span>}
                 </PopoverTrigger>
-                <PopoverContent className="ask-history-filters" side="bottom" align="end" aria-label="筛选历史对话">
+                <PopoverContent className="ask-history-filters" data-ask-history-filters=""
+                    anchor={anchor} side="bottom" align="start" aria-label="筛选历史对话">
                     <label>
                         分类
                         <NativeSelect
@@ -403,9 +410,13 @@ export function useHistorySearch(
         }
         return items;
     }, [view, history]);
+    const loadingMore = !!current?.page && next !== current.cursor;
+    const nextCursor = current?.page?.nextCursor;
+    const loadMore = nextCursor && !loadingMore && !current?.error
+        ? () => setCursor(nextCursor) : undefined;
     const results: HistorySearchState["results"] = (locate, renderConversation) => {
         if (revoked) return <p role="status">文档已更改或不可用，请重新选择文档或重置筛选。</p>;
-        if (current?.error)
+        if (current?.error && !current.page)
             return (
                 <div role="alert">
                     {current.error}
@@ -422,7 +433,7 @@ export function useHistorySearch(
                 </div>
             );
         const page = current?.page;
-        const pending = !page || next !== current?.cursor;
+        const pending = !page || loadingMore;
         return (
             <div className="ask-history-hits" aria-busy={pending}>
                 <p role="status">
@@ -460,7 +471,7 @@ export function useHistorySearch(
                                 {hit.spaceName && `${hit.spaceName} / `}
                                 {view === "favorite" ? hit.messageId ? "收藏消息 · " + hit.title : "收藏对话" : hit.messageId ? hit.title : "标题"}
                             </span>
-                            <span>
+                            <span data-ask-history-snippet="">
                                 {splitHighlightSegments(hit.snippet, query).map(
                                     (segment, index) =>
                                         segment.match ? (
@@ -473,17 +484,26 @@ export function useHistorySearch(
                             {hit.messageId && (
                                 <span>
                                     {hit.role === "user" ? "提问" : "回答"} ·{" "}
-                                    {new Date(hit.createdAt).toLocaleDateString()}
+                                    {new Date(hit.createdAt).toLocaleString("zh-CN")}
                                 </span>
                             )}
                         </Button>
                     );
                 })}
-                {page?.nextCursor && (
+                {current?.error && (
+                    <div role="alert">
+                        {current.error}
+                        <Button variant="ghost" onClick={() => {
+                            setResult({ ...current, error: undefined, cursor: "" });
+                            setRetry((n) => n + 1);
+                        }}>重试加载更多</Button>
+                    </div>
+                )}
+                {!current?.error && page?.nextCursor && (
                     <Button
                         variant="ghost"
                         disabled={pending}
-                        onClick={() => setCursor(page.nextCursor!)}
+                        onClick={loadMore}
                     >
                         {pending ? "加载中…" : "加载更多"}
                     </Button>
@@ -493,5 +513,8 @@ export function useHistorySearch(
     };
     const closeFilters = () => setExpanded(false);
     const controls = renderControls(true);
-    return { view, controls, renderControls, closeFilters, remote, results };
+    const favoriteRows = useMemo(() => favorites && current?.page?.items.filter(
+        (hit) => !hit.messageId && favorites.has(hit.conversationId),
+    ), [favorites, current?.page]);
+    return { view, controls, renderControls, closeFilters, remote, results, favoriteRows, loadingMore, loadMore };
 }

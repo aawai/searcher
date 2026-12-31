@@ -1,10 +1,14 @@
 import { expect, test, vi } from "vitest";
 import { withMounted } from "../../testing/react.ts";
-import { AskComposerTools } from "./AskComposerTools.tsx";
+import { AskComposerTools, SessionNavigation, SessionToolActions } from "./AskComposerTools.tsx";
+import { useImageWorkspace } from "./useImageWorkspace.ts";
 import type { AskSession } from "./useAskSession.ts";
 
 function Harness({ overrides, onReturn }: { overrides: Partial<AskSession>; onReturn?: () => void }) {
     const session = {
+        studio: useImageWorkspace("test"),
+        messages: [],
+        feedback: { messages: {} },
         image: undefined,
         clearImage: vi.fn(),
         manageModels: undefined,
@@ -50,7 +54,7 @@ function Harness({ overrides, onReturn }: { overrides: Partial<AskSession>; onRe
         makeIndependent: vi.fn(),
         ...overrides,
     } as unknown as AskSession;
-    return <AskComposerTools session={session} onReturn={onReturn ?? (() => {})} />;
+    return <AskComposerTools session={session} onReview={vi.fn()} onReturn={onReturn ?? (() => {})} />;
 }
 
 test("能力缺口与通用 guard 合并为单一横幅，并支持就地恢复动作", () =>
@@ -113,4 +117,26 @@ test("非能力缺口 guard 仍独立显示并保留清除推理档位按钮", (
         expect(status.textContent).toContain("默认模型的原生联网不可用");
         await actFlush(() => status.querySelector("button")?.click());
         expect(clearReasoning).toHaveBeenCalledOnce();
+    }));
+
+
+test.each([true, false])("工具菜单仅在无创作草稿时带入对话文字（草稿：%s）", dirty =>
+    withMounted(async ctx => {
+        const openImage = vi.fn();
+        const session = { openImage, can: () => true, studio: { dirty }, view: {},
+            editor: { draft: { versions: [] } } } as unknown as AskSession;
+        await ctx.render(<SessionToolActions session={session} text="聊天文字" select={vi.fn()} />);
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-create"]').click());
+        expect(openImage).toHaveBeenCalledExactlyOnceWith("generate", dirty ? undefined : "聊天文字");
+    }));
+
+test("定位窗口外候选时可在进入预览前取消选择", () =>
+    withMounted(async ctx => {
+        const back = vi.fn();
+        const session = { messages: [], view: { locatingLeaf: true, notice: "无法续写", reading: {}, back } } as unknown as AskSession;
+        await ctx.render(<SessionNavigation session={session} />);
+        expect(ctx.mustQuery('[role="status"]').textContent).toBe("无法续写");
+        expect(ctx.query('[aria-label="关闭对话提示"]')).toBeNull();
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="cancel-leaf"]').click());
+        expect(back).toHaveBeenCalledOnce();
     }));

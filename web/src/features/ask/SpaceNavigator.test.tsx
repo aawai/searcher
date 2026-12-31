@@ -260,6 +260,52 @@ test("account notifications drop old events, reset on gaps and reconnect, discon
         }
     }));
 
+test("分支事件更新计数但不卸载空间，空间变更则立即失效", () => {
+    const next = Promise.withResolvers<Response>();
+    const policy = Promise.withResolvers<Response>();
+    const space = { id: "s", name: "North", conversationCount: 1 };
+    const fetcher = vi.fn<() => Promise<Response>>()
+        .mockResolvedValueOnce(okEnvelopeResponse([space]))
+        .mockReturnValueOnce(next.promise).mockReturnValueOnce(policy.promise);
+    return withMockFetch(fetcher as unknown as typeof fetch, () => withMounted(async (ctx) => {
+        const { useSpaces } = await import("./SpaceNavigator.tsx");
+        const focus = vi.spyOn(ctx.document, "hasFocus").mockReturnValue(true);
+        class Source {
+            onmessage?: (event: { data: string }) => void;
+            close = vi.fn();
+        }
+        const source = new Source();
+        vi.stubGlobal("EventSource", class { constructor() { return source; } });
+        let state!: ReturnType<typeof useSpaces>;
+        function Harness() {
+            state = useSpaces("one");
+            return null;
+        }
+        try {
+            await ctx.render(<Harness />);
+            await ctx.actFlush(() => flushMicrotasks(10));
+            expect(state.spaces).toEqual([space]);
+            const emit = (kind: string, sequence: number) => ctx.actFlush(() =>
+                source.onmessage?.({ data: JSON.stringify({ sequence, kind, id: "s" }) }));
+            await emit("conversation", 0);
+            expect(state.loading).toBe(false);
+            expect(state.spaces).toEqual([space]);
+            await ctx.actFlush(async () => {
+                next.resolve(okEnvelopeResponse([{ ...space, conversationCount: 2 }]));
+                await flushMicrotasks(10);
+            });
+            expect(state.spaces[0].conversationCount).toBe(2);
+            await emit("space", 1);
+            expect(state.loading).toBe(true);
+            expect(state.spaces).toEqual([]);
+            await ctx.actFlush(() => policy.resolve(okEnvelopeResponse([])));
+        } finally {
+            focus.mockRestore();
+            vi.unstubAllGlobals();
+        }
+    }));
+});
+
 test("unresolved response from the previous account cannot refill a cleared navigator", () => {
     let finish!: (response: Response) => void;
     const pending = new Promise<Response>((resolve) => {
@@ -376,7 +422,9 @@ test("temporary move confirms before saving, uses the returned revision and keep
     );
 });
 test("空间首页自然展开，空间导航深链可见且标记运行中对话", async ({ onTestFinished }) => {
-    const rows = Array.from({ length: 75 }, (_, i) => ({ id: String(i), title: "行程" + i, updatedAt: 1 }));
+    const rows = Array.from({ length: 75 }, (_, i) => ({
+        id: String(i), title: i === 0 || i === 74 ? "同名路线" : "行程" + i, updatedAt: 1000 * i,
+    }));
     const state = {
         userId: "u", loading: false, error: undefined, epoch: 1, refresh: vi.fn(),
         spaces: [{
@@ -405,8 +453,10 @@ test("空间首页自然展开，空间导航深链可见且标记运行中对�
             onNewConversation={vi.fn()} onClose={vi.fn()} />);
         expect(ctx.host.querySelectorAll(".ask-space-result")).toHaveLength(40);
         expect(ctx.host.textContent).not.toMatch(/上一页|下一页/);
+        expect(ctx.host.querySelectorAll(".ask-space-result time")).toHaveLength(1);
         await ctx.actFlush(() => intersect());
         expect(ctx.host.querySelectorAll(".ask-space-result")).toHaveLength(75);
+        expect(ctx.host.querySelectorAll(".ask-space-result time")).toHaveLength(2);
         await click(ctx, ".ask-space-result:last-of-type");
         expect(open).toHaveBeenCalledWith("74");
         await ctx.render(<SpaceNavigator state={state} activeId="52" streamingConversationIds={new Set(["52", "53"])}
@@ -414,6 +464,19 @@ test("空间首页自然展开，空间导航深链可见且标记运行中对�
         await click(ctx, '[aria-label="展开对话：旅行"]');
         expect(ctx.mustQuery('[aria-current="page"]').textContent).toBe("行程52");
         expect(ctx.host.querySelectorAll('[aria-label="正在生成"]')).toHaveLength(2);
+        expect(ctx.host.querySelector('[data-ask-space-conversation="52"]')?.getAttribute("aria-current")).toBe("page");
+        expect(ctx.host.querySelectorAll("[data-ask-conversation]")).toHaveLength(0);
+        const last = Array.from(ctx.host.querySelectorAll<HTMLButtonElement>("[data-ask-space-conversation]")).at(-1)!;
+        const index = Number(last.dataset.askSpaceConversation);
+        await ctx.actFlush(() => {
+            last.focus();
+            last.dispatchEvent(new ctx.env.win.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }) as unknown as Event);
+        });
+        expect(ctx.document.activeElement?.getAttribute("data-ask-space-conversation")).toBe(String(index + 1));
+        expect(open).toHaveBeenCalledTimes(1);
+        const times = ctx.host.querySelectorAll("[data-ask-space-conversation] time");
+        expect(times).toHaveLength(2);
+        expect(times[0].textContent).not.toBe(times[1].textContent);
         await click(ctx, '.ask-space-toggle');
         expect(ctx.host.textContent).not.toContain("行程52");
     }));

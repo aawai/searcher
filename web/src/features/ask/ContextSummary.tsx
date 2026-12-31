@@ -76,6 +76,7 @@ export function ContextSummary({
     busy,
     save,
     epoch,
+    switching,
 }: {
     conversation: AiConversationDto;
     messages: AiMessageDto[];
@@ -83,6 +84,7 @@ export function ContextSummary({
     busy: boolean;
     save: (summary: SummaryInput | null) => void;
     epoch: number;
+    switching: boolean;
 }) {
     const [load, setLoad] = useState(false);
     const remote = useSpaceResource<{
@@ -118,13 +120,14 @@ export function ContextSummary({
         () =>
             path?.map((m, i) => ({
                 value: m.id,
-                label: `覆盖前 ${i + 1} 条，保留后 ${path.length - i - 1} 条 · ${m.role === "user" ? "提问" : "回答"} ${new Date(m.createdAt).toLocaleString()}`,
+                label: `覆盖前 ${i + 1} 条，保留后 ${path.length - i - 1} 条 · ${m.role === "user" ? "提问" : "回答"} ${new Date(m.createdAt).toLocaleString("zh-CN")}`,
             })) ?? [],
         [path],
     );
     const selected = through
         ? items.find((i) => i.value === through)
         : items[Math.max(0, items.length - 3)];
+    if (switching) return <p>发送后将切换到所选分支并清空原阶段摘要。本次不使用原摘要。</p>;
     if (summary === undefined) return null;
     const conflict = draft && (
         draft.revision !== conversation.revision ||

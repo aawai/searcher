@@ -60,6 +60,16 @@ export function identity(row: TaskRow): TaskIdentity {
         payload: JSON.parse(row.payload_json),
     };
 }
+export function hasActiveConversationTask(db: DatabaseSync, userId: string, conversationId: string) {
+    return !!db.prepare(
+        `SELECT 1 FROM ai_tasks WHERE conversation_id=? AND user_id=?
+         AND status IN ('queued','running','cancel_requested') LIMIT 1`,
+    ).get(conversationId, userId);
+}
+export function assertBranchIdle(db: DatabaseSync, userId: string, conversationId: string) {
+    if (hasActiveConversationTask(db, userId, conversationId))
+        throw new AiServiceError("当前对话还有任务进行中，请等待结束后再切换分支。", 409);
+}
 export function assertVisible(
     db: DatabaseSync,
     userId: string,

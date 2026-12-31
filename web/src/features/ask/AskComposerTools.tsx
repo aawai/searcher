@@ -3,6 +3,7 @@ import { useAuiState } from "@assistant-ui/react";
 import { ScanText, Slash, X } from "lucide-react";
 import type { SourceVersion } from "@shared/ai/sources.ts";
 import { Button } from "../../components/ui/button.tsx";
+import { StatusBanner } from "../../components/searcher/semantic.tsx";
 import {
     Select,
     SelectContent,
@@ -12,10 +13,12 @@ import {
 } from "../../components/ui/select.tsx";
 import type { AskSession } from "./useAskSession.ts";
 import { DraftNotice } from "./draft-notice.tsx";
+import { useOnline } from "../../app/online.ts";
 import { toAttachmentInputs } from "./assistant-runtime.tsx";
 import { useSpaceResource } from "./space-resource.ts";
 import { ContextInspector } from "./ContextInspector.tsx";
 import { ImageStudio } from "./ImageStudio.tsx";
+import { ImageBatchStatus } from "./ImageBatchStatus.tsx";
 import { ResearchPanel } from "./ResearchPanel.tsx";
 import { ComparisonPanel } from "./ComparisonPanel.tsx";
 import WorkbenchDialog from "./WorkbenchActions.tsx";
@@ -27,9 +30,16 @@ interface Props {
 export function SessionImages({ session: s, entry, onReturn }: Props & { entry?: "generate" | "edit"; onReturn?: () => void }) {
     const { image, clearImage } = s;
     useEffect(() => { if (image) clearImage(); }, [image, clearImage]);
-    return (
+    return <>
+        <ImageBatchStatus session={s} />
         <ImageStudio
-            key={s.conversation?.id ?? s.editor.draft.imageDraftIdentity}
+            workspace={s.studio}
+            adopting={!!s.adoptingImage}
+            bindingChat={s.bindingChat}
+            messages={s.messages}
+            tasks={s.tasks.tasks}
+            onVerify={s.tasks.verify}
+            revokedImageIds={s.tasks.revokedImageIds}
             entry={entry}
             inline={!!onReturn}
             onReturn={onReturn}
@@ -44,7 +54,7 @@ export function SessionImages({ session: s, entry, onReturn }: Props & { entry?:
             onOpen={s.open}
             onSubmitted={s.imageSubmitted}
         />
-    );
+    </>;
 }
 
 export type SessionTool = "workbench" | "research" | "compare" | "context";
@@ -55,11 +65,11 @@ export function SessionToolActions({ session: s, select, text }: Props & {
 }) {
     return (
         <div className="ask-advanced-tools">
-            {s.can("images", "send") && (
+            {(s.can("images", "send") || s.studio.dirty) && (
                 <Button variant="ghost" type="button" data-ask-action="image-create" disabled={!!s.view.side} onClick={() => {
                     select(null);
-                    s.openImage("generate", text);
-                }}>{s.view.side ? "返回主线后可生成图片" : "生成图片"}</Button>
+                    s.openImage("generate", s.studio.dirty ? undefined : text);
+                }}>{s.view.side ? "返回主线后可生成图片" : s.studio.dirty ? "继续创作" : "生成图片"}</Button>
             )}
             <Button type="button" variant="ghost" data-ask-action="workbench"
                 aria-label="快捷操作与片段" title="快捷操作与片段（/）" onClick={() => select("workbench")}>
@@ -76,29 +86,18 @@ export function SessionToolActions({ session: s, select, text }: Props & {
                 </>
             )}
             <Button type="button" variant="ghost" data-ask-action="context" onClick={() => select("context")}>
-                <ScanText size="1em" /> 高级上下文
+                <ScanText size="1em" /> 发送范围
             </Button>
             <DraftNotice draft={s.editor.draft} mode="action" onClear={() => select(null)} />
         </div>
     );
 }
 
-// Dialog ownership must outlive the menu that launched it. Keep comparison retry keys
-// scoped to the conversation, including when the user closes and reopens the panel.
-export function SessionToolPanel({ session: s, active, close, text }: Props & {
-    active: SessionTool | null;
-    close: () => void;
-    text: string;
-}) {
+function useSessionSources(s: AskSession, open: boolean) {
     const { conversation, spaceId } = s;
-    const research = active === "research" || !!s.researchId;
-    function closeResearch() {
-        s.setResearchId(undefined);
-        close();
-    }
     const materials = useSpaceResource<SourceVersion[]>(
-        conversation?.historyEnabled && (research || active === "compare") ? "/api/ai/sources" : null,
-        s.spaces.epoch,
+        conversation?.historyEnabled && open ? "/api/ai/sources" : null,
+        s.spaces.catalogEpoch,
         s.owner ?? "",
     );
     const sources = useMemo(() => materials.data?.filter(
@@ -107,6 +106,27 @@ export function SessionToolPanel({ session: s, active, close, text }: Props & {
     const retry = materials.error && (
         <Button type="button" variant="ghost" onClick={materials.refresh}>资料读取失败，重试</Button>
     );
+    return { sources, sourceError: retry };
+}
+
+export function SessionResearch({ session: s, onClose }: Props & { onClose: () => void }) {
+    const materials = useSessionSources(s, true);
+    return <ResearchPanel conversation={s.conversation} spaceId={s.spaceId} models={s.models}
+        initialTaskId={s.researchId} toolPreference={s.space?.toolPreference} onSubmitted={s.tasks.track}
+        {...materials} onClose={onClose}
+        onOpen={(id, message) => { onClose(); s.open(id, message); }} />;
+}
+
+// Dialog ownership must outlive the menu that launched it. Keep comparison retry keys
+// scoped to the conversation, including when the user closes and reopens the panel.
+export function SessionToolPanel({ session: s, active, close, text, returnFocus }: Props & {
+    active: SessionTool | null;
+    close: (toComposer?: boolean) => void;
+    returnFocus: RefObject<HTMLTextAreaElement | null>;
+    text: string;
+}) {
+    const { conversation, spaceId } = s;
+    const materials = useSessionSources(s, active === "compare");
     return (
         <>
             {active === "workbench" && (
@@ -116,22 +136,19 @@ export function SessionToolPanel({ session: s, active, close, text }: Props & {
             )}
             {conversation?.historyEnabled && (
                 <>
-                    {research && (
-                        <ResearchPanel conversation={conversation} spaceId={spaceId} models={s.models}
-                            initialTaskId={s.researchId} toolPreference={s.space?.toolPreference} onSubmitted={s.tasks.track}
-                            sources={sources} sourceError={retry} onClose={closeResearch}
-                            onOpen={(id, message) => { closeResearch(); s.open(id, message); }} />
-                    )}
+                    {active === "research" && !s.researchId && <SessionResearch session={s} onClose={close} />}
                     <ComparisonPanel open={active === "compare"} onClose={close}
                         conversation={conversation} messages={s.messages} models={s.models}
-                        sources={sources} sourceError={retry} onSubmitted={s.tasks.track}
-                        onContinue={(id) => { close(); void s.view.readLeaf(id); }} />
+                        {...materials} authorizationEpoch={s.spaces.epoch} onSubmitted={s.tasks.track}
+                        readingLeaf={s.view.leaf} returnFocus={returnFocus}
+                        onContinue={(id) => { close(true); void s.view.readComparison(id); }} />
                 </>
             )}
         </>
     );
 }
-export function SessionContext({ session: s, open, onOpenChange, fallbackFocus }: Props & {
+export function SessionContext({ session: s, open, onOpenChange, fallbackFocus, readingAttachments }: Props & {
+    readingAttachments: boolean;
     open: boolean;
     onOpenChange: (open: boolean) => void;
     fallbackFocus: RefObject<HTMLElement | null>;
@@ -143,6 +160,7 @@ export function SessionContext({ session: s, open, onOpenChange, fallbackFocus }
         [attachments],
     );
     // The runtime detaches files from the editor while the adapter prepares them.
+    const detached = useAuiState(({ composer }) => !!composer.submission);
     const vision = useAuiState(({ composer }) =>
         (composer.submission?.attachments ?? composer.attachments).some(a => a.type === "image"),
     );
@@ -154,11 +172,17 @@ export function SessionContext({ session: s, open, onOpenChange, fallbackFocus }
             open={open} onOpenChange={onOpenChange} hideWhenEmpty fallbackFocus={fallbackFocus}
             conversation={s.conversation}
             messages={s.messages}
-            request={request}
+            request={request} detached={detached || d.busy || readingAttachments}
+            model={s.model} entries={editor.entries} referenceError={editor.referenceError}
+            scopeError={d.reviewRequired ? s.feedback.messages.send : undefined}
             epoch={s.spaces.epoch}
+            onReviewRequired={d.requireReview}
             onPreview={(preview) => d.preview(preview, request)}
             onChange={editor.update}
-            onRefresh={() => void view.refresh()}
+            onRefresh={() => {
+                if (editor.referenceError) editor.update({ ...editor.selection });
+                void view.refresh();
+            }}
             onOpenMessage={s.open}
             onOpenDocument={s.openDocument}
             onCarry={s.carry}
@@ -167,7 +191,25 @@ export function SessionContext({ session: s, open, onOpenChange, fallbackFocus }
     );
 }
 
-export function AskComposerTools({ session: s, onReturn }: Props & { onReturn: () => void }) {
+export function AskComposerTools({ session: s, onReturn, onReview }: Props & { onReturn: () => void; onReview: () => void }) {
+    return (
+        <div className="ask-composer-tools">
+            <SessionImages session={s} onReturn={onReturn} />
+            {!s.studio.editing && <ChatNotices session={s} onReview={onReview} />}
+        </div>
+    );
+}
+
+function RecoveredNotice({ session: s }: Props) {
+    const online = useOnline();
+    return <div className="ask-scope-status" data-ask-notice="recovered" data-offline={!online || undefined}>
+        <span role="status">{online ? s.feedback.messages.recovered : "仅找回提问文字，请核对附件与引用，联网后再发送。"}</span>
+        <Button type="button" variant="ghost" size="icon" aria-label="关闭找回提示"
+            onClick={() => s.feedback.channel.report("recovered", null)}><X size="1em" /></Button>
+    </div>;
+}
+
+function ChatNotices({ session: s, onReview }: Props & { onReview: () => void }) {
     const { editor, choice } = s;
     const draft = editor.draft;
     const showDraft =
@@ -178,8 +220,15 @@ export function AskComposerTools({ session: s, onReturn }: Props & { onReturn: (
         draft.versions.length > (draft.current ? 1 : 0) ||
         draft.alternatives.length > 0;
     return (
-        <div className="ask-composer-tools">
-            <SessionImages session={s} onReturn={onReturn} />
+        <>
+            {s.feedback.messages.send && !s.guard && (
+                <StatusBanner tone="error" density="compact" data-ask-notice="send" className="ask-scope-status">
+                    <span>{s.feedback.messages.send}</span>
+                    {s.delivery.reviewRequired && <Button type="button" variant="ghost" size="sm"
+                        data-ask-action="recheck-scope" onClick={onReview}>重新核对</Button>}
+                </StatusBanner>
+            )}
+            {s.feedback.messages.recovered && <RecoveredNotice session={s} />}
             {s.capabilityGap && (
                 <div
                     role="status"
@@ -274,9 +323,11 @@ export function AskComposerTools({ session: s, onReturn }: Props & { onReturn: (
                         <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() =>
-                                editor.update({ ...editor.selection })
-                            }
+                            data-ask-action="recheck-references"
+                            onClick={() => {
+                                editor.update({ ...editor.selection });
+                                onReview();
+                            }}
                         >
                             重新核对
                         </Button>
@@ -296,7 +347,7 @@ export function AskComposerTools({ session: s, onReturn }: Props & { onReturn: (
                 </div>
             )}
             {showDraft && <DraftNotice draft={draft} mode="status" />}
-        </div>
+        </>
     );
 }
 export function SessionNavigation({ session: s }: Props) {
@@ -308,13 +359,15 @@ export function SessionNavigation({ session: s }: Props) {
         return [...entries.values()];
     }, [messages]);
     const [dismissed, dismiss] = useState<typeof view.focus>();
-    const showBottom = view.focus && !view.focus.restore && !view.side && view.leaf &&
+    const showBottom = view.focus && !view.focus.restore && !view.focus.image && !view.side && view.leaf &&
         view.focus.messageId !== view.leaf && view.focus !== dismissed;
     const side = view.side;
     if (
         !side &&
         !sides.length &&
         !space &&
+        !view.reviewing &&
+        !view.locatingLeaf &&
         !view.notice &&
         !showBottom &&
         !view.loading &&
@@ -323,6 +376,13 @@ export function SessionNavigation({ session: s }: Props) {
         return null;
     return (
         <div className="ask-session-navigation">
+            {view.locatingLeaf && !side && <Button size="sm" variant="ghost" data-ask-action="cancel-leaf" onClick={view.back}>取消选择</Button>}
+            {view.reviewing && <>
+                <span data-ask-reading-leaf={view.leaf} role="status">{s.can("chat", "write")
+                    ? "已选此回答，发送时切换分支" + (conversation?.summaryThroughId ? "并清除阶段摘要" : "")
+                    : "正在阅读其他分支，仅可在原分支发送"}</span>
+                <Button size="sm" variant="ghost" data-ask-action="return-branch" onClick={view.back}>返回原分支</Button>
+            </> }
             {space && (
                 <Button
                     variant="ghost"
@@ -418,14 +478,16 @@ export function SessionNavigation({ session: s }: Props) {
             {view.notice && (
                 <>
                     <span role="status">{view.notice}</span>
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label="关闭对话提示"
-                        onClick={() => view.setNotice("")}
-                    >
-                        <X size="1em" />
-                    </Button>
+                    {!view.locatingLeaf && (
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="关闭对话提示"
+                            onClick={() => view.setNotice("")}
+                        >
+                            <X size="1em" />
+                        </Button>
+                    )}
                 </>
             )}
         </div>

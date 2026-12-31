@@ -4,6 +4,7 @@ export function useSpaceResource<T>(
     path: string | null,
     epoch: number,
     owner = "",
+    revalidate?: number,
 ) {
     const [retry, setRetry] = useState(0);
     const refresh = useCallback(() => setRetry((previous) => previous + 1), []);
@@ -36,7 +37,7 @@ export function useSpaceResource<T>(
             },
         );
         return () => controller.abort();
-    }, [path, key]);
+    }, [path, key, revalidate]);
     const current = snapshot?.key === key ? snapshot : undefined;
     return {
         key,

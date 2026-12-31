@@ -1,3 +1,6 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { action, enableImageTarget, fixture, setup, shot } from "./helpers/ai-conversation.ts";
 import { runE2eStep } from "./helpers/step.ts";
 import { accelerateTransitions, settlePresentation } from "./helpers/browser.ts";
 import { assertTouchSlot } from "./helpers/touch-target.ts";
@@ -87,6 +90,228 @@ async function waitComposerValue(page: Page, expected: string) {
         expected,
     );
 }
+
+// Record actual transitions separately from shot(), which disables animations.
+// Each Escape must dismiss one layer and return focus to its owner.
+async function windowState(page: Page) {
+    return page.evaluate(() => {
+        const frame = document.querySelector('[data-window-id="ai"]');
+        const active = document.activeElement;
+        const rail = frame?.querySelector<HTMLElement>("[data-ask-history-panel]");
+        const submit = frame?.querySelector('[data-ask-action="image-submit"]');
+        const box = submit?.getBoundingClientRect();
+        return {
+            timeMs: performance.now(),
+            frame: frame?.getBoundingClientRect().toJSON(),
+            fullscreen: !!frame?.querySelector("[data-window-fullscreen]"),
+            historyPanel: rail && {
+                inert: rail.inert,
+                x: rail.getBoundingClientRect().x,
+                visibility: getComputedStyle(rail).visibility,
+                timing: getComputedStyle(rail).transitionTimingFunction,
+                durations: rail.getAnimations().map(animation => animation.effect?.getComputedTiming().duration),
+            },
+            sidebar: frame?.querySelector('[data-ask-action="history"]')?.getAttribute("aria-expanded"),
+            focus: active?.getAttribute("data-ask-action") ??
+                active?.getAttribute("data-window-action") ??
+                active?.getAttribute("data-ask-field") ?? active?.tagName,
+            editors: Array.from(frame?.querySelectorAll<HTMLTextAreaElement>('textarea:not([aria-hidden="true"])') ?? [], (field) => ({
+                focused: active === field,
+                visible: field.checkVisibility(),
+                selection: [field.selectionStart, field.selectionEnd],
+                length: field.value.length,
+            })),
+            imageSubmit: submit && box && {
+                box: box.toJSON(),
+                disabled: submit.matches(":disabled"),
+                centerHit: submit.contains(document.elementFromPoint(
+                    box.x + box.width / 2, box.y + box.height / 2,
+                )),
+            },
+            moving: frame?.getAnimations({ subtree: true }).filter((animation) =>
+                Number.isFinite(animation.effect?.getComputedTiming().endTime) &&
+                (animation.pending || animation.playState === "running")
+            ).length,
+        };
+    });
+}
+
+async function reverseHistory(page: Page, reducedMotion: "reduce" | "no-preference") {
+    const history = aiWindow(page).locator('[data-ask-action="history"][aria-expanded]');
+    await history.focus();
+    await page.keyboard.press("Enter");
+    const closing = await windowState(page);
+    assertEquals(closing.sidebar, "false");
+    assert(closing.historyPanel?.inert);
+    if (reducedMotion === "reduce") assertEquals(closing.historyPanel.durations.length, 0);
+    else assert(closing.historyPanel.durations.some(ms => Number(ms) > 0));
+    await page.keyboard.press("Enter");
+    const reopened = await windowState(page);
+    assertEquals(reopened.sidebar, "true");
+    await settlePresentation(page);
+    const settled = await windowState(page);
+    assertEquals(settled.sidebar, "true");
+    assertEquals(settled.focus, "history");
+    assertEquals(settled.historyPanel?.visibility, "visible");
+    assertEquals(settled.historyPanel.inert, false);
+    return { closing, reopened, settled };
+}
+
+test.skipIf(!process.env.E2E_EVIDENCE_DIR).each(["pebble", "vivid", "retro"] as const)(
+    "AI 窗口取证：主题侧栏反转与减动效（%s）", async visualStyle => {
+        using _key = scopedEnv("ENCRYPTION_KEY", ENCRYPTION_KEY, { keepExisting: true });
+        await using fake = await startFakeAiProvider(fixture);
+        await using harness = await openE2eHarness();
+        const { user, options } = await setup(harness, fake.origin, "ai_motion");
+        const { page } = await harness.newPage(options);
+        const saved = await page.request.patch(harness.origin + "/api/preferences", {
+            headers: { Origin: harness.origin }, data: { visualStyle, theme: "light" },
+        });
+        if (!saved.ok()) throw Error(await saved.text());
+        await page.goto(harness.origin + "/ask/" + user.conversationId);
+        await page.locator('html[data-visual-style="' + visualStyle + '"]').waitFor();
+        await aiWindow(page).locator('[data-window-action="maximize"]').click();
+        await aiWindow(page).locator('[data-window-action="restore"]').waitFor();
+        await mkdir(process.env.E2E_EVIDENCE_DIR!, { recursive: true });
+        for (const mode of ["no-preference", "reduce"] as const) {
+            await page.emulateMedia({ reducedMotion: mode });
+            await settlePresentation(page);
+            const interrupt = await reverseHistory(page, mode);
+            const record = { visualStyle, mode, interrupt };
+            const file = join(process.env.E2E_EVIDENCE_DIR!, "window-" + visualStyle + "-" + mode + "-interaction.json");
+            await writeFile(file, JSON.stringify(record, null, 2));
+        }
+    },
+);
+
+test.skipIf(!process.env.E2E_EVIDENCE_DIR).each([
+    { theme: "light", reducedMotion: "no-preference" },
+    { theme: "light", reducedMotion: "reduce" },
+    { theme: "dark", reducedMotion: "no-preference" },
+] as const)("AI 窗口取证：侧栏、缩放、创作与全屏 Escape（$theme / $reducedMotion）", async ({ theme, reducedMotion }) => {
+    using _key = scopedEnv("ENCRYPTION_KEY", ENCRYPTION_KEY, { keepExisting: true });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "ai_window_evidence");
+    const { page } = await harness.newPage({ ...options, reducedMotion });
+    const model = await enableImageTarget(harness, page, user.providerId);
+    const saved = await page.request.patch(harness.origin + "/api/preferences", {
+        headers: { Origin: harness.origin },
+        data: { visualStyle: "standard", theme, glassIntensity: theme === "dark" ? "regular" : "off" },
+    });
+    if (!saved.ok()) throw Error(await saved.text());
+    const prefix = `window-${theme}-${reducedMotion}`;
+    const records: Record<string, unknown> = {};
+    const capture = async (step: string) => {
+        const immediate = await windowState(page);
+        await settlePresentation(page);
+        const settled = await windowState(page);
+        const menu = await frame.locator('[data-ask-action="menu"]:visible').evaluateAll((items) => {
+            const box = items[0]?.getBoundingClientRect();
+            return box ? { y: box.y, height: box.height } : null;
+        });
+        const viewport = await frame.locator('[data-ask-region="messages"]').boundingBox();
+        records[step] = { immediate, settled, menu, viewport };
+        assertEquals(settled.editors.filter(editor => editor.visible).length, 1, step);
+        if (step.startsWith("creation") || step === "model-escape") {
+            assert(settled.imageSubmit?.centerHit && !settled.imageSubmit.disabled, step + JSON.stringify(settled));
+        }
+        if (step === "sidebar-closed") {
+            assert(settled.historyPanel?.inert);
+            assertEquals(settled.historyPanel.visibility, "hidden");
+        }
+        if (step === "model-escape") assertEquals(settled.focus, "image-model");
+        if (step === "escape-1") {
+            assert(settled.fullscreen);
+            assertEquals(settled.focus, "question");
+            assertEquals(settled.editors.find(editor => editor.focused)?.selection, [7, 9]);
+        }
+        if (step === "escape-2") assert(!settled.fullscreen);
+        assert(viewport, step);
+        if (menu) assert(menu.y + menu.height <= viewport.y + 1, step + ": menu overlaps the reading viewport");
+        await shot(page, `${prefix}-${step}`);
+    };
+    const frame = aiWindow(page);
+    const history = frame.locator('[data-ask-action="history"][aria-expanded]');
+    const fullscreen = frame.locator('[data-window-action="fullscreen"]');
+    await page.goto(`${harness.origin}/ask/${user.conversationId}`);
+    await page.locator(`html[data-theme="${theme}"]`).waitFor();
+    await frame.locator(`[data-message-id="${user.assistantMessageId}"]`).waitFor();
+    await composer(page).waitFor();
+    await settlePresentation(page);
+    if (theme === "dark") {
+        await dockItem(page, "settings").click();
+        await windowFrame(page, "settings").waitFor();
+        await capture("settings-front");
+        await dockItem(page, "ai").click();
+        await page.waitForURL(`**/ask/${user.conversationId}`);
+        await windowFrame(page, "settings").waitFor();
+    }
+    await capture("floating");
+    await frame.locator('[data-window-action="maximize"]').click();
+    await frame.locator('[data-window-action="restore"]').waitFor();
+    await capture("maximized");
+    await history.click();
+    await capture("sidebar-closed");
+    await history.click();
+    await capture("sidebar-open");
+    records.interrupt = await reverseHistory(page, reducedMotion);
+    await frame.locator('[data-window-action="restore"]').click();
+    await frame.locator('[data-window-action="maximize"]').waitFor();
+    await settlePresentation(page);
+
+    const chat = composer(page);
+    await chat.fill("灯塔如何抵御海风？");
+    await chat.press("Shift+ArrowLeft");
+    await chat.press("Shift+ArrowLeft");
+    await capture("chat-selection");
+    await page.keyboard.press("Tab");
+    await capture("chat-tab");
+    await page.keyboard.press("Shift+Tab");
+    await action(page, "settings").click();
+    await action(page, "image-create").click();
+    const prompt = frame.locator('[data-ask-field="image-prompt"]');
+    const picker = frame.locator('[data-ask-field="image-model"]');
+    await picker.waitFor();
+    await capture("creation-entry");
+    await prompt.fill("海边灯塔，傍晚，有薄雾");
+    await picker.click();
+    await page.getByRole("menuitemradio").filter({ hasText: model }).click();
+    await prompt.click();
+    await capture("creation");
+    await picker.click();
+    await page.getByRole("menuitemradio").filter({ hasText: model }).waitFor();
+    await capture("model-picker");
+    await page.keyboard.press("Escape");
+    await capture("model-escape");
+
+    // Keep the browser at 1440×900. Drag the actual shell, letting WindowFrame
+    // enforce its own minimum bounds rather than forcing CSS dimensions.
+    const before = await frame.boundingBox();
+    const corner = await frame.locator(".window-frame__resize--se").boundingBox();
+    assert(before && corner);
+    const x = corner.x + corner.width / 2;
+    const y = corner.y + corner.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 480 - before.width, y + 375 - before.height, { steps: 8 });
+    await page.mouse.up();
+    await capture("creation-small");
+    const after = await frame.boundingBox();
+    assert(after && after.width < before.width && after.height < before.height);
+    await fullscreen.click();
+    await frame.locator("[data-window-fullscreen]").waitFor();
+    await capture("creation-fullscreen");
+    await page.keyboard.press("Escape");
+    await capture("escape-1");
+    await page.keyboard.press("Escape");
+    await capture("escape-2");
+    await action(page, "settings").click();
+    await action(page, "image-create").click();
+    assertEquals(await prompt.inputValue(), "海边灯塔，傍晚，有薄雾");
+    await capture("creation-reopen");
+    await writeFile(join(process.env.E2E_EVIDENCE_DIR!, `${prefix}-interaction.json`), JSON.stringify(records, null, 2));
+});
 
 test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台命名 #338 C3", async () => {
     using _key = scopedEnv("ENCRYPTION_KEY", ENCRYPTION_KEY, {
@@ -217,6 +442,7 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
                     await dockItem(page, "home").click();
                     await page.waitForURL(origin + "/");
                     await aiWindow(page).waitFor({ state: "hidden" });
+                    await settlePresentation(page, dockItem(page, "ai"));
                     await dockItem(page, "ai").click();
                     await page.waitForURL(`${origin}/ask/${id}`);
                     await aiWindow(page).waitFor({ state: "visible" });
@@ -275,7 +501,7 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
                 const card = frame.locator(".image-studio-card");
                 const prompt = card.locator("textarea");
                 await prompt.fill("sunrise over the lake");
-                await card.getByRole("checkbox").click();
+                await action(page, "image-reference").click();
                 const local = card.locator('input[type="file"]');
                 await local.setInputFiles({
                     name: "local.png", mimeType: "image/png",
@@ -295,7 +521,8 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
                 await other.click();
                 await dismissDialog(page, "取消", "图片草稿");
                 assertEquals(await prompt.inputValue(), "sunrise over the lake");
-                assertEquals(await local.evaluate((el: HTMLInputElement) => el.files?.[0]?.name), "local.png");
+                await card.getByText("local.png", { exact: true }).waitFor();
+                await card.locator("img").evaluate((img: HTMLImageElement) => img.decode());
                 await other.click();
                 await dismissDialog(page, "切换", "图片草稿");
                 await page.waitForURL(origin + "/ask/" + user.conversationId);
@@ -358,6 +585,7 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
                 await context.clock.fastForward("06:00");
                 assert((await renewal).ok());
                 assertEquals(await conversationStatus(page, id), 200);
+                await settlePresentation(page, dockItem(page, "ai"));
                 await dockItem(page, "ai").click();
                 await aiWindow(page).waitFor({ state: "visible" });
                 await windowText(page, LAST_WORDS);
@@ -438,7 +666,9 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
                     await gate.promise;
                     await route.continue();
                 });
+                const submission = page.waitForRequest("**/api/ai/chat/stream");
                 await ask(page, "后台命名的问题");
+                await submission;
                 await dockItem(page, "settings").click();
                 await page.waitForURL(origin + "/settings");
                 gate.resolve();
@@ -450,6 +680,8 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
                     );
                 });
                 await windowText(page, LAST_WORDS);
+                await windowFrame(page, "settings").waitFor({ state: "visible" });
+                await settlePresentation(page, dockItem(page, "ai"));
                 // The address belongs to the active window: it did not move.
                 assertEquals(page.url(), origin + "/settings");
                 await dockItem(page, "ai").click();
@@ -942,6 +1174,7 @@ test("AI 触屏拖窗：全屏键边缘不启动拖动，标题空白可拖回�
     assert(initial && button && label);
     await assertTouchSlot(fullscreen);
     await assertTouchSlot(closeAiBtn(page));
+    await shot(page, "window-touch-floating");
     const cdp = await context.newCDPSession(page);
     const y = button.y + button.height / 2;
     const touch = (
@@ -971,6 +1204,7 @@ test("AI 触屏拖窗：全屏键边缘不启动拖动，标题空白可拖回�
     await touch("touchStart", start);
     await touch("touchMove", start + 48);
     await at(initial.x + 48);
+    await shot(page, "window-touch-drag");
     await touch("touchMove", start);
     await at(initial.x);
     await touch("touchCancel");
@@ -978,6 +1212,16 @@ test("AI 触屏拖窗：全屏键边缘不启动拖动，标题空白可拖回�
     assertEquals(await frame.getAttribute("data-interacting"), null);
     await fullscreen.tap();
     await frame.locator("[data-window-fullscreen]").waitFor();
+    if (process.env.E2E_EVIDENCE_DIR) {
+        await settlePresentation(page);
+        await shot(page, "window-touch-fullscreen");
+        await fullscreen.tap();
+        await closeAiBtn(page).waitFor();
+        await settlePresentation(page);
+        await page.touchscreen.tap(edge, y);
+        await settlePresentation(page);
+        await shot(page, "window-touch-edge");
+    }
 });
 
 test("窄屏生成参数弹层可滚动，操作不会被视口裁切", async () => {
@@ -1157,7 +1401,7 @@ test("AI 输入框快速中文 IME 组合输入不中断且保留草稿保护与
             );
             await ask(page, "断线后应保留");
             await waitComposerValue(page, "断线后应保留");
-            const alert = aiWindow(page).locator('.status-banner[role="alert"]');
+            const alert = aiWindow(page).locator('[data-ask-notice="send"][role="alert"]');
             await alert.waitFor();
             assert(/网络/.test(await alert.innerText()));
             await page.unroute("**/api/ai/chat/stream");

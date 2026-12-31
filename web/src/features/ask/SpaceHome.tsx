@@ -28,7 +28,8 @@ import { useSourceEpoch } from "./SourcePicker.tsx";
 import { MemoryPanel } from "./MemoryPanel.tsx";
 import type { SpaceState } from "./SpaceNavigator.tsx";
 import { spaceUrl, useSpaceResource } from "./space-resource.ts";
-import { useVisibleConversations } from "./useVisibleConversations.tsx";
+import { useConversationKeys, useVisibleConversations } from "./useVisibleConversations.tsx";
+import { ConversationTime, useRepeatedTitles } from "./ConversationTime.tsx";
 import "./spaces.css";
 
 interface SpaceHomeProps {
@@ -76,7 +77,9 @@ function SpaceView({
         space && !term ? root + "/conversations" : null,
         state.epoch,
     );
+    const repeatedTitles = useRepeatedTitles(list.data);
     const { items, boundary, expand } = useVisibleConversations(list.data, spaceId);
+    const onBoundaryKeyDown = useConversationKeys("[data-ask-space-home-conversation]", expand);
     const search = useSpaceResource<HistoryPage>(
         space && term
             ? "/api/ai/search?" +
@@ -88,6 +91,7 @@ function SpaceView({
             : null,
         state.epoch,
     );
+    const repeatedHits = useRepeatedTitles(search.data?.items);
     async function run(operation: () => Promise<void>) {
         if (busy) return;
         setError("");
@@ -101,7 +105,7 @@ function SpaceView({
         }
     }
     return (
-        <section className="ask-spaces ask-space-home" data-ask-space={spaceId}>
+        <section className="ask-spaces ask-space-home" data-ask-space={spaceId} onKeyDown={onBoundaryKeyDown}>
             <header className="ask-space-line">
                 <h2>
                     {space?.name ??
@@ -406,12 +410,12 @@ function SpaceView({
                     variant="ghost"
                     className="ask-space-result"
                     key={item.id}
+                    title={item.title}
+                    data-ask-space-home-conversation={item.id}
                     onClick={() => onOpenConversation(item.id)}
                 >
                     <span>{item.title}</span>
-                    <small>
-                        {new Date(item.updatedAt).toLocaleDateString()}
-                    </small>
+                    {repeatedTitles.has(item.title) && <ConversationTime value={item.updatedAt} />}
                 </Button>
             ))}
             {boundary}
@@ -434,7 +438,8 @@ function SpaceView({
                     }
                 >
                     <span>{hit.title}</span>
-                    <small>{hit.snippet}</small>
+                    {hit.messageId && <small>{hit.role === "user" ? "提问" : "回答"}</small>}
+                    {repeatedHits.has(hit.title) && <ConversationTime value={hit.createdAt} />}
                 </Button>
             ))}
             {search.data?.nextCursor && (

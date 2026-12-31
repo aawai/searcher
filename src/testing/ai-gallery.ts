@@ -5,6 +5,28 @@ import { withStagedAsset } from "../features/ai/asset-service.ts";
 import type { ImageRequest } from "../shared/ai/image-studio.ts";
 import { finishImageTurn, stageImageTurn, storeImage } from "../features/ai/image-store.ts";
 
+interface GalleryPhoto {
+    bytes: Uint8Array<ArrayBuffer>;
+    mimeType: "image/jpeg" | "image/png" | "image/webp";
+    size: string;
+}
+
+async function solidPhoto(): Promise<GalleryPhoto> {
+    const png = await sharp({
+        create: {
+            width: 900,
+            height: 600,
+            channels: 3,
+            background: "#3388bb",
+        },
+    }).png().toBuffer();
+    return {
+        bytes: new Uint8Array(png.buffer, png.byteOffset, png.byteLength),
+        mimeType: "image/png",
+        size: "1024x1024",
+    };
+}
+
 // Each pair represents an original and its edit, with separate physical files.
 export async function seedImageGallery(
     store: DatabaseStore,
@@ -13,48 +35,33 @@ export async function seedImageGallery(
     provider: { id: string; name: string },
     space: { id: string },
     count: number,
+    photos?: readonly GalleryPhoto[],
 ) {
-    const original = new Uint8Array(
-        await sharp({
-            create: {
-                width: 900,
-                height: 600,
-                channels: 3,
-                background: "#3388bb",
-            },
-        })
-            .png()
-            .toBuffer(),
-    );
-    const mimeType = "image/png";
-    const p: ImageRequest = {
-        prompt: "album",
-        modelPk: "example",
-        sourceId: null,
-        configurationId: "local",
-        size: "1024x1024",
-        conversationId: null,
-        spaceId: space.id,
-        historyEnabled: true,
-        expectedRevision: 0,
-        expectedBranchRevision: 0,
-        expectedActiveLeafMessageId: null,
-        count: 1,
-        edit: false,
-    };
+    const samples = photos?.length ? photos : [await solidPhoto()];
     for (let n = 0; n < count; n++) {
-        const data = {
-            ...p,
+        const { bytes, mimeType, size } = samples[n % samples.length];
+        const data: ImageRequest = {
+            prompt: "album",
+            modelPk: "example",
+            configurationId: "local",
+            size,
+            conversationId: null,
+            spaceId: space.id,
+            historyEnabled: true,
+            expectedRevision: 0,
+            expectedBranchRevision: 0,
+            expectedActiveLeafMessageId: null,
+            count: 1,
             edit: n % 2 === 1,
             sourceId: n % 2 ? "image-" + (n - 1) : null,
         };
-        await withStagedAsset(store, aiBlobs, original, mimeType, (asset) =>
+        await withStagedAsset(store, aiBlobs, bytes, mimeType, (asset) =>
             store.nativeTransaction((db) => {
                 const taskId = "task-" + n;
                 const modelId = data.edit ? "draw" : "render";
                 const input = { userId: owner, taskId, payload: data };
                 stageImageTurn(db, input, data, [{
-                    type: "image-pending", taskId, position: 1, size: p.size, prompt: p.prompt,
+                    type: "image-pending", taskId, position: 1, size, prompt: data.prompt,
                 }], modelId, provider.id, 1000 + n);
                 storeImage(
                     db,
@@ -65,13 +72,13 @@ export async function seedImageGallery(
                         imageId: "image-" + n,
                         assetId: asset.id,
                         position: 1,
-                        modelPk: p.modelPk,
+                        modelPk: data.modelPk,
                         modelId,
                         providerName: provider.name,
-                        size: p.size,
+                        size,
                         bytes: asset.size,
                         mimeType,
-                        prompt: p.prompt,
+                        prompt: data.prompt,
                         sourceId: data.sourceId,
                         taskId,
                     },
@@ -82,5 +89,5 @@ export async function seedImageGallery(
             }),
         );
     }
-    return original;
+    return samples[0].bytes;
 }

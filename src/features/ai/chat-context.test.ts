@@ -165,6 +165,28 @@ test("限定 A 时排除 B 的历史、背景、工具和联网；只有逐字�
                     context: { mode: "strict" },
                 }),
             ).rejects.toMatchObject({ statusCode: 409 });
+            const { conversation } = await service.getConversation(user, conversationId);
+            const target = {
+                ...req,
+                expectedRevision: conversation.revision,
+                expectedBranchRevision: conversation.branchRevision,
+                expectedActiveLeafMessageId: conversation.activeLeafMessageId,
+                parentMessageId: prior.meta!.messageId,
+            };
+            const proposed = await service.chat.preview(user, target);
+            expect(proposed.permitted).toEqual([]);
+            expect(proposed.inheritedAnswerIds).toBeUndefined();
+            expect(proposed.retrieved.map((r) => r.sourceId)).toEqual([a.sourceId]);
+            await expect(service.chat.preview(user, {
+                ...target, parentMessageId: forged.meta!.messageId,
+            })).rejects.toMatchObject({ statusCode: 404 });
+            const switched = await service.updateConversation(user, conversationId, {
+                activeLeafMessageId: target.parentMessageId, expectedBranchRevision: target.expectedBranchRevision,
+            });
+            expect(await service.chat.preview(user, {
+                ...target, expectedActiveLeafMessageId: switched.activeLeafMessageId,
+                expectedBranchRevision: switched.branchRevision,
+            })).toEqual(proposed);
             expect(sent).toHaveLength(4);
         },
     );
@@ -387,6 +409,85 @@ test("文档选区只发送该版本选中内容，缺边界、空区间和过�
             expect(sent).toHaveLength(1);
         },
     );
+});
+
+test.each([true, false])("只读预演与切换后清单、派发同源，阶段摘要有效=%s", async (valid) => {
+    const sent: string[] = [];
+    await withAiService({
+        mock: {
+            models: ["gpt-4o"],
+            onChat: ({ body }) => {
+                sent.push(JSON.stringify(body));
+                return answer(`回答-${sent.length}`);
+            },
+        },
+    }, async ({ service, store }) => {
+        const docs = new DocumentsService(store);
+        const doc = await docs.create(user, { title: "固定背景", body: "保留的条款" });
+        const first = (await collectChatStream(service.streamChat(user, { message: "目标提问" }))).meta!;
+        const { conversationId } = first;
+        const next = (await collectChatStream(service.streamChat(user, { conversationId, message: "另一条提问" }))).meta!;
+        await store.nativeTransaction((db) => {
+            saveBackground(db, user, conversationId, {
+                expectedRevision: 0, expectedBranchRevision: 2,
+                references: [{ type: "document", id: doc.id, version: doc.version, policy: "follow" }],
+                summary: { text: "即将清空的摘要", throughId: next.messageId },
+            }, Date.now());
+            if (!valid) db.prepare(`UPDATE ai_conversation_contexts SET summary_json=json_set(summary_json,'$.signature','stale')
+                WHERE conversation_id=?`).run(conversationId);
+            expect(readBackground(db, user, conversationId, Date.now()).summary?.valid).toBe(valid);
+        });
+        const before = () => store.nativeTransaction((db) => db.prepare(`
+            SELECT c.active_leaf_message_id,c.branch_revision,c.revision,c.updated_at,b.summary_json,
+                (SELECT count(*) FROM ai_tasks WHERE conversation_id=c.id) AS tasks
+            FROM ai_conversations c JOIN ai_conversation_contexts b ON c.id=b.conversation_id WHERE c.id=?`,
+        ).get(conversationId));
+        const state = await before();
+        const proposedRequest = {
+            conversationId, message: "继续核对", parentMessageId: first.messageId,
+            attachments: [{ id: "file", type: "text" as const, name: "附件.txt", mimeType: "text/plain", data: "本轮附件" }],
+            expectedRevision: 1, expectedBranchRevision: 2, expectedActiveLeafMessageId: next.messageId,
+        };
+        const proposed = await service.chat.preview(user, proposedRequest);
+        expect(proposed).toMatchObject({
+            summary: false, problems: [], references: [{ id: doc.id, version: doc.version }],
+            inheritedAnswerIds: [first.messageId],
+        });
+        expect(await before()).toEqual(state);
+        await expect(collectChatStream(service.streamChat(user, {
+            ...proposedRequest, previewId: proposed.previewId,
+        }))).rejects.toMatchObject({ statusCode: 409 });
+        expect(sent).toHaveLength(2);
+        const switched = await service.updateConversation(user, conversationId, {
+            activeLeafMessageId: first.messageId, expectedBranchRevision: 2,
+        });
+        expect(switched.branchRevision).toBe(3);
+        const actualRequest = {
+            ...proposedRequest, expectedActiveLeafMessageId: switched.activeLeafMessageId,
+            expectedBranchRevision: switched.branchRevision, expectedRevision: switched.revision,
+        };
+        const actual = await service.chat.preview(user, actualRequest);
+        expect(actual).toEqual(proposed);
+        if (!valid) {
+            await docs.update(user, doc.id, { version: doc.version, body: "条款已更新" });
+            const changed = await service.chat.preview(user, actualRequest);
+            expect(changed.previewId).not.toBe(actual.previewId);
+            await expect(collectChatStream(service.streamChat(user, {
+                ...actualRequest, previewId: actual.previewId,
+            }))).rejects.toMatchObject({ statusCode: 409 });
+            expect(sent).toHaveLength(2);
+            return;
+        }
+        const result = await collectChatStream(service.streamChat(user, {
+            ...actualRequest, previewId: actual.previewId,
+        }));
+        const { messages } = await service.getConversation(user, conversationId);
+        expect(messages.find((m) => m.id === result.meta!.userMessageId)?.parentMessageId).toBe(first.messageId);
+        expect(sent[2]).toContain("回答-1");
+        expect(sent[2]).toContain("保留的条款");
+        expect(sent[2]).toContain("本轮附件");
+        expect(sent[2]).not.toMatch(/即将清空的摘要|另一条提问|回答-2/);
+    });
 });
 
 test("快照不跟随，跟随不接受过时预览；摘要排除、跨账户和锁定在外发前生效", async () => {
@@ -997,6 +1098,11 @@ test("锁定文档同时撤回直接回答和历史复述，已准备的跨对�
                 await collectChatStream(service.streamChat(user, next))
             ).meta!;
             expect(sent[1]).toContain("CT-191");
+            const branchPreview = {
+                ...next, parentMessageId: first.messageId, expectedActiveLeafMessageId: second.messageId,
+                expectedRevision: 0, expectedBranchRevision: 2,
+            };
+            expect((await service.chat.preview(user, branchPreview)).inheritedAnswerIds).toContain(first.messageId);
             const request: ChatStreamRequest = {
                 message: "检查上文",
                 context: {
@@ -1022,6 +1128,7 @@ test("锁定文档同时撤回直接回答和历史复述，已准备的跨对�
             await expect(
                 store.nativeTransaction((db) => plan.guard(db, true)),
             ).rejects.toMatchObject({ statusCode: 409 });
+            await expect(service.chat.preview(user, branchPreview)).rejects.toMatchObject({ statusCode: 404 });
             await expect(
                 service.chat.preview(user, request),
             ).rejects.toMatchObject({ statusCode: 409 });

@@ -10,10 +10,7 @@ export function generationAnnouncement(branch: AiMessageDto[], reading?: Reading
     const latest = projection && projection !== reading
         ? projection.messages.at(-1)
         : branch.findLast((m) => m.role === "assistant");
-    return {
-        status: latest?.status ?? null,
-        length: latest?.status === "streaming" ? latest.content.length : 0,
-    };
+    return latest?.status ?? null;
 }
 interface Projection {
     all: AiMessageDto[];

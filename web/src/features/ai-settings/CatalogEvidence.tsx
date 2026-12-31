@@ -64,9 +64,9 @@ export function CatalogEvidence({ fields }: Pick<PreviewModel, "fields">) {
                 {fieldLabels[key] ?? key}：{item.source === "unknown" ? "未识别" : item.source === "conflict" ? "需核对" : describe(item.value)} · {sourceLabel(item.source)}
                 {item.automatic && <span>（自动：{describe(item.automatic.value)} · {sourceLabel(item.automatic.source)}）</span>}
                 {item.version && ` · ${item.version}`}
-                {!!item.updatedAt && ` · ${new Date(item.updatedAt).toLocaleString()}`}
+                {!!item.updatedAt && ` · ${new Date(item.updatedAt).toLocaleString("zh-CN")}`}
                 {item.stale && " · 可能过期"}
-                {item.conflictingSupportAt !== undefined && <span> · 主目录同时存在支持声明（{new Date(item.conflictingSupportAt).toLocaleString()}）</span>}
+                {item.conflictingSupportAt !== undefined && <span> · 主目录同时存在支持声明（{new Date(item.conflictingSupportAt).toLocaleString("zh-CN")}）</span>}
             </p>
         ))}
     </div>;
@@ -86,7 +86,7 @@ function Snapshot({ model }: { model: PreviewModel }) {
     </div>;
 }
 export function ModelComparison({ model }: { model: PreviewModel }) {
-    return <div className="grid min-w-0 gap-3 text-sm sm:grid-cols-2">
+    return <div className="ai-provider-comparison grid min-w-0 gap-3 text-sm">
         <div className="min-w-0"><strong>原值</strong>{model.previous ? <Snapshot model={model.previous} /> : <p>尚未添加</p>}</div>
         <div className="min-w-0"><strong>识别结果</strong><Snapshot model={model} /></div>
     </div>;

@@ -1,10 +1,7 @@
 import { test } from "vitest";
 import { assertEquals } from "@std/assert";
-import {
-    getActiveBranchMessages,
-    readingWindow,
-    resolveLeafForSibling,
-} from "./tree-utils.ts";
+import { getActiveBranchMessages } from "./tree-utils.ts";
+import { readingWindow, resolveLeafForSibling } from "./reading-window.ts";
 import { makeAiMessage } from "./test-helpers.ts";
 
 const msg = (
