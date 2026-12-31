@@ -8,6 +8,13 @@ import { notifyAiCapabilitiesChanged, notifyAiModelsChanged, useAiModels } from 
 import { AiHandoff } from "./ai-handoff.ts";
 import { type InlineAnswer, useInlineAnswer } from "./useInlineAnswer.ts";
 
+const chatModel = {
+    fields: { chat: { value: true, source: "provider", version: "1", updatedAt: 1 } },
+    enabled: true, visibleToUsers: true, supportsText: true, supportsStreaming: true,
+    displayName: "Chat", supportsVision: false, supportsReasoning: false, reasoningEfforts: [],
+    defaultReasoningEffort: null, reasoningCapabilitySource: "unknown", updatedAt: 1,
+} satisfies Partial<AiModelDto>;
+
 test("首页等待同配置的新默认模型，忽略迟到的旧模型列表", async () => {
     const owner = new AiHandoff("owner");
     let answer!: InlineAnswer;
@@ -19,7 +26,7 @@ test("首页等待同配置的新默认模型，忽略迟到的旧模型列表",
     }
     const catalog = (id: string) => okEnvelopeResponse(["A", "B"].map((modelId) => ({
         id: modelId, modelId, providerId: "provider", configurationId: "same",
-        enabled: true, visibleToUsers: true, supportsText: true, supportsStreaming: true,
+        ...chatModel,
         isDefault: id === modelId,
     })));
     const slow = Promise.withResolvers<Response>();
@@ -55,8 +62,8 @@ test.each([
 ])("首页接力保留首帧修订并独立应用完成帧：$done", async ({ done, revision, branchRevision }) => {
     const owner = new AiHandoff("owner");
     const models = [{ id: "A", modelId: "A", providerId: "provider", isDefault: true,
-        enabled: true, visibleToUsers: true, supportsText: true, supportsStreaming: true,
-        supportsTools: true }] as AiModelDto[];
+        ...chatModel,
+        supportsTools: true }] satisfies AiModelDto[];
     let answer!: InlineAnswer;
     function Home() {
         const value = useInlineAnswer({ aiHandoff: owner, models });
@@ -98,8 +105,8 @@ test.each([
 ])("首页原生联网仅按个人偏好发送，不要求模型另有函数调用：$preference", async ({ preference, tools, expected }) => {
     const owner = new AiHandoff("owner");
     const models = [{ id: "native", modelId: "native", providerId: "provider", isDefault: true,
-        enabled: true, visibleToUsers: true, supportsText: true, supportsStreaming: true,
-        supportsTools: tools, nativeWebSearchMode: "openai_responses" }] as AiModelDto[];
+        ...chatModel,
+        supportsTools: tools, nativeWebSearchMode: "openai_responses" }] satisfies AiModelDto[];
     let answer!: InlineAnswer;
     function Home() {
         const value = useInlineAnswer({ aiHandoff: owner, models });
@@ -125,8 +132,8 @@ test.each([
 test("首页再次提问先读取最新偏好，关闭联网或读取失败不复用上一次授权", () => {
     const owner = new AiHandoff("owner");
     const models = [{ id: "A", modelId: "A", providerId: "provider", isDefault: true,
-        enabled: true, visibleToUsers: true, supportsText: true, supportsStreaming: true,
-        supportsTools: true, nativeWebSearchMode: "openai_responses" }] as AiModelDto[];
+        ...chatModel,
+        supportsTools: true, nativeWebSearchMode: "openai_responses" }] satisfies AiModelDto[];
     let answer!: InlineAnswer;
     function Home() {
         const value = useInlineAnswer({ aiHandoff: owner, models });
@@ -161,8 +168,8 @@ test("首页再次提问先读取最新偏好，关闭联网或读取失败不�
 test("首页每次提问按最新用途默认选择接收方，专项模型失效不改投或静默取消联网", () => {
     const owner = new AiHandoff("owner");
     const models = ["A", "B", "C"].map(id => ({ id, modelId: id, providerId: "provider", isDefault: id === "A",
-        enabled: true, visibleToUsers: true, supportsText: true, supportsStreaming: true,
-        supportsTools: true, nativeWebSearchMode: id === "C" ? "openai_responses" : "disabled" })) as AiModelDto[];
+        ...chatModel,
+        supportsTools: true, nativeWebSearchMode: id === "C" ? "openai_responses" : "disabled" })) satisfies AiModelDto[];
     let answer!: InlineAnswer;
     function Home() {
         const value = useInlineAnswer({ aiHandoff: owner, models });
@@ -198,8 +205,8 @@ test("首页每次提问按最新用途默认选择接收方，专项模型失�
 test("首页从本次返回的模型列表选择和发送，失效的工具专项默认不得退回纯对话", () => {
     const owner = new AiHandoff("owner");
     const model = (id: string, isDefault: boolean) => ({ id, modelId: id, providerId: "provider", isDefault,
-        enabled: true, visibleToUsers: true, supportsText: true, supportsStreaming: true, supportsTools: false,
-        configurationId: "current-" + id }) as AiModelDto;
+        ...chatModel, supportsTools: false,
+        configurationId: "current-" + id }) satisfies AiModelDto;
     const cached = [model("A", true)];
     const current = [model("A", false), model("B", true), model("C", false)];
     let answer!: InlineAnswer;
@@ -247,11 +254,10 @@ test("首页从本次返回的模型列表选择和发送，失效的工具专�
 
 test("首页按实际模型推理档位和工具路由，每次提问重新应用偏好", () => {
     const owner = new AiHandoff("owner");
-    const models = ["A", "B", "C"].map(id => ({
-        id, modelId: id, providerId: "provider", enabled: true, visibleToUsers: true,
-        supportsText: true, supportsStreaming: true, supportsReasoning: true,
+    const models: AiModelDto[] = ["A", "B", "C"].map(id => ({
+        ...chatModel, id, modelId: id, providerId: "provider", isDefault: false, supportsReasoning: true,
         reasoningEfforts: ["none", "high"], supportsTools: id === "C",
-    })) as AiModelDto[];
+    })) satisfies AiModelDto[];
     let answer!: InlineAnswer;
     function Home() {
         const value = useInlineAnswer({ aiHandoff: owner, models });
@@ -299,7 +305,7 @@ test("首页按实际模型推理档位和工具路由，每次提问重新应�
 
 test("首页默认模型已隐藏时提示重选，不改投另一可用模型", () => {
     const owner = new AiHandoff("owner");
-    const models = [{ id: "other", modelId: "other", providerId: "provider", isDefault: true }] as AiModelDto[];
+    const models = [{ ...chatModel, supportsTools: false, id: "other", modelId: "other", providerId: "provider", isDefault: true }] satisfies AiModelDto[];
     let answer!: InlineAnswer;
     function Home() {
         const value = useInlineAnswer({ aiHandoff: owner, models });
@@ -323,7 +329,7 @@ test("首页默认模型已隐藏时提示重选，不改投另一可用模型",
 test("首页读取默认模型期间更改设置，迟到的旧选择不能发送问题", async () => {
     const capabilities = Promise.withResolvers<Response>();
     const owner = new AiHandoff("owner");
-    const models = [{ id: "first", modelId: "first", providerId: "provider" }] as AiModelDto[];
+    const models = [{ ...chatModel, isDefault: false, supportsTools: false, id: "first", modelId: "first", providerId: "provider" }] satisfies AiModelDto[];
     let answer!: InlineAnswer;
     function Home() {
         const value = useInlineAnswer({ aiHandoff: owner, models });
@@ -345,6 +351,38 @@ test("首页读取默认模型期间更改设置，迟到的旧选择不能发�
             capabilities.resolve(okEnvelopeResponse({ defaults: { chat: "first" }, tools: {} }));
             await first;
         });
+        expect(answer.view?.status).toBe("failed");
+        expect(sends).toEqual([]);
+    }));
+});
+
+test("首页默认对话指向不可自动选用的模型时拒绝发送，不改投其他模型", async () => {
+    const owner = new AiHandoff("owner");
+    const models = [
+        {
+            ...chatModel,
+            id: "legacy", modelId: "legacy", providerId: "provider", isDefault: false, supportsTools: false,
+            capabilityStates: {
+                chat: { declared: true, effective: true, automatic: false, status: "unverified", availability: "tentative" },
+            },
+        },
+        { ...chatModel, id: "other", modelId: "other", providerId: "provider", isDefault: true, supportsTools: false },
+    ] as AiModelDto[];
+    let answer!: InlineAnswer;
+    function Home() {
+        const value = useInlineAnswer({ aiHandoff: owner, models });
+        useLayoutEffect(() => { answer = value; });
+        return null;
+    }
+    const sends: string[] = [];
+    await withMockFetch(async (input) => {
+        const path = requestPath(input);
+        if (path === "/api/ai/capabilities") return okEnvelopeResponse({ defaults: { chat: "legacy" }, tools: {} });
+        if (path === "/api/ai/chat/stream") sends.push(path);
+        return okEnvelopeResponse({});
+    }, () => withMounted(async ({ render, actFlush }) => {
+        await render(<EscapeLayerProvider><Home /></EscapeLayerProvider>);
+        await actFlush(() => answer.ask("不要改投"));
         expect(answer.view?.status).toBe("failed");
         expect(sends).toEqual([]);
     }));

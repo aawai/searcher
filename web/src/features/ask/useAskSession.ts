@@ -16,6 +16,7 @@ import type {
 } from "./types.ts";
 import { selectContextReferences, type ContextSelection } from "@shared/ai/context.ts";
 import {
+    automaticCapability,
     chatPurposes,
     effectiveCapability,
     matchModelsForRequirements,
@@ -398,11 +399,14 @@ export function useAskSession(options: Options) {
         // Historical recipients may adapt only within the original provider.
         const base = lockedProviderId ? model?.providerId === lockedProviderId ? model : null : preferred;
         if (!base) return null;
+        if (!lockedProviderId && preferredChatModel(required, scoped, defaults) !== undefined && !automaticCapability(base, "chat")) {
+            return base;
+        }
         const candidate = matchModelsForRequirements({
             models: options.models, currentModel: base, required, externalWebSearch, reasoningEffort: effort,
         }).sameProviderCandidate;
         return candidate ?? base;
-    }, [lockedProviderId, model, options.models, externalWebSearch, effort]);
+    }, [lockedProviderId, model, options.models, externalWebSearch, effort, scoped, defaults]);
     const autoTarget = useMemo(() => automatic ? automaticTarget(target, purposes) : null,
         [automatic, automaticTarget, target, purposes]);
     const activeForGap = automatic && autoTarget ? autoTarget : model;
@@ -487,7 +491,7 @@ export function useAskSession(options: Options) {
     const guard =
         historyGuard ||
         (draft.superseded ? "草稿已在其他窗口更新，请先选择保留的版本。" : null) ||
-        (!model || !effectiveCapability(model, "chat") ? "请选择可用的对话模型。"
+        (!model || !(automatic ? automaticCapability(model, "chat") : effectiveCapability(model, "chat")) ? "请选择可用的对话模型。"
             : nativeProblem(model, purposes) ?? (!match.compatible ? unsupported : null)) ||
         restricted(editor.selection) ||
         editor.referenceError ||

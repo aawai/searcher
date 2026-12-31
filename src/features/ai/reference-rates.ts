@@ -1,7 +1,7 @@
 import type { PriceRule, UnitPrices } from "../../shared/ai/pricing.ts";
 
 type Row = Record<string, unknown>;
-type Rates = { prices: UnitPrices; rules?: PriceRule[]; maxPricedInput?: number; partial?: boolean };
+export type Rates = { prices: UnitPrices; rules?: PriceRule[]; maxPricedInput?: number; partial?: boolean };
 const fields = {
     modelsDev: { input: "input", output: "output", read: "cache_read", write: "cache_write" },
     liteLLM: { input: "input_cost_per_token", output: "output_cost_per_token", read: "cache_read_input_token_cost", write: "cache_creation_input_token_cost" },

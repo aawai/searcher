@@ -505,7 +505,7 @@ describe("M3 V10–V13 共享治理、周期限额与单用户覆盖", () => {
             const serviceFetch: typeof fetch = async (input) => {
                 const url = String(input);
                 if (url.endsWith("/models")) {
-                    return Response.json({ data: [{ id: "gpt-4o-2024-08-06", object: "model", created: 0, owned_by: "openai" }] });
+                    return Response.json({ data: [{ id: "gpt-4o-2024-08-06", supports_text: true, object: "model", created: 0, owned_by: "openai" }] });
                 }
                 if (url === first) {
                     return new Response("第一份独立证据", {

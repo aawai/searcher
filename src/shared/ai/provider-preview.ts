@@ -74,6 +74,8 @@ export type ModelFields = Record<string, {
     source: string;
     version: string;
     updatedAt: number;
+    stale?: boolean;
+    conflictingSupportAt?: number;
     automatic?: { value: unknown; source: string };
 }>;
 

@@ -18,6 +18,7 @@ import type { TaskRequest } from "@shared/ai/tasks.ts";
 import * as spaces from "./space-service.ts";
 import * as persistence from "./chat-persistence.ts";
 import { DocumentsService } from "../documents/service.ts";
+import { configurationId } from "./capability-policy.ts";
 import { prepareChat } from "./chat-plan.ts";
 import type { ChatProgress } from "./chat-task.ts";
 import type { ChatStreamRequest } from "./types.ts";
@@ -98,6 +99,29 @@ test.each(["claim", "dispatch"])("自动对话在 %s 授权后默认模型变化
         });
         expect((await service.tasks.wait(owner, task.taskId)).status).not.toBe("succeeded");
         expect(calls).toBe(0);
+    });
+});
+
+test("自动回答期间其他候选模型首次验证通过，不丢弃当前回答", async () => {
+    let verifyOther: () => Promise<void>;
+    await withAiService({ mock: { models: ["one", "two"], async onChat({ body }) {
+        expect(body.model).toBe("one");
+        await verifyOther();
+        return reply("保留回答 KEEP-902");
+    } } }, async ({ service, store }) => {
+        const [one, two] = await service.providers.listModels(owner);
+        await service.providers.updateModel(owner, one.id, { isDefault: true });
+        const other = await service.providers.resolveTargetModel(owner, two.providerId, two.modelId);
+        verifyOther = async () => {
+            await store.nativeTransaction(db => db.prepare(
+                "INSERT INTO ai_capability_checks(model_pk,purpose,configuration_id,checked_at) VALUES(?,'chat',?,?)",
+            ).run(two.id, configurationId(other.provider, other.model, "chat"), Date.now()));
+        };
+        const events = await new Response(await service.chat.immediate(owner, { message: "提问" })).text();
+        expect(events).toContain("KEEP-902");
+        expect(events).toContain("event: done");
+        const [result] = await service.tasks.recent(owner);
+        expect(result.status).toBe("succeeded");
     });
 });
 
@@ -423,9 +447,9 @@ test("聊天按用途选模型，负向探测同时阻止新请求、历史图�
         {
             mock: {
                 models: [
-                    { id: "basic" },
+                    { id: "basic", supports_text: true },
                     {
-                        id: "special",
+                        id: "special", supports_text: true,
                         supports_vision: true,
                         supports_tools: true,
                     },

@@ -61,6 +61,11 @@ test("capability source, reasoning effort labels, and describeReasoning", () => 
     for (const [source, label] of [
         ["manual", "手动配置"],
         ["provider", "自动发现"],
+        ["legacy", "历史连接声明"],
+        ["modelsDev", "Models.dev"],
+        ["liteLLM", "LiteLLM"],
+        ["conflict", "资料冲突"],
+        ["derived", "间接推断"],
         ["preset", "内置预设"],
         ["inferred", "名称推断"],
         [undefined, "未知"],

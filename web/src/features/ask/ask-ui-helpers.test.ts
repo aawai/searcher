@@ -36,18 +36,19 @@ test("ask-ui-helpers: splitHighlightSegments, shouldUseVisualViewportHeight, and
     const manual = { id: "manual", fields: { chat: { value: true, source: "manual", updatedAt: 1, version: "1" } } };
     assertEquals(pickDefaultModelId([opaque, { ...manual, deprecated: true }]), null);
     assertEquals(pickDefaultModelId([opaque, manual]), "manual");
-    assertEquals(pickDefaultModelId([{ ...opaque, isDefault: true }, manual]), "opaque");
+    assertEquals(pickDefaultModelId([{ ...opaque, isDefault: true }, manual]), "manual");
+    assertEquals(pickDefaultModelId([{ id: "legacy", isDefault: true }]), null);
     assertEquals(
         pickDefaultModelId([
-            { id: "m1", isDefault: false },
-            { id: "m2", isDefault: true },
+            { ...manual, id: "m1", isDefault: false },
+            { ...manual, id: "m2", isDefault: true },
         ]),
         "m2",
     );
     assertEquals(
         pickDefaultModelId([
-            { id: "m1", isDefault: false },
-            { id: "m2", isDefault: false },
+            { ...manual, id: "m1", isDefault: false },
+            { ...manual, id: "m2", isDefault: false },
         ]),
         "m1",
     );

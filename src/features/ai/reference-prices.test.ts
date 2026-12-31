@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -7,6 +7,79 @@ import { catalogPrice, estimatePrice, previewPrice, resolvePrice } from "./prici
 import { ReferencePrices, referencePrices } from "./reference-prices.ts";
 
 const proxy = "https://proxy.test/v1";
+
+it("keeps independently dated prices and unpriced profiles after partial updates and restarts", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "split-reference-"));
+    const db = join(dir, "db");
+    const day = 86_400_000;
+    const start = Date.now();
+    const publish = (models: unknown): typeof fetch => async url => Response.json(String(url).includes("models.dev")
+        ? { openai: { models } } : {});
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+        vi.setSystemTime(start);
+        const initial = new ReferencePrices();
+        await initial.refresh(db, publish({ x: { ...model, tool_call: false }, y: { tool_call: true } }));
+        vi.setSystemTime(start + 8 * day);
+        await initial.refresh(db, publish({ x: { cost: { input: 9, output: 1 } } }));
+        const restart = new ReferencePrices();
+        await restart.load(db);
+        for (const prices of [initial, restart]) {
+            expect(prices.lookup(proxy, "x")).toMatchObject({ prices: { input: "9" }, updatedAt: start + 8 * day });
+            expect(prices.capabilities(proxy, "y")?.fields.tools).toMatchObject({ value: true, stale: true, updatedAt: start });
+        }
+        vi.setSystemTime(start + 16 * day);
+        await restart.refresh(db, publish({ y: { tool_call: false } }));
+        const restored = new ReferencePrices();
+        await restored.load(db);
+        for (const prices of [restart, restored]) {
+            expect(prices.lookup(proxy, "x")).toMatchObject({ prices: { input: "9" }, stale: true, updatedAt: start + 8 * day });
+            expect(prices.capabilities(proxy, "y")?.fields.tools).toMatchObject({ value: false, updatedAt: start + 16 * day });
+        }
+    } finally {
+        vi.useRealTimers();
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+it("isolates corrupt v2 cache projections and never qualifies prices with capability-only endpoints", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "projection-reference-"));
+    const db = join(dir, "db");
+    const root = "https://lab.test/v1";
+    try {
+        const initial = new ReferencePrices();
+        await initial.refresh(db, async url => Response.json(String(url).includes("models.dev")
+            ? { newlab: { api: root, models: { x: { tool_call: true } } } } : { x: { ...lite, litellm_provider: "newlab" } }));
+        const restart = new ReferencePrices();
+        await restart.load(db);
+        for (const prices of [initial, restart]) {
+            expect(prices.lookup(root, "x")).toBeUndefined();
+            expect(prices.lookup(proxy, "newlab/x")?.source).toBe("liteLLM");
+            expect(prices.capabilities(root, "x")?.fields.tools.value).toBe(true);
+        }
+        const file = db + ".modelsDev.json";
+        const saved = { version: 2, source: "modelsDev", updatedAt: Date.now(), endpoints: [[root, "newlab"]] };
+        const key = { id: "x", provider: "newlab", publisher: false };
+        await writeFile(file, JSON.stringify({ ...saved, rows: [{ ...key, rates: null, values: { tools: true } }] }));
+        const profiles = new ReferencePrices();
+        await profiles.load(db);
+        expect(profiles.lookup(root, "x")).toBeUndefined();
+        expect(profiles.capabilities(root, "x")?.fields.tools.value).toBe(true);
+        // Missing/corrupt price projection must trigger immediate refresh instead of waiting 24h.
+        const backfill = vi.fn<typeof fetch>(async url => Response.json(String(url).includes("models.dev")
+            ? { newlab: { api: root, models: { x: { tool_call: true, cost: { input: 3, output: 6 } } } } } : {}));
+        await profiles.refresh(db, backfill);
+        expect(backfill).toHaveBeenCalled();
+        expect(profiles.lookup(root, "x")?.prices.input).toBe("3");
+        await writeFile(file, JSON.stringify({ ...saved, rows: [{ ...key, rates: { prices: { input: "4", output: "8" } }, values: null }] }));
+        const quotes = new ReferencePrices();
+        await quotes.load(db);
+        expect(quotes.lookup(root, "x")?.prices.input).toBe("4");
+        expect(quotes.capabilities(root, "x")).toBeUndefined();
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
 const router = "https://openrouter.ai/api/v1";
 const model = { description: "unused-description", cost: { input: 2, output: 8, cache_read: 0.2 } };
 const lite = { description: "unused-description", litellm_provider: "openai", input_cost_per_token: 2.5e-7, output_cost_per_token: 1e-6 };

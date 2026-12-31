@@ -28,6 +28,8 @@ function makeModel(overrides?: Partial<AiModelDto>): AiModelDto {
         visibleToUsers: true,
         isDefault: false,
         supportsText: true,
+        supportsStreaming: true,
+        fields: { chat: { value: true, source: "provider", version: "1", updatedAt: 1 } },
         supportsVision: false,
         supportsTools: false,
         supportsReasoning: false,

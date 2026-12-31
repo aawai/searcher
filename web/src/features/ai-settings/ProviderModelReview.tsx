@@ -1,6 +1,6 @@
 import { parseManualModels } from "./manual-models.ts";
-import { CatalogEvidence, declarationLabel, describeChatSuggestion, ModelComparison, sourceLabel, fieldLabels } from "./CatalogEvidence.tsx";
-import type { PurposeDefaults } from "@shared/ai/capability.ts";
+import { CatalogEvidence, connectionDenial, declarationLabel, describeChatSuggestion, ModelComparison, sourceLabel, fieldLabels } from "./CatalogEvidence.tsx";
+import { eligibleChat, type PurposeDefaults } from "@shared/ai/capability.ts";
 import type { AiModelDto } from "@shared/ai/types.ts";
 import type { ProviderProtocol } from "@shared/ai/provider-protocol.ts";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -87,7 +87,9 @@ export function ProviderModelReview({
     const impacts: string[] = [];
     const conflicts: string[] = [];
     const ignored: string[] = [];
-    for (const model of models) {
+    for (const candidate of models) {
+        const denial = connectionDenial(candidate.fields?.chat) ?? connectionDenial(candidate.fields?.streaming);
+        const model = denial && candidate.chat ? { ...candidate, chat: false } : candidate;
         const change = edits.get(model.id);
         if (!preview && existingIds.has(model.id)) conflicts.push(model.id);
         if (model.changed) changed++;
@@ -118,8 +120,12 @@ export function ProviderModelReview({
         if (chatSuggestion) hasChatSuggestions = true;
         if (needsChat) pendingChat++;
         if (needsGeneration) ignored.push(model.id);
-        if (!diff && !model.deprecated && !chatDefault && (!preview || model.streaming) && (change?.chat ??
-            (model.chat && (model.source === "provider" || model.source === "preset")))) chatDefault = model.id;
+        if (!diff && !chatDefault && !model.missing && eligibleChat({
+            chat: !denial && (change?.chat ?? model.chat),
+            streaming: !preview || model.streaming,
+            deprecated: model.deprecated,
+            source: change?.chat ? "manual" : model.fields?.chat?.source ?? model.source,
+        })) chatDefault = model.id;
         if (!preview && !purposes.some(({ value }) => change?.[value])) missing++;
         if (search && !model.id.toLowerCase().includes(search) && !model.displayName.toLowerCase().includes(search)) continue;
         if (filter === "unknown" && !unidentified) continue;
@@ -347,6 +353,7 @@ export function ProviderModelReview({
                 <div className="min-w-0 divide-y divide-[var(--border)]">
                     {visible.map((model) => {
                         const row = { ...model, ...edits.get(model.id) };
+                        const denial = connectionDenial(model.fields?.chat) ?? connectionDenial(model.fields?.streaming);
                         return (
                             <section key={row.id} aria-label={row.id} className="grid min-w-0 gap-2 py-3">
                                 <p className="break-all font-medium">{row.displayName !== row.id && `${row.displayName} · `}{row.id}</p>
@@ -371,6 +378,11 @@ export function ProviderModelReview({
                                     </details>
                                 )}
                                 {!!model.defaults?.length && <p className="break-all">影响默认用途：{model.defaults.map((key) => fieldLabels[key] ?? key).join("、")}</p>}
+                                {Object.entries(row.fields ?? {}).map(([key, field]) => field.conflictingSupportAt !== undefined && (
+                                    <p key={key} className="text-sm" role="status">
+                                        {fieldLabels[key] ?? key}声明冲突：主目录报告支持，但无法确认已解除限制。暂按不支持处理，请核对服务商配置。
+                                    </p>
+                                ))}
                                 {model.manual && <p>保留手动添加的模型</p>}
                                 {model.locked && <p>主目录不完整，保留已有配置。</p>}
                                 {model.missing && <p>主目录缺席，应用后停止派发并保留记录。可在模型能力设置中转为手动。</p>}
@@ -399,11 +411,12 @@ export function ProviderModelReview({
                                 <div className="flex flex-wrap gap-3">
                                     {purposes.map(({ value, label }) => (images || value === "chat") && (
                                         <label key={value} className="flex items-center gap-2">
-                                            <Checkbox data-model-choice={value} aria-label={`${row.id} ${label}`} checked={row[value]} disabled={working || !writable || !editable(model) || (value === "chat" && !!preview && !row.streaming && !row.chat)}
+                                            <Checkbox data-model-choice={value} aria-label={`${row.id} ${label}`} checked={row[value]}
+                                                disabled={working || !writable || !editable(model) || (value === "chat" && !!preview && (!!denial || (!row.streaming && !row.chat)))}
                                                 onCheckedChange={(checked) => update(model, { [value]: checked })} />
                                             {label}
                                             {preview && !row[value] && <span className="text-sm text-[var(--muted)]">
-                                                {edits.get(row.id)?.[value] === false ? "手动关闭" : declarationLabel(
+                                                {value === "chat" && denial ? denial : edits.get(row.id)?.[value] === false ? "手动关闭" : declarationLabel(
                                                     model.fields?.[value], false, value === "imageGeneration" && model.suggestedImageGeneration,
                                                 )}
                                             </span>}

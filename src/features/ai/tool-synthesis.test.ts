@@ -76,7 +76,7 @@ async function runToolChatScenario(options: {
             return Promise.resolve(
                 new Response(
                     JSON.stringify({
-                        data: [{ id: "deepseek-flash", supports_tools: true }],
+                        data: [{ id: "deepseek-flash", supports_text: true, supports_tools: true }],
                     }),
                     { status: 200 },
                 ),

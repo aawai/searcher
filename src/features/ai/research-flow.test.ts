@@ -440,7 +440,7 @@ it("研究按模型容量预留并发送推理输出上限", async () => {
     await fixture(
         async (tasks, store, p, _out, service) => {
             await store.nativeTransaction((db) => db.prepare(
-                "UPDATE ai_models SET metadata_json=? WHERE id=?",
+                "UPDATE ai_models SET metadata_json=json_patch(metadata_json, ?) WHERE id=?",
             ).run(JSON.stringify({ contextLength: 4096, strictReasoning: true }), p.modelPk));
             p.configurationId = (await service.listModels(user))[0].configurationId!;
             const { taskId } = await tasks.submit(user, request(p));

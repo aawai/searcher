@@ -1,7 +1,7 @@
 import type { ChatSuggestion, ModelFields, PreviewModel } from "@shared/ai/provider-preview.ts";
 import type { ProtocolChoice } from "@shared/ai/provider-protocol.ts";
 
-import { getReasoningEffortLabel } from "./ai-settings-helpers.ts";
+import { getCapabilitySourceLabel, getReasoningEffortLabel } from "./ai-settings-helpers.ts";
 
 export function describeChatSuggestion(value: ChatSuggestion): string {
     return [
@@ -17,21 +17,35 @@ export const protocols: Record<ProtocolChoice, string> = {
     anthropic: "Anthropic Messages", ollama: "Ollama 原生",
 };
 export const fieldLabels: Record<string, string> = {
-    contextWindow: "上下文", maxOutputTokens: "输出上限",
+    displayName: "显示名称", contextWindow: "上下文", maxInputTokens: "输入上限", maxOutputTokens: "输出上限",
     chat: "对话", text: "文本", streaming: "流式", vision: "视觉输入", tools: "工具",
     reasoning: "推理", nativeWebSearch: "原生联网", imageGeneration: "生成图片",
-    imageEditing: "编辑图片", imageProtocol: "图片协议",
+    imageEditing: "编辑图片", imageProtocol: "图片协议", deprecated: "弃用状态",
 };
 const sourceLabels: Record<string, string> = {
-    provider: "服务商声明", home: "Home 扩展目录", preset: "内置预设", manual: "手动设置",
+    provider: "服务商声明", manual: "手动设置",
     suggestion: "名称建议", unknown: "来源未知",
 };
 export function sourceLabel(source: string) {
-    return sourceLabels[source] ?? source;
+    return sourceLabels[source] ?? getCapabilitySourceLabel(source);
+}
+function isDeniedValue(value: unknown): boolean {
+    if (value === false) return true;
+    return !!value && typeof value === "object" && !Array.isArray(value) &&
+        (value as Record<string, unknown>).status === "unsupported";
+}
+export function connectionDenial(item: ModelFields[string] | undefined) {
+    const evidence = item?.source === "manual" ? item.automatic : item;
+    if (!isDeniedValue(evidence?.value)) return;
+    if (evidence?.source === "derived") return "推断不支持";
+    if (evidence?.source === "provider" || evidence?.source === "legacy") return "明确不支持";
 }
 export function declarationLabel(item: ModelFields[string] | undefined, declared: boolean, suggested = false) {
+    const denial = connectionDenial(item);
+    if (denial) return denial;
     if (item?.source === "manual") return declared ? "已配置" : "手动关闭";
-    if (item?.value === false && ["provider", "home", "preset"].includes(item.source)) return "明确不支持";
+    if (item?.source === "conflict") return "资料冲突，需核对";
+    if (isDeniedValue(item?.value) && item && ["preset", "modelsDev", "liteLLM"].includes(item.source)) return "明确不支持";
     if (item?.source === "suggestion" || (!declared && suggested)) return "待确认";
     if (item?.source === "unknown") return "未识别";
     return declared ? "已配置" : "未识别";
@@ -47,10 +61,12 @@ export function CatalogEvidence({ fields }: Pick<PreviewModel, "fields">) {
     return <div className="grid min-w-0 gap-1 break-all text-sm">
         {Object.entries(fields ?? {}).map(([key, item]) => (
             <p key={key}>
-                {fieldLabels[key] ?? key}：{item.source === "unknown" ? "未识别" : describe(item.value)} · {sourceLabel(item.source)}
+                {fieldLabels[key] ?? key}：{item.source === "unknown" ? "未识别" : item.source === "conflict" ? "需核对" : describe(item.value)} · {sourceLabel(item.source)}
                 {item.automatic && <span>（自动：{describe(item.automatic.value)} · {sourceLabel(item.automatic.source)}）</span>}
                 {item.version && ` · ${item.version}`}
                 {!!item.updatedAt && ` · ${new Date(item.updatedAt).toLocaleString()}`}
+                {item.stale && " · 可能过期"}
+                {item.conflictingSupportAt !== undefined && <span> · 主目录同时存在支持声明（{new Date(item.conflictingSupportAt).toLocaleString()}）</span>}
             </p>
         ))}
     </div>;
@@ -70,7 +86,7 @@ function Snapshot({ model }: { model: PreviewModel }) {
     </div>;
 }
 export function ModelComparison({ model }: { model: PreviewModel }) {
-    return <div className="grid min-w-0 grid-cols-2 gap-3 text-sm">
+    return <div className="grid min-w-0 gap-3 text-sm sm:grid-cols-2">
         <div className="min-w-0"><strong>原值</strong>{model.previous ? <Snapshot model={model.previous} /> : <p>尚未添加</p>}</div>
         <div className="min-w-0"><strong>识别结果</strong><Snapshot model={model} /></div>
     </div>;

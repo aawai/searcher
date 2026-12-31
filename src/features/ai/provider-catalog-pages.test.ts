@@ -3,7 +3,6 @@ import { assertEquals, assertRejects } from "@std/assert";
 import { jsonResponse } from "../../testing/helpers.ts";
 import { OpenAIClientError } from "./client.ts";
 import { discoverProviderCatalog } from "./provider-adapter.ts";
-import { retainHomeSupplement } from "./provider-catalog-rules.ts";
 
 function upstream(...responses: unknown[]) {
     const requests: { url: string; headers: Headers; method?: string; body?: BodyInit | null; signal?: AbortSignal | null; redirect?: RequestRedirect }[] = [];
@@ -47,7 +46,7 @@ test("V03 Gemini: only native root uses header and opaque pageToken, preserves l
     assertEquals(models.map(m => [m.id, m.supportsText]), [["gemini-2.5-flash-image", false], ["encoder", false], ["gemini-flash", true]]);
     assertEquals([models[0].imageProtocol, models[0].supportsImageGeneration, models[0].supportsImageEditing,
         models[0].evidence?.imageGeneration, models[0].evidence?.imageEditing], ["gemini", true, false, "preset", "provider"]);
-    assertEquals([models[2].displayName, models[2].rawMetadata?.contextWindow, models[2].rawMetadata?.maxOutputTokens], ["Flash", 1000, 200]);
+    assertEquals([models[2].displayName, models[2].maxInputTokens, models[2].rawMetadata?.maxOutputTokens], ["Flash", 1000, 200]);
 });
 
 test("V03 same /models route defaults to compatible on a custom host; no retry with guessed headers", async () => {
@@ -141,18 +140,11 @@ test("V04 only the exact authenticated OpenRouter catalog supplies applicable pr
     }
 });
 
-test("V04,V05,V18 explicit denials and per-field Home evidence survive extension outages independently", async () => {
-    const { fetchFn } = upstream({ data: [{ id: "x", supports_tools: false, context_window: 900 }] },
-        { models: [{ id: "x", supports_tools: true, supports_vision: true, max_output_tokens: 200 }, { id: "not-authorized" }] });
-    const result = await discoverProviderCatalog(proxy, "opaque", { discoveryMode: "cliproxyapi", fetchFn });
-    assertEquals(result.models.map(m => m.id), ["x"]);
-    const { evidence } = result.models[0];
-    assertEquals([evidence?.tools, evidence?.vision, evidence?.chat, evidence?.contextWindow, evidence?.maxOutputTokens],
-        ["provider", "home", "unknown", "provider", "home"]);
-    const next = upstream({ data: [{ id: "x", supports_tools: false }] }, new Response(null, { status: 503 }));
-    const partial = await discoverProviderCatalog(proxy, "opaque", { discoveryMode: "cliproxyapi", fetchFn: next.fetchFn });
-    assertEquals([partial.complete, partial.extendedComplete], [true, false]);
-    const retained = retainHomeSupplement(partial.models[0], { capabilities: { discovered: { tools: true, vision: true } },
-        fields: { vision: { source: "home", value: true, updatedAt: 1, version: "old" } } }, true);
-    assertEquals([retained.supportsTools, retained.supportsVision, retained.evidence.vision], [false, true, "home"]);
+test("V04 a legacy marker cannot change completeness or add unauthorized models", async () => {
+    const page = upstream({ data: [{ id: "x", cliproxy: true, supports_tools: false, context_window: 900 }] },
+        { models: [{ id: "not-authorized" }] });
+    const result = await discoverProviderCatalog(proxy, "opaque", page);
+    assertEquals(result.complete, true);
+    assertEquals(result.models.map(m => [m.id, m.supportsTools, m.contextWindow]), [["x", false, 900]]);
+    assertEquals(page.requests.map(r => r.url), [proxy + "/models"]);
 });

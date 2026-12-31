@@ -36,7 +36,7 @@ function twoRoundToolMock(
     },
 ): OpenAIMockOptions {
     return {
-        models: [{ id: modelId, supports_tools: true }],
+        models: [{ id: modelId, supports_text: true, supports_tools: true }],
         onChat: ({ callIndex }) =>
             callIndex === 1
                 ? sseResponse([
@@ -499,7 +499,7 @@ test("AskWorkspace: Non-vision model rejects image attachments before DB mutatio
         {
             models: [
                 { id: "text-only-model", supports_vision: false },
-                { id: "vision-model", supports_vision: true },
+                { id: "vision-model", supports_text: true, supports_vision: true },
             ],
             chatText: "I see the image!",
         },

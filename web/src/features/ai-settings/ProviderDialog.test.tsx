@@ -78,6 +78,34 @@ test("预览不采纳建议或默认；仅提交用户修改，撤权时保留�
     }
 });
 
+test("连接否定优先于手动设置，未知用途仍可手动选为对话候选", async () => {
+    const fields = {
+        provider: { source: "provider", value: false },
+        legacy: { source: "legacy", value: false },
+        derived: { source: "derived", value: false },
+        manual: { source: "manual", value: true, automatic: { source: "derived", value: false } },
+        unknown: { source: "unknown", value: false },
+    };
+    const models = Object.entries(fields).map(([id, chat]) => ({
+        ...preview.models[0], id, chat: id === "manual", fields: { chat },
+    }));
+    await withMockFetch(async () => okEnvelopeResponse({ ...preview, models }), () => withMounted(async ctx => {
+        const { click, save } = await mount(ctx);
+        await click("获取模型");
+        for (const id of ["provider", "legacy", "derived", "manual"]) {
+            await click(id + " 对话");
+            expect(ctx.mustQuery('[aria-label="' + id + ' 对话"]').getAttribute("aria-checked")).toBe("false");
+        }
+        expect(ctx.document.body.textContent).not.toContain("默认对话候选");
+        expect(ctx.mustQuery('section[aria-label="derived"]').textContent).toContain("推断不支持");
+        expect(ctx.mustQuery('section[aria-label="manual"]').textContent).toContain("推断不支持");
+        await click("unknown 对话");
+        expect(ctx.mustQuery('section[aria-label="unknown"]').textContent).toContain("默认对话候选");
+        await click("添加并应用");
+        expect(save.mock.calls[0][0].changes).toEqual([{ id: "unknown", chat: true }]);
+    }));
+});
+
 test("目录快照与页面偏好不一致时不能确认替换旧默认", () =>
     withMockFetch(async () => okEnvelopeResponse(preview), () => withMounted(async (ctx) => {
         const { click } = await mount(ctx, null, true, { defaults: { imageGeneration: "X", imageDefaults: "stale" } });
@@ -112,18 +140,24 @@ test("手动添加去重、独立指定用途，重试不重复创建或访问�
 
 test("连接提示保留代理前缀、标出明文传输；预览按服务端协议与目录来源展示", () =>
     withMockFetch(async () => okEnvelopeResponse({ ...preview, protocol: "anthropic", models: [{
-        ...preview.models[0], fields: { tools: { value: true, source: "home", version: "1", updatedAt: 1 } },
+        ...preview.models[0], chat: false, fields: {
+            chat: { value: false, source: "legacy", version: "1", updatedAt: 1 },
+            tools: { value: true, source: "modelsDev", version: "1", updatedAt: 1 },
+            vision: { value: true, source: "liteLLM", version: "1", updatedAt: 1 },
+        },
     }] }), () => withMounted(async ctx => {
         const { click, fill } = await mount(ctx);
         await fill("ai-provider-base-url", "http://example.test/tenant/v1/models");
         await fill("ai-api-key", "test-key");
         expect(ctx.document.body.textContent).toContain("密钥接收地址：http://example.test/tenant/v1（HTTP 明文）");
         await ctx.actFlush(() => ctx.mustQuery("summary").click());
-        await chooseOption(ctx, "扩展目录", "Home 扩展");
-        expect(ctx.document.body.textContent).toContain("保留代理前缀，不发送密钥");
+        expect(ctx.query('[aria-label="接口协议"]')).not.toBeNull();
+        expect(ctx.document.body.textContent).not.toMatch(/扩展目录|发现方式/);
         await click("获取模型");
         expect(ctx.document.body.textContent).toContain("Anthropic Messages");
-        expect(ctx.document.body.textContent).toContain("Home 扩展目录");
+        for (const label of ["历史连接声明", "明确不支持", "Models.dev", "LiteLLM"])
+            expect(ctx.document.body.textContent).toContain(label);
+        expect(ctx.document.body.textContent).not.toMatch(/验证通过|已验证|默认对话候选/);
         expect(ctx.query('[aria-label="raw-id 图片生成"]')).toBeNull();
     })));
 
@@ -195,6 +229,22 @@ test.each([
     expect(save.mock.calls[0]?.[0]).toMatchObject({
         protocol: item.protocol, authMode: item.authMode, discoveryMode: item.discoveryMode,
         apiKey: item.authMode === "key" ? "rotated-key" : "",
+    });
+}));
+
+test.each(["user", "system"] as const)("编辑 %s 连接切换协议后返回，不重置原地址和目录设置", scope => withMounted(async ctx => {
+    const { click, save } = await mount(ctx, {
+        id: "p", ownerUserId: scope === "user" ? "owner" : null, scope, baseUrl, name: "Proxy",
+        protocol: "openai-compatible", discoveryMode: "openai-compatible", apiKeyMasked: "***",
+        enabled: true, createdAt: 0, updatedAt: 0,
+    });
+    await ctx.actFlush(() => ctx.mustQuery("summary").click());
+    expect(ctx.document.body.textContent).not.toMatch(/扩展目录|发现方式/);
+    await chooseOption(ctx, "接口协议", "Gemini 原生");
+    await chooseOption(ctx, "接口协议", "OpenAI 兼容");
+    await click("保存");
+    expect(save.mock.calls[0]?.[0]).toMatchObject({
+        scope, baseUrl, protocol: "openai-compatible", discoveryMode: "openai-compatible", apiKey: "",
     });
 }));
 
@@ -379,7 +429,7 @@ test("Ollama 本机免认证须主动选择，切换协议清除密钥；非图�
     await click("本机免认证");
     await fill("ai-api-key", "temporary");
     await ctx.actFlush(() => ctx.mustQuery("summary").click());
-    await chooseOption(ctx, "连接协议", "Anthropic Messages");
+    await chooseOption(ctx, "接口协议", "Anthropic Messages");
     expect(ctx.mustQuery<HTMLInputElement>("#ai-api-key").value).toBe("");
     expect(ctx.query('[aria-label="本机免认证"]')).toBeNull();
 }));

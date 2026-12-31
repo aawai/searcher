@@ -744,6 +744,7 @@ test("temporary lease & pre-meta failure: zero orphan disk blobs after finishStr
                 providerId: "prov-1",
                 modelId: "gpt-vision",
                 displayName: "GPT Vision",
+                metadataJson: JSON.stringify({ fields: { chat: { source: "provider", value: true, version: "1", updatedAt: now } } }),
                 enabled: true,
                 visibleToUsers: true,
                 isDefault: true,

@@ -1,4 +1,4 @@
-import { CatalogEvidence, describeChatSuggestion, fieldLabels, protocols } from "./CatalogEvidence.tsx";
+import { CatalogEvidence, connectionDenial, describeChatSuggestion, fieldLabels, protocols } from "./CatalogEvidence.tsx";
 import { ModelPricing } from "./ModelPricing.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import type { PurposeDefaults } from "@shared/ai/capability.ts";
@@ -187,9 +187,11 @@ function ModelEditor({
         }
     }
 
+    const nativeSearchDenial = connectionDenial(model.fields?.nativeWebSearch);
+    const reasoningDenial = connectionDenial(model.fields?.reasoning);
     const nativeSearchAvailable = images && declarations.supportsText && model.supportsStreaming;
     const searchModes = NATIVE_WEB_SEARCH_MODES.filter((mode) => mode === "disabled" ||
-        (nativeSearchAvailable && (protocol !== "gemini" || mode === "gemini_native")));
+        (!nativeSearchDenial && nativeSearchAvailable && (protocol !== "gemini" || mode === "gemini_native")));
 
     function fillSuggestion() {
         if (!suggestion || dirty || working || testing || reset) return;
@@ -277,37 +279,45 @@ function ModelEditor({
                     <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-x-3">
                         {(
                             [
-                                ["supportsText", "对话"],
-                                ["supportsVision", "支持视觉（图片输入）"],
-                                ["supportsTools", "工具调用"],
-                                ["supportsImageGeneration", "生成图片"],
-                                ["supportsImageEditing", "编辑图片"],
+                                ["supportsText", "chat", "对话"],
+                                ["supportsVision", "vision", "支持视觉（图片输入）"],
+                                ["supportsTools", "tools", "工具调用"],
+                                ["supportsImageGeneration", "imageGeneration", "生成图片"],
+                                ["supportsImageEditing", "imageEditing", "编辑图片"],
                             ] as const
-                        ).map(([key, label]) => (images || !key.startsWith("supportsImage")) && (
-                            <div
-                                className="flex items-center gap-3 min-h-11"
-                                key={key}
-                            >
-                                <Checkbox
-                                    id={"manual-" + key}
-                                    checked={!!declarations[key]}
-                                    disabled={!writable || working || testing}
-                                    aria-label={label}
-                                    onCheckedChange={(checked) =>
-                                        setDeclarations((old) => ({
-                                            ...old,
-                                            [key]: checked,
-                                        }))
-                                    }
-                                />
-                                <label
-                                    htmlFor={"manual-" + key}
-                                    className="font-medium cursor-pointer"
+                        ).map(([key, field, label]) => {
+                            if (!images && key.startsWith("supportsImage")) return null;
+                            const denial = connectionDenial(model.fields?.[field]);
+                            const blocked = !!denial && !declarations[key];
+                            return (
+                                <div
+                                    className="flex items-center gap-3 min-h-11"
+                                    key={key}
                                 >
-                                    {label}
-                                </label>
-                            </div>
-                        ))}
+                                    <Checkbox
+                                        id={"manual-" + key}
+                                        checked={!!declarations[key]}
+                                        disabled={!writable || working || testing || blocked}
+                                        aria-label={label}
+                                        onCheckedChange={(checked) =>
+                                            setDeclarations((old) => ({
+                                                ...old,
+                                                [key]: checked,
+                                            }))
+                                        }
+                                    />
+                                    <label
+                                        htmlFor={"manual-" + key}
+                                        className="font-medium cursor-pointer"
+                                    >
+                                        {label}
+                                    </label>
+                                    {denial && (
+                                        <span className="text-sm text-[var(--muted)]">{denial}</span>
+                                    )}
+                                </div>
+                            );
+                        })}
                     </div>
                     {hasImages && protocol === "gemini" && <p>图片协议：Gemini generateContent</p>}
                     {hasImages && protocol === "openai-compatible" && (
@@ -353,7 +363,7 @@ function ModelEditor({
                         <Checkbox
                             id="manual-reasoning-toggle"
                             checked={manualReasoningEnabled}
-                            disabled={!writable || working || testing}
+                            disabled={!writable || working || testing || (!!reasoningDenial && !manualReasoningEnabled)}
                             aria-label="开启该模型的推理能力"
                             onCheckedChange={setManualReasoningEnabled}
                         />
@@ -363,6 +373,9 @@ function ModelEditor({
                         >
                             开启推理
                         </label>
+                        {reasoningDenial && (
+                            <span className="text-sm text-[var(--muted)]">{reasoningDenial}</span>
+                        )}
                     </div>}
                     {!editableReasoning && initial.enabled && <p>服务商声明支持推理，当前协议不支持手动配置强度。</p>}
                     {editableReasoning && manualReasoningEnabled && (
@@ -472,7 +485,7 @@ function ModelEditor({
                                         }),
                                     )}
                                     value={nativeWebSearchMode}
-                                    disabled={!writable || working || testing}
+                                    disabled={!writable || working || testing || (!!nativeSearchDenial && nativeWebSearchMode === "disabled")}
                                     onValueChange={(next) => {
                                         if (next) {
                                             setNativeWebSearchMode(
@@ -504,6 +517,9 @@ function ModelEditor({
                                         )}
                                     </SelectContent>
                                 </Select>
+                                {nativeSearchDenial && (
+                                    <span className="text-sm text-[var(--muted)]">{nativeSearchDenial}</span>
+                                )}
                             </div>
                         </FormField>
                     </FormFields>}

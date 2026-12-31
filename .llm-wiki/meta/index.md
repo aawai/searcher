@@ -243,6 +243,7 @@
 - [[sources/obs-2026-12-30-悉地-siddhi-无需先验证-multica]] — Observation: 悉地（Siddhi）无需先验证 Multica *(created: 2026-12-30)*
 - [[sources/obs-2026-12-30-悉地计划已迁至独立仓库]] — Observation: 悉地计划已迁至独立仓库 *(created: 2026-12-30)*
 - [[sources/obs-2026-12-30-悉地默认随包托管原生-postgresql]] — Observation: 悉地默认随包托管原生 PostgreSQL *(created: 2026-12-30)*
+- [[sources/obs-2026-12-31-ai-通用能力迁移的审查修正与回归结果]] — Observation: AI 通用能力迁移的审查修正与回归结果 *(created: 2026-12-31)*
 - [[sources/searcher-session-token-hash-is-not-salted]] — Searcher 会话 Token 使用无盐 SHA-256 *(created: 2026-10-29)*
 - [[sources/service-worker-bypass-does-not-bypass-http-cache]] — Service Worker 直通与 HTTP 缓存边界 *(created: 2026-10-28)*
 - [[sources/siddhi-delivery-contract-baseline]] — 悉地项目计划：同一份交付约定贯穿人工与委托 *(created: 2026-12-30)*
@@ -408,4 +409,4 @@
 - [[syntheses/searcher-system-architecture]] — Searcher System Architecture *(created: 2026-09-25)*
 
 ---
-*Last updated: 2026-12-30T06:00:42.182Z* | *Total pages: 393*
+*Last updated: 2026-12-31T09:11:47.767Z* | *Total pages: 394*

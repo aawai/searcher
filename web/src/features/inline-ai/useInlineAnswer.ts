@@ -3,7 +3,7 @@ import type {
     AiGenerationDefaultsDto,
     PreferencesDto,
 } from "@shared/contracts.ts";
-import { chatPurposes, effectiveCapability, pickDefaultAiModel, preferredChatModel, type ModelPurpose } from "@shared/ai/capability.ts";
+import { automaticCapability, chatPurposes, effectiveCapability, pickDefaultAiModel, preferredChatModel, type ModelPurpose } from "@shared/ai/capability.ts";
 import type { resolveModelSwitchGenerationConfig } from "@shared/ai/reasoning.ts";
 import { api } from "../../lib/api.ts";
 import { errorMessage } from "../../app/state.tsx";
@@ -84,8 +84,8 @@ export function useInlineAnswer(
             const preferred = preferredChatModel(purposes, undefined, policy.defaults);
             if (preferred === undefined) return pickDefaultAiModel(recipients, policy.withdrawnDefault);
             const candidate = recipients.find(item => item.id === preferred);
-            const required = purposes.find(purpose => policy.defaults?.[purpose] !== undefined);
-            return candidate && (!required || effectiveCapability(candidate, required)) ? candidate : null;
+            const required = purposes.find(purpose => policy.defaults?.[purpose] !== undefined) ?? "chat";
+            return candidate && automaticCapability(candidate, required) ? candidate : null;
         };
         // Tools take precedence. Resolve the ordinary recipient's per-model effort
         // before deciding whether a reasoning specialist should receive the question.

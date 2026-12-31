@@ -1665,6 +1665,7 @@
   ],
   "sources/obs-2026-12-30-悉地计划已迁至独立仓库": [],
   "sources/obs-2026-12-30-悉地默认随包托管原生-postgresql": [],
+  "sources/obs-2026-12-31-ai-通用能力迁移的审查修正与回归结果": [],
   "sources/searcher-session-token-hash-is-not-salted": [
     "concepts/session-security-and-isolation"
   ],

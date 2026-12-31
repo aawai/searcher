@@ -33,13 +33,13 @@ test("read-only hidden defaults are stale rather than inherited", async () => {
     );
 });
 
-test("non-chat models invalidate tool defaults but remain valid for images", async () => {
+test.each([false, true])("对话不可自动选用时工具偏好失效，不影响图片偏好（可显式尝试：%s）", async (effective) => {
     const model = {
         id: "offline",
         displayName: "Draw",
         providerName: "Studio",
         capabilityStates: Object.fromEntries(
-            purposes.map((purpose) => [purpose, { effective: purpose !== "chat" }]),
+            purposes.map((purpose) => [purpose, purpose === "chat" ? { effective, automatic: false } : { effective: true }]),
         ),
     };
     await withMockFetch(

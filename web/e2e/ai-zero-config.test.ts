@@ -18,6 +18,7 @@ const TINY_PNG = Buffer.from(
     "base64",
 );
 
+const chatMetadata = (now: number) => JSON.stringify({ fields: { chat: { value: true, source: "provider", version: "1", updatedAt: now } } });
 const composerInput = (page: Page) => page.locator(".ask-composer__textarea");
 const dialog = (page: Page) => page.getByRole("dialog");
 
@@ -305,6 +306,7 @@ test("V05: 联网开关连切 20 次与跨服务商/个人↔共享切换 0 弹�
                 visibleToUsers: true,
                 isDefault: true,
                 supportsText: true,
+                metadataJson: chatMetadata(now),
                 supportsTools: true,
                 supportsVision: true,
                 supportsStreaming: true,
@@ -319,6 +321,7 @@ test("V05: 联网开关连切 20 次与跨服务商/个人↔共享切换 0 弹�
                 visibleToUsers: true,
                 isDefault: false,
                 supportsText: true,
+                metadataJson: chatMetadata(now),
                 supportsTools: true,
                 supportsVision: true,
                 supportsStreaming: true,
@@ -333,6 +336,7 @@ test("V05: 联网开关连切 20 次与跨服务商/个人↔共享切换 0 弹�
                 visibleToUsers: true,
                 isDefault: false,
                 supportsText: true,
+                metadataJson: chatMetadata(now),
                 supportsTools: true,
                 supportsVision: true,
                 supportsStreaming: true,
@@ -439,14 +443,14 @@ test("V10/V11/V14/V15: 管理后台 /admin/ai、单用户覆盖、个人设置�
             "INSERT INTO ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,discovery_mode,enabled,created_at,updated_at) VALUES(?,?, 'user','UserPersonal',?,?, 'auto',1,?,?)",
         ).run("p_personal", user.id, fake.origin + "/v1", cipher, now, now);
         db.prepare(
-            "INSERT INTO ai_models(id,provider_id,model_id,display_name,enabled,visible_to_users,is_default,supports_text,supports_tools,supports_vision,supports_streaming,updated_at) VALUES('m_personal','p_personal','shared-model','MyPersonalModel',1,1,1,1,1,1,1,?)",
-        ).run(now);
+            "INSERT INTO ai_models(id,provider_id,model_id,display_name,enabled,visible_to_users,is_default,supports_text,supports_tools,supports_vision,supports_streaming,metadata_json,updated_at) VALUES('m_personal','p_personal','shared-model','MyPersonalModel',1,1,1,1,1,1,1,?,?)",
+        ).run(chatMetadata(now), now);
         db.prepare(
             "INSERT INTO ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,discovery_mode,enabled,created_at,updated_at) VALUES('p_sys',NULL,'system','SysShared',?,?, 'auto',1,?,?)",
         ).run(fake.origin + "/v1", cipher, now, now);
         db.prepare(
-            "INSERT INTO ai_models(id,provider_id,model_id,display_name,enabled,visible_to_users,is_default,supports_text,supports_tools,supports_vision,supports_streaming,updated_at) VALUES('m_sys','p_sys','shared-model','SysHiddenModel',1,0,0,1,1,1,1,?)",
-        ).run(now);
+            "INSERT INTO ai_models(id,provider_id,model_id,display_name,enabled,visible_to_users,is_default,supports_text,supports_tools,supports_vision,supports_streaming,metadata_json,updated_at) VALUES('m_sys','p_sys','shared-model','SysHiddenModel',1,0,0,1,1,1,1,?,?)",
+        ).run(chatMetadata(now), now);
     });
 
     const { page: adminPage } = await harness.newPage({

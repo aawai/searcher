@@ -89,7 +89,9 @@ test("图片权限单独控制两项验证，待确认共享用量禁止验证�
         ...model, supportsText: true, supportsStreaming: true, configurationId: "c".repeat(64),
         supportsImageGeneration: true, supportsImageEditing: true,
         capabilityStates: Object.fromEntries(purposes.map((purpose) => [purpose, {
-            effective: true, declared: true, status: "unverified",
+            effective: purpose !== "tools", declared: purpose !== "tools", status: "unverified",
+            canProbe: purpose === "tools" || purpose === "imageGeneration" ? true : purpose === "vision" ? false : undefined,
+            availability: purpose === "chat" ? "tentative" : "available",
         }])) as CapabilityMatrix,
     };
     let policy: AiRollout = { ...aiStage("send"), images: "read" };
@@ -113,6 +115,11 @@ test("图片权限单独控制两项验证，待确认共享用量禁止验证�
             .find((button) => button.textContent?.includes("逐项验证（"))!.click());
         await render(false);
         expect(verify("对话")).not.toBeNull();
+        expect(verify("工具调用")).not.toBeNull();
+        expect(verify("视觉输入")).toBeNull();
+        expect(ctx.document.body.textContent).toContain("可尝试");
+        expect(ctx.document.body.textContent).toContain("未验证");
+        expect(ctx.document.body.textContent).not.toContain("验证通过");
         expect(verify("生成图片")).toBeNull();
         expect(verify("编辑图片")).toBeNull();
         policy = aiStage("send");
@@ -258,5 +265,43 @@ test("恢复自动先说明影响，单项与整项分开提交", async () => {
         await ctx.actFlush(() => item!.click(), 20);
         await click("确认恢复自动");
         expect(onRevert).toHaveBeenLastCalledWith(model.id, "imageGeneration");
+    }));
+});
+
+test("连接明确否定的能力在编辑框中禁用并展示原因", async () => {
+    const deniedModel: AiModelDto = {
+        ...model,
+        protocol: "openai-compatible",
+        supportsText: true,
+        supportsStreaming: true,
+        supportsTools: false,
+        supportsReasoning: false,
+        nativeWebSearchMode: "disabled",
+        fields: {
+            tools: { source: "provider", value: false, version: "1", updatedAt: 1, stale: true },
+            reasoning: { source: "legacy", value: { status: "unsupported", levels: [], source: "provider" }, version: "legacy", updatedAt: 0 },
+            nativeWebSearch: { source: "derived", value: false, version: "1", updatedAt: 1 },
+            maxInputTokens: { source: "modelsDev", value: 4096, version: "1", updatedAt: 1 },
+            deprecated: { source: "provider", value: true, version: "1", updatedAt: 1 },
+        },
+    };
+    await withMockFetch(async () => okEnvelopeResponse(aiStage("write")), () => withMounted(async (ctx) => {
+        const { ReasoningConfigDialog } = await import("./ReasoningConfigDialog.tsx");
+        await ctx.render(<EscapeLayerProvider><ConfirmedAccountProvider owner="owner">
+            <ReasoningConfigDialog open model={deniedModel} working={false}
+                onRefresh={async () => {}} onSave={vi.fn()} onRevert={vi.fn()} onClose={vi.fn()} />
+        </ConfirmedAccountProvider></EscapeLayerProvider>);
+        expect(ctx.mustQuery("#manual-supportsTools").hasAttribute("disabled") ||
+            ctx.mustQuery("#manual-supportsTools").getAttribute("data-disabled") !== null).toBe(true);
+        expect(ctx.mustQuery("#manual-reasoning-toggle").hasAttribute("disabled") ||
+            ctx.mustQuery("#manual-reasoning-toggle").getAttribute("data-disabled") !== null).toBe(true);
+        expect(ctx.mustQuery("#ai-native-web-search-mode").hasAttribute("disabled") ||
+            ctx.mustQuery("#ai-native-web-search-mode").getAttribute("data-disabled") !== null).toBe(true);
+        const text = ctx.document.body.textContent ?? "";
+        expect(text).toContain("明确不支持");
+        expect(text).toContain("推断不支持");
+        expect(text).toContain("输入上限");
+        expect(text).toContain("弃用状态");
+        expect(text).toContain("可能过期");
     }));
 });

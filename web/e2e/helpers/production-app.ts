@@ -403,6 +403,7 @@ async function insertFixtureUser(
                 providerId,
                 modelId: "mock-model-standard",
                 displayName: "标准稳定模型",
+                metadataJson: JSON.stringify({ fields: { chat: { value: true, source: "provider", version: "1", updatedAt: now } } }),
                 enabled: true,
                 visibleToUsers: true,
                 supportsText: true,

@@ -60,6 +60,7 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
     const models = ["model", "special", "space-model"].map((id, i) => ({
         id, modelId: id, providerId: "p-" + id, enabled: true, visibleToUsers: true,
         supportsStreaming: true, supportsText: true, supportsVision: i > 0,
+        fields: { chat: { value: true, source: "provider", version: "1", updatedAt: 1 } },
         supportsTools: i > 0, supportsReasoning: i > 0, reasoningEfforts: i ? ["high"] : [],
         nativeWebSearchMode: i ? "gemini_native" : "disabled",
     }));
@@ -1174,18 +1175,21 @@ test.each(["prov-personal", null])("history with provider %s never defaults to a
             {
                 id: "text-a", modelId: "text-a", displayName: "TextA", providerId: "prov-personal",
                 enabled: true, visibleToUsers: true, isDefault: true, supportsStreaming: true,
+                fields: { chat: { value: true, source: "provider", version: "1", updatedAt: 1 } },
                 supportsText: true, supportsVision: false, supportsTools: false, supportsReasoning: false,
                 reasoningEfforts: [], nativeWebSearchMode: "disabled",
             },
             {
                 id: "vis-b", modelId: "vis-b", displayName: "VisB", providerId: "prov-personal",
                 enabled: true, visibleToUsers: true, isDefault: false, supportsStreaming: true,
+                fields: { chat: { value: true, source: "provider", version: "1", updatedAt: 1 } },
                 supportsText: true, supportsVision: true, supportsTools: false, supportsReasoning: false,
                 reasoningEfforts: [], nativeWebSearchMode: "disabled",
             },
             {
                 id: "shared-c", modelId: "shared-c", displayName: "SharedC", providerId: "prov-shared",
                 enabled: true, visibleToUsers: true, isDefault: false, supportsStreaming: true,
+                fields: { chat: { value: true, source: "provider", version: "1", updatedAt: 1 } },
                 supportsText: true, supportsVision: true, supportsTools: true, supportsReasoning: false,
                 reasoningEfforts: [], nativeWebSearchMode: "disabled",
             },
@@ -1275,4 +1279,18 @@ test("视觉请求提交期间输入框清空不改投，提交结束才重新�
         expect(f.session.model?.id).toBe("special");
         await actFlush(async () => { accepted.resolve(true); await sent; });
         expect(f.session.model?.id).toBe("model");
+    }));
+
+test("已保存对话默认指向不可自动选用的模型时提示重选，不改投其他模型", () =>
+    withMounted(async ({ render }) => {
+        const f = fixture();
+        Object.assign(f.models[0], {
+            capabilityStates: {
+                chat: { declared: true, effective: true, automatic: false, status: "unverified", availability: "tentative" },
+            },
+        });
+        await render(<f.Editor />);
+        expect(f.session.model?.id).toBe("model");
+        expect(f.session.guard).toBe("请选择可用的对话模型。");
+        expect(f.session.delivery.disabled).toBe(true);
     }));

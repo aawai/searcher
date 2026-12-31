@@ -12,6 +12,7 @@ import {
     aiPurposeDefaults,
 } from "../../db/ai-capability-schema.ts";
 import {
+    eligibleChat,
     preferredChatModel,
     purposes,
     requiresChat,
@@ -20,6 +21,7 @@ import {
 } from "@shared/ai/capability.ts";
 import {
     attachCapabilities,
+    chatVerificationId,
     configurationId,
     type CheckRow, type ModelRow,
     type ProviderRow,
@@ -37,6 +39,7 @@ import {
     applyNativeWebSearchOverride,
     applyVisionOverride,
     capacityFields,
+    connectionDenies,
     parseModelMetadata,
     populateModelDtoCapabilitiesFromMetadata,
     resolveNativeWebSearchModeFromMetadata,
@@ -63,8 +66,8 @@ import type {
 import { needsSharedApproval, requireStage } from "./rollout.ts";
 import { normalizeBaseUrl } from "./client.ts";
 import { digest } from "./task-state.ts";
-import { pickRecommendedDefaultModel, suggestsImageGeneration } from "./provider-catalog-rules.ts";
-import { chatSuggestion, resolveKnownModelProfile } from "./chat-presets.ts";
+import { mergeConnectionEvidence, pickRecommendedDefaultModel, suggestsImageGeneration } from "./provider-catalog-rules.ts";
+import { chatSuggestion } from "./chat-presets.ts";
 import { manualCatalog, modelChoices, normalizeManualSelection, providerConnection, ProviderSetups, validateAuth } from "./provider-setup.ts";
 import { AiServiceError } from "./errors.ts";
 
@@ -81,31 +84,38 @@ export function chatRoute(db: DatabaseSync, user: string, space: string | null |
     }
     const configured = preferredChatModel(preferred, local, personal);
     if (configured !== undefined) return "configured:" + configured;
-    // Mirror #select's ranking and eligibility, not catalog edit timestamps. A failed
-    // chat check stops excluding its model when its configuration binding expires.
-    const row = db.prepare(`SELECT json_group_array(json_array(
-            m.id, m.is_default, p.owner_user_id IS ?, p.scope='system',
+    // Mirror #select's priority, but bind the guard only to the winning recipient.
+    // A pending reselection takes precedence over every eligible candidate.
+    const candidates = db.prepare(`SELECT m.id AS modelPk, m.model_id AS modelId, m.is_default AS star,
+            m.metadata_json AS metadata, p.id, p.owner_user_id AS ownerUserId, p.scope,
+            p.base_url AS baseUrl, p.encrypted_api_key AS encryptedApiKey, p.protocol, p.auth_mode AS authMode,
+            c.configuration_id AS binding, c.reason,
             CASE WHEN json_valid(m.metadata_json) THEN
-                (json_extract(m.metadata_json,'$.withdrawn.isDefault')=1 AND json_extract(m.metadata_json,'$.withdrawn.visibleToUsers')=1) OR
-                (m.visible_to_users=1 AND json_extract(m.metadata_json,'$.pendingChatReselection')=1) END,
-            CASE WHEN m.is_default=0 AND json_valid(m.metadata_json) THEN
-                json_extract(m.metadata_json,'$.deprecated') IS 1 OR (
-                    json_extract(m.metadata_json,'$.capabilities.overrides.chat') IS NOT 1 AND
-                    json_type(m.metadata_json,'$.fields') IS 'object' AND
-                    coalesce(json_extract(m.metadata_json,'$.fields.chat.source'),'') NOT IN ('provider','home','preset'))
-                ELSE 0 END,
-            CASE WHEN c.reason IS NOT NULL AND c.reason<>'' THEN
-                json_array(c.configuration_id,p.id,p.base_url,p.encrypted_api_key,p.protocol,p.auth_mode,m.model_id) END)
-            ORDER BY m.rowid) AS candidates
+                (json_extract(m.metadata_json,'$.withdrawn.isDefault') IS 1 AND json_extract(m.metadata_json,'$.withdrawn.visibleToUsers') IS 1) OR
+                (m.visible_to_users=1 AND json_extract(m.metadata_json,'$.pendingChatReselection') IS 1)
+                ELSE 0 END AS pending
         FROM ai_models m JOIN ai_providers p ON p.id=m.provider_id
         LEFT JOIN ai_capability_checks c ON c.model_pk=m.id AND c.purpose='chat'
         WHERE p.enabled=1 AND (p.scope='system' OR p.owner_user_id=?) AND (
-            (m.enabled=1 AND m.visible_to_users=1 AND m.supports_text=1 AND m.supports_streaming=1)
-            OR CASE WHEN json_valid(m.metadata_json) THEN
-                (json_extract(m.metadata_json,'$.withdrawn.isDefault')=1 AND json_extract(m.metadata_json,'$.withdrawn.visibleToUsers')=1) OR
-                (m.visible_to_users=1 AND json_extract(m.metadata_json,'$.pendingChatReselection')=1) END)
-        `).get(user, user)!;
-    return digest(row.candidates);
+            (m.enabled=1 AND m.visible_to_users=1 AND m.supports_text=1 AND m.supports_streaming=1) OR pending)
+        ORDER BY pending DESC, m.is_default DESC, (p.owner_user_id IS ?) DESC, m.rowid`);
+    for (const row of candidates.iterate(user, user)) {
+        if (row.pending) return "reselect";
+        const meta = parseModelMetadata(row.metadata as string | null);
+        if (meta.withdrawn || connectionDenies(meta, "chat") || connectionDenies(meta, "streaming") ||
+            (meta.deprecated && !row.star)) continue;
+        const identity = chatVerificationId({
+            id: String(row.id), ownerUserId: row.ownerUserId as string | null, scope: row.scope as ProviderScope,
+            baseUrl: String(row.baseUrl), encryptedApiKey: String(row.encryptedApiKey),
+            protocol: row.protocol as ProviderProtocol, authMode: row.authMode as AuthMode,
+        }, { id: String(row.modelPk), modelId: String(row.modelId) });
+        if (row.binding === identity) {
+            if (row.reason) continue;
+        } else if (!eligibleChat({ chat: true, streaming: true, unverified: meta.legacyUnverified,
+            source: meta.manualFields?.chat?.source ?? meta.fields?.chat?.source })) continue;
+        return identity;
+    }
+    return "unavailable";
 }
 
 function parseRawMetadata(
@@ -239,13 +249,11 @@ export class AiProviderService {
                     (metadata.suggestedImageGeneration === true ||
                         (!metadata.catalogSource && suggestsImageGeneration(r.modelId))),
                 supportsImageGeneration:
-                    overrides?.imageGeneration ??
-                    metadata.capabilities?.discovered?.imageGeneration ??
-                    false,
+                    !connectionDenies(metadata, "imageGeneration") &&
+                    (overrides?.imageGeneration ?? metadata.capabilities?.discovered?.imageGeneration ?? false),
                 supportsImageEditing:
-                    overrides?.imageEditing ??
-                    metadata.capabilities?.discovered?.imageEditing ??
-                    false,
+                    !connectionDenies(metadata, "imageEditing") &&
+                    (overrides?.imageEditing ?? metadata.capabilities?.discovered?.imageEditing ?? false),
                 imageProtocol: overrides?.imageProtocol ?? metadata.capabilities?.discovered?.imageProtocol ?? (provider.protocol === "gemini" ? "gemini" : "openai"),
                 id: r.id,
                 providerId: r.providerId,
@@ -255,10 +263,10 @@ export class AiProviderService {
                 visibleToUsers: r.visibleToUsers,
                 isDefault: r.isDefault,
                 providerEnabled: provider.enabled,
-                supportsText: r.supportsText,
-                supportsVision: r.supportsVision,
-                supportsTools: r.supportsTools,
-                supportsStreaming: r.supportsStreaming,
+                supportsText: !connectionDenies(metadata, "chat") && r.supportsText,
+                supportsVision: !connectionDenies(metadata, "vision") && r.supportsVision,
+                supportsTools: !connectionDenies(metadata, "tools") && r.supportsTools,
+                supportsStreaming: !connectionDenies(metadata, "streaming") && r.supportsStreaming,
                 supportsReasoning:
                     caps.supportsReasoning &&
                     caps.reasoningCapabilitySource !== "inferred",
@@ -280,18 +288,11 @@ export class AiProviderService {
             provider,
             r,
             checks,
+            metadata.legacyUnverified,
         );
-        const chatFieldSource = metadata.fields?.chat?.source;
-        const chatStatus = dto.capabilityStates?.chat.status;
-        const verified = chatStatus === "passed" ||
-            (chatStatus !== "failed" && chatStatus !== "expired" && metadata.catalogSource !== "manual" &&
-                (chatFieldSource === "provider" ||
-                    chatFieldSource === "home" ||
-                    chatFieldSource === "preset" ||
-                    Boolean(resolveKnownModelProfile(r.modelId))));
         return {
             ...dto,
-            capabilityConfidence: verified ? "verified" : "tentative",
+            capabilityConfidence: dto.capabilityStates?.chat.status === "passed" ? "verified" : "tentative",
         };
     }
 
@@ -340,44 +341,19 @@ export class AiProviderService {
         return current;
     }
 
-    // Pin only a successful supplement to this endpoint. Legacy union catalogs did not record provenance.
-    async #catalogMode(provider: ProviderRow): Promise<DiscoveryMode> {
-        const mode = (provider.discoveryMode as DiscoveryMode) ?? "auto";
-        if (mode !== "auto") return mode;
-        const previous = await this.#store.read((db) => db
-            .select({ id: aiModels.id })
-            .from(aiModels)
-            .where(and(
-                eq(aiModels.providerId, provider.id),
-                sql`CASE WHEN json_valid(${aiModels.metadataJson}) THEN
-                    json_extract(${aiModels.metadataJson}, '$.discoveryMode') = 'cliproxyapi'
-                    AND json_extract(${aiModels.metadataJson}, '$.catalogSource') <> 'manual'
-                    AND json_extract(${aiModels.metadataJson}, '$.withdrawn') IS NULL END`,
-            ))
-            .limit(1)
-            .all());
-        return previous.length ? "cliproxyapi" : "auto";
-    }
-
     async #discoverModels(
         baseUrl: string,
         apiKey: string,
-        discoveryMode: DiscoveryMode,
         connection: { protocol: ProviderProtocol; authMode: AuthMode },
-        previous?: ProviderRow,
     ): Promise<ProviderCatalog> {
         let discovered: ProviderCatalog;
         try {
-            if (previous && discoveryMode === "auto" &&
-                (previous.discoveryMode ?? "auto") === "auto" &&
-                baseUrl === previous.baseUrl)
-                discoveryMode = await this.#catalogMode(previous);
             // This is already the dispatch root. Pass the complete directory URL
             // so a tenant segment named "models" isn't consumed as a suffix.
             const directory = connection.protocol === "ollama" ? baseUrl : `${baseUrl}/models`;
             discovered = await discoverProviderCatalog(directory, apiKey, {
                 fetchFn: this.#fetchFn,
-                discoveryMode, protocol: connection.protocol, authMode: connection.authMode,
+                protocol: connection.protocol, authMode: connection.authMode,
             });
         } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : String(err);
@@ -423,7 +399,7 @@ export class AiProviderService {
     ) {
         const expired = checks.filter(
             (c) =>
-                c.configurationId &&
+                !c.reason && c.configurationId &&
                 configurationId(provider, updated, c.purpose) !==
                     c.configurationId,
         );
@@ -448,7 +424,8 @@ export class AiProviderService {
         provider: ProviderRow,
         catalog: ProviderCatalog,
         now: number,
-        options?: { userId: string; input: ProviderSelection; defaults?: PurposeDefaults; selected?: Set<string>; rows?: ModelRow[] },
+        options?: { userId: string; input: ProviderSelection; defaults?: PurposeDefaults; selected?: Set<string>; rows?: ModelRow[]; observedAt?: number },
+        connectionChange: "same" | "key" | "transport" = "same",
     ) {
         const providerId = provider.id;
         const rows = options?.rows ?? (options ? [] : await db.select().from(aiModels).where(eq(aiModels.providerId, providerId)).all());
@@ -457,7 +434,7 @@ export class AiProviderService {
         if (!options && !rows.length) return false;
         const manual = !!options?.input.manualModels;
         // Connection edits and legacy refreshes share the transaction with model writes
-        // and check expiry. Reject the entire operation on any unreviewed dispatch change.
+        // and check expiry. Only reviewed writes may increase dispatch eligibility.
         const unreviewed = !options || (options.rows && !manual && !options.selected);
         const requirePreview = () => {
             throw new AiServiceError(`模型目录变化需确认，请先检查模型更新并应用；如需更换连接，请另行添加服务商（POST /api/ai/providers/${providerId}/preview）`, 409);
@@ -482,16 +459,9 @@ export class AiProviderService {
                     continue;
                 }
             }
-            const patch = planModel(provider.protocol, model, catalog, now, existing, changes?.get(model.id), manual, model === defaultModel, provider.scope !== "system");
-            if (unreviewed && patch) {
-                // Changing only how the directory was obtained does not change its contents.
-                const previous = parseModelMetadata(existing?.metadataJson);
-                const next = parseModelMetadata(patch.metadataJson);
-                previous.discoveryMode = next.discoveryMode;
-                if (!existing || !isDeepStrictEqual(previous, next) ||
-                    Object.entries(patch).some(([key, value]) => key !== "metadataJson" && existing[key as keyof ModelRow] !== value))
-                    requirePreview();
-            }
+            if (unreviewed && !existing) requirePreview();
+            const patch = planModel(provider.protocol, model, catalog, now, existing, changes?.get(model.id), manual,
+                model === defaultModel, provider.scope !== "system", !unreviewed, connectionChange, options?.observedAt);
             const id = existing?.id ?? crypto.randomUUID();
             const row = { ...existing, ...patch, id, providerId, modelId: model.id, updatedAt: now } as ModelRow;
             const previousChecks = checks?.get(id) ?? [];
@@ -539,7 +509,11 @@ export class AiProviderService {
     async #providerState(db: ProviderDb, provider: ProviderRow) {
         const rows = await db.select().from(aiModels).where(eq(aiModels.providerId, provider.id)).orderBy(aiModels.id).all();
         const rates = await db.select().from(aiModelRates).where(eq(aiModelRates.providerId, provider.id)).orderBy(aiModelRates.modelId).all();
-        return { rows, rates, revision: digest([provider, rows, rates]) };
+        const checks = await db.select({ check: aiCapabilityChecks }).from(aiCapabilityChecks)
+            .innerJoin(aiModels, eq(aiModels.id, aiCapabilityChecks.modelPk))
+            .where(eq(aiModels.providerId, provider.id))
+            .orderBy(aiCapabilityChecks.modelPk, aiCapabilityChecks.purpose).all();
+        return { rows, rates, revision: digest([provider, rows, rates, checks]) };
     }
 
     async #reviewedProvider(db: ProviderDb, userId: string, providerId: string, expectedUpdatedAt: number, isAdmin: boolean) {
@@ -557,7 +531,7 @@ export class AiProviderService {
             return { previous, before: revision, defaults: await this.#defaults(db, userId) };
         });
         const key = await readProviderKey(previous, this.#encryptionKey);
-        const catalog = await this.#discoverModels(previous.baseUrl, key, await this.#catalogMode(previous), previous, previous);
+        const catalog = await this.#discoverModels(previous.baseUrl, key, previous);
         return this.#store.read(async db => {
             requireStage(userId, "models", "write");
             const provider = await this.#requireUnchangedProvider(db, providerId, previous.updatedAt);
@@ -595,7 +569,7 @@ export class AiProviderService {
             if (!isDeepStrictEqual(snapshot.defaults, await this.#readDefaults(db, userId)))
                 throw new AiServiceError("默认模型已更改，请重新检查模型更新", 409);
             const changed = await this.#syncDiscoveredModels(db, current, snapshot.catalog, this.#now(), {
-                userId, input, rows: state.rows, selected, defaults: snapshot.defaults,
+                userId, input, rows: state.rows, selected, defaults: snapshot.defaults, observedAt: snapshot.observedAt,
             });
             if (changed) await this.#audit(db, userId, "ai.provider.refresh", providerId);
             return this.#toProviderDto(current);
@@ -606,7 +580,7 @@ export class AiProviderService {
         requireStage(userId, "models", "write");
         const provider = await this.#store.read(db => this.#reviewedProvider(db, userId, providerId, input.expectedUpdatedAt, isAdmin));
         input = normalizeManualSelection(input, provider.protocol);
-        const catalog = manualCatalog(input.manualModels);
+        const catalog = manualCatalog(input.manualModels, provider);
         return this.#setups.apply(userId, provider, { ...input, requestKey: input.requestKey ?? crypto.randomUUID() }, this.#now(), () =>
             this.#writeConfiguration(async db => {
                 requireStage(userId, "models", "write");
@@ -677,7 +651,7 @@ export class AiProviderService {
             defaults: await this.#defaults(db, userId),
             revision: await this.#connectionRevision(db, userId, connection.scope, connection.baseUrl),
         }));
-        const catalog = await this.#discoverModels(connection.baseUrl, connection.apiKey, connection.discoveryMode, connection);
+        const catalog = await this.#discoverModels(connection.baseUrl, connection.apiKey, connection);
         const preview = this.#setups.preview(userId, connection, catalog, defaults, revision, this.#now());
         preview.imageDefaults = imageDefaultsRevision(userId, defaults);
         return preview;
@@ -694,8 +668,8 @@ export class AiProviderService {
         const customized = input.changes || input.manualModels || input.generationDefault || input.editingDefault;
         if (customized) requireStage(userId, "models", "write");
         return this.#setups.apply(userId, connection, input, this.#now(), async (snapshot) => {
-            const catalog = input.manualModels ? manualCatalog(input.manualModels) :
-                snapshot?.catalog ?? await this.#discoverModels(fields.baseUrl, apiKey, fields.discoveryMode, fields);
+            const catalog = input.manualModels ? manualCatalog(input.manualModels, fields) :
+                snapshot?.catalog ?? await this.#discoverModels(fields.baseUrl, apiKey, fields);
             if (!input.manualModels && catalog.models.length === 0) {
                 throw new AiServiceError("未获取到可用模型，可直接填写模型 ID", 422);
             }
@@ -717,7 +691,7 @@ export class AiProviderService {
                     if (snapshot) requireReviewedImageDefaults(userId, input, snapshot.defaults);
                 }
                 await db.insert(aiProviders).values(row).run();
-                await this.#syncDiscoveredModels(db, row, catalog, now, { userId, input, defaults: snapshot?.defaults });
+                await this.#syncDiscoveredModels(db, row, catalog, now, { userId, input, defaults: snapshot?.defaults, observedAt: snapshot?.observedAt });
                 await this.#audit(db, userId, "ai.provider.create", row.id);
                 return this.#toProviderDto(row, maskApiKey(apiKey));
             });
@@ -769,13 +743,13 @@ export class AiProviderService {
             "auto";
         let encryptedApiKey = authMode === "none" ? "" : existing.encryptedApiKey;
         let discovered: ProviderCatalog | undefined;
-        const reconnect = input.apiKey !== undefined || changedTransport || discoveryMode !== existing.discoveryMode;
+        const reconnect = input.apiKey !== undefined || changedTransport;
         if (reconnect || (input.enabled === true && !existing.enabled)) {
             const effectiveKey = authMode === "none" ? "" : input.apiKey?.trim() ??
                 await readProviderKey(existing, this.#encryptionKey);
             validateAuth(baseUrl, protocol, authMode, effectiveKey);
             if (reconnect && !existing.manualOnly)
-                discovered = await this.#discoverModels(baseUrl, effectiveKey, discoveryMode, { protocol, authMode }, existing);
+                discovered = await this.#discoverModels(baseUrl, effectiveKey, { protocol, authMode });
             if (authMode === "key" && input.apiKey !== undefined)
                 encryptedApiKey = await encryptApiKey(effectiveKey, this.#encryptionKey);
         }
@@ -808,15 +782,13 @@ export class AiProviderService {
             if (discovered) {
                 if (!discovered.complete)
                     throw new AiServiceError("主目录不完整，请稍后重试更换服务商配置", 503);
-                // A supplemental outage must not prevent rotating the key for the same endpoint.
-                if (discovered.extendedComplete === false &&
-                    (changedTransport || discoveryMode !== current.discoveryMode))
-                    throw new AiServiceError("扩展目录暂不可用，请稍后重试或关闭扩展", 503);
                 await this.#syncDiscoveredModels(
                     db,
                     { ...current, baseUrl, encryptedApiKey, protocol, authMode, scope: nextScope },
                     discovered,
                     now,
+                    undefined,
+                    changedTransport ? "transport" : encryptedApiKey === current.encryptedApiKey ? "same" : "key",
                 );
             }
             const name = input.name?.trim() ?? current.name;
@@ -924,7 +896,7 @@ export class AiProviderService {
         if (existing.manualOnly) return this.listModels(userId, providerId, isAdmin);
         const before = await this.#store.read(async db => (await this.#providerState(db, existing)).revision);
         const apiKey = await readProviderKey(existing, this.#encryptionKey);
-        const discovered = await this.#discoverModels(existing.baseUrl, apiKey, await this.#catalogMode(existing), existing, existing);
+        const discovered = await this.#discoverModels(existing.baseUrl, apiKey, existing);
         await this.#writeConfiguration(async (db) => {
             const current = await this.#requireUnchangedProvider(
                 db,
@@ -1045,13 +1017,15 @@ export class AiProviderService {
             const catalog = await this.#discoverModels(
                 provider.baseUrl,
                 await readProviderKey(provider, this.#encryptionKey),
-                await this.#catalogMode(provider), provider, provider,
+                provider,
             );
             const current = catalog.models.find((item) => item.id === model.modelId);
-            if (!catalog.complete || catalog.extendedComplete === false || !current)
+            if (!catalog.complete || !current)
                 throw new AiServiceError("未能获取完整模型配置，请稍后重试", 503);
-            supportsStreaming = current.supportsStreaming;
-            metadataJson = JSON.stringify(catalogMetadata(current, meta, !!catalog.extended, this.#now()));
+            const now = this.#now();
+            const merged = mergeConnectionEvidence(current, meta, now, model);
+            supportsStreaming = merged.supportsStreaming;
+            metadataJson = JSON.stringify(catalogMetadata(merged, meta, now));
         }
         return { metadataJson, supportsStreaming, configuration: digest([provider, model]) };
     }
@@ -1148,11 +1122,22 @@ export class AiProviderService {
         validateChoice(provider.protocol, {
             imageGeneration: input.supportsImageGeneration, imageEditing: input.supportsImageEditing, imageProtocol: input.imageProtocol,
         });
+        if (
+            (input.supportsText === true && connectionDenies(initial, "chat")) ||
+            (input.supportsTools === true && connectionDenies(initial, "tools")) ||
+            (input.supportsVision === true && connectionDenies(initial, "vision")) ||
+            (input.supportsImageGeneration === true && connectionDenies(initial, "imageGeneration")) ||
+            (input.supportsImageEditing === true && connectionDenies(initial, "imageEditing")) ||
+            (input.reasoningOverride?.enabled === true && connectionDenies(initial, "reasoning")) ||
+            (input.nativeWebSearchMode && input.nativeWebSearchMode !== "disabled" && connectionDenies(initial, "nativeWebSearch"))
+        ) {
+            throw new AiServiceError("当前连接声明不支持该能力，无法手动开启", 400);
+        }
         const found = reset ? initial.capabilities?.discovered : undefined;
         const retained = initial.capabilities?.overrides;
-        const supportsText = input.supportsText ?? retained?.chat ?? found?.chat ?? model.supportsText;
-        const supportsTools = input.supportsTools ?? retained?.tools ?? found?.tools ?? model.supportsTools;
-        const supportsVision = input.supportsVision ?? retained?.vision ?? found?.vision ?? model.supportsVision;
+        const supportsText = !connectionDenies(initial, "chat") && (input.supportsText ?? retained?.chat ?? found?.chat ?? model.supportsText);
+        const supportsTools = !connectionDenies(initial, "tools") && (input.supportsTools ?? retained?.tools ?? found?.tools ?? model.supportsTools);
+        const supportsVision = !connectionDenies(initial, "vision") && (input.supportsVision ?? retained?.vision ?? found?.vision ?? model.supportsVision);
         const nextEnabled = input.enabled ?? (input.convertToManual && withdrawn ? withdrawn.enabled : model.enabled);
         const nextVisibleToUsers =
             input.visibleToUsers !== undefined
@@ -1160,7 +1145,7 @@ export class AiProviderService {
                 : provider.scope === "user" && input.enabled !== undefined
                   ? nextEnabled
                   : input.convertToManual && withdrawn ? withdrawn.visibleToUsers : model.visibleToUsers;
-        const supportsStreaming = reset?.supportsStreaming ?? model.supportsStreaming;
+        const supportsStreaming = !connectionDenies(initial, "streaming") && (reset?.supportsStreaming ?? model.supportsStreaming);
         const isUsable =
             nextEnabled &&
             nextVisibleToUsers &&
@@ -1306,7 +1291,7 @@ export class AiProviderService {
             .all();
         await this.#expireChecks(db, provider, updated, checks);
         const dto = this.#toModelDto(updated, provider, checks);
-        if (input.isDefault && !dto.capabilityStates!.chat.effective)
+        if (input.isDefault && !dto.capabilityStates!.chat.automatic)
             throw new AiServiceError("只能将可用于流式对话的模型设为默认", 400);
         return dto;
     }
@@ -1450,7 +1435,7 @@ export class AiProviderService {
                     )
                     .run();
             } else {
-                await this.#select(db, userId, purpose, { modelPk });
+                await this.#select(db, userId, purpose, { modelPk, requireAutomatic: true });
                 await this.#saveDefault(db, userId, purpose, modelPk, spaceId);
             }
         });
@@ -1470,18 +1455,22 @@ export class AiProviderService {
             required?: ModelPurpose[];
             preferred?: ModelPurpose[];
             probe?: boolean;
+            requireAutomatic?: boolean;
         },
     ) {
         const { spaceId, providerId, modelId, required = [] } = options;
         const space = spaceId
             ? await this.#defaults(db, userId, spaceId)
             : undefined;
+        const personal = !options.modelPk && !providerId && !modelId
+            ? await this.#defaults(db, userId)
+            : undefined;
         const modelPk =
             options.modelPk ??
             (!providerId && !modelId
                 ? purpose === "chat"
-                    ? preferredChatModel(options.preferred ?? required, space, await this.#defaults(db, userId))
-                    : (space?.[purpose] ?? (await this.#defaults(db, userId))[purpose])
+                    ? preferredChatModel(options.preferred ?? required, space, personal)
+                    : (space?.[purpose] ?? personal?.[purpose])
                 : undefined);
         const autoImage =
             !modelId &&
@@ -1537,7 +1526,7 @@ export class AiProviderService {
             candidates = candidates
                 .filter(({ model, provider }) => {
                     const checks = checksByModel.get(model.id) ?? [];
-                    return this.#toModelDto(model, provider, checks).capabilityStates![purpose].effective;
+                    return this.#toModelDto(model, provider, checks).capabilityStates![purpose].automatic;
                 })
                 .sort((a, b) => a.model.modelId.localeCompare(b.model.modelId));
             if (!candidates.length) {
@@ -1549,22 +1538,10 @@ export class AiProviderService {
                 );
             }
         } else if (checksByModel) {
-            const effective = candidates.filter(({ model, provider }) => {
+            candidates = candidates.filter(({ model, provider }) => {
                 const checks = checksByModel.get(model.id) ?? [];
-                return this.#toModelDto(model, provider, checks).capabilityStates!.chat.effective;
+                return this.#toModelDto(model, provider, checks).capabilityStates!.chat.automatic;
             });
-            const preferredCandidates = effective.filter(({ model }) => {
-                const metadata = parseModelMetadata(model.metadataJson);
-                return model.isDefault || (!metadata.deprecated && (
-                    metadata.capabilities?.overrides?.chat === true ||
-                    !metadata.fields ||
-                    ["provider", "home", "preset"].includes(metadata.fields.chat?.source)
-                ));
-            });
-            // P0-04: fall back to tentative (unknown private ID) text models when no verified candidate exists.
-            candidates = preferredCandidates.length
-                ? preferredCandidates
-                : effective.filter(({ model }) => !parseModelMetadata(model.metadataJson).deprecated);
         }
         if (automatic && purpose === "chat" && await this.#withdrawnDefault(db, userId, providerId))
             throw new AiServiceError("默认对话模型已下架，请重新选择模型", 404);
@@ -1598,14 +1575,32 @@ export class AiProviderService {
             keys.push("chat");
         for (const key of keys) {
             const state = dto.capabilityStates![key];
-            if (
-                !state.effective &&
-                !(options.probe && key === purpose && state.declared && state.status === "failed")
-            )
+            if (options.probe && key === purpose ? !state.canProbe : !state.effective)
                 throw new AiServiceError(
                     state.reason ?? "所选模型不支持本次用途，请重新选择",
                     400,
                 );
+        }
+        const fromDefault = !options.modelPk && !providerId && !modelId && modelPk !== undefined;
+        if (!options.probe && (options.requireAutomatic || fromDefault)) {
+            if (!dto.capabilityStates![purpose].automatic) {
+                throw new AiServiceError(
+                    purpose === "chat" ? "所选默认模型不可用于自动对话，请重新选择" : "所选默认模型不可用于该用途，请重新选择",
+                    400,
+                );
+            }
+            if (requiresChat(purpose) && !dto.capabilityStates!.chat.automatic) {
+                throw new AiServiceError("所选默认模型不可用于自动对话，请重新选择", 400);
+            }
+            if (purpose === "chat" && fromDefault) {
+                for (const key of options.preferred ?? required) {
+                    const chosen = space?.[key] ?? personal?.[key];
+                    const state = dto.capabilityStates![key];
+                    if (chosen === modelPk && !state.automatic && !(key === "nativeWebSearch" && !state.effective)) {
+                        throw new AiServiceError("所选默认模型不可用于该用途，请重新选择", 400);
+                    }
+                }
+            }
         }
         return {
             model,

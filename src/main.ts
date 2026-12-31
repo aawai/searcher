@@ -118,7 +118,7 @@ if (import.meta.main) {
     let server: RunningHttpServer | undefined;
     let ai: AiService | undefined;
     let pasteTimer: NodeJS.Timeout | undefined;
-    let priceTimer: NodeJS.Timeout | undefined;
+    let catalogTimer: NodeJS.Timeout | undefined;
     let cleanup: Promise<void> | undefined;
     try {
         const documentAssets = DocumentAssetStore.forDatabase(
@@ -189,8 +189,8 @@ if (import.meta.main) {
         server = await startHttpServer(app.fetch, { port });
         logger.info({ port }, "Searcher started");
         void referencePrices.refresh(dbPath);
-        priceTimer = setInterval(() => void referencePrices.refresh(dbPath), 3_600_000);
-        priceTimer.unref();
+        catalogTimer = setInterval(() => void referencePrices.refresh(dbPath), 3_600_000);
+        catalogTimer.unref();
         pasteTimer = setInterval(() => {
             cleanup ??= expirePasteAssets(store, documentAssets)
                 .catch(() => logger.warn("Document paste cleanup deferred"))
@@ -210,7 +210,7 @@ if (import.meta.main) {
         stopping ??= (async () => {
             try {
                 clearInterval(pasteTimer);
-                clearInterval(priceTimer);
+                clearInterval(catalogTimer);
                 await cleanup;
                 await server?.shutdown();
                 await ai?.stopTemporaryCleanup();
