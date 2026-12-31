@@ -1170,7 +1170,7 @@ packages:
     resolution: {integrity: sha512-f357wwHwSCYFjvAulpImH8ijkQoUws+afTIal4/gDbrtJeXhXTBG278cBMT9wejDb7Gy0aqaL8t3YV/Sx7vU8Q==, tarball: https://npm.jsr.io/~/11/@jsr/std__net/1.0.7.tgz}
 
   '@jsr/std__path@1.1.6':
-    resolution: {integrity: sha512-H1Cmg6z8jFyIsQbVV+vZB4eOx4k6Qg8lyUM6l7nZysj5MZumg89kb0M1bsPBTGQis3fw6mJFkJELo5+AK6oCFA==, tarball: https://npm.jsr.io/~/11/@jsr/std__path/1.1.6.tgz}
+    resolution: {integrity: sha512-pV8Hs8dYZOJL3QhcivOkMn61pPuN0+1nRFDtjhTGOq7e2z325xAWeUlSWVJW40HhN30iibhGGQ3WgC9VHkkxjg==, tarball: https://npm.jsr.io/@jsr/std__path/-/std__path-1.1.6.tgz}
 
   '@jsr/std__streams@1.2.0':
     resolution: {integrity: sha512-cQnU2wdP12rYRy+gGAiFarEK9YmWjVwnFMiOGIe0wMKmRLY68INH9hB/mqjKdPX/ruUhNYB70x5YRPLzUYIrbg==, tarball: https://npm.jsr.io/~/11/@jsr/std__streams/1.2.0.tgz}
