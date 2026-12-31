@@ -97,12 +97,19 @@ async function windowState(page: Page) {
     return page.evaluate(() => {
         const frame = document.querySelector('[data-window-id="ai"]');
         const active = document.activeElement;
+        const rail = frame?.querySelector<HTMLElement>("[data-ask-history-panel]");
         const submit = frame?.querySelector('[data-ask-action="image-submit"]');
         const box = submit?.getBoundingClientRect();
         return {
             timeMs: performance.now(),
             frame: frame?.getBoundingClientRect().toJSON(),
             fullscreen: !!frame?.querySelector("[data-window-fullscreen]"),
+            historyPanel: rail && {
+                inert: rail.inert,
+                x: rail.getBoundingClientRect().x,
+                visibility: getComputedStyle(rail).visibility,
+                durations: rail.getAnimations().map(animation => animation.effect?.getComputedTiming().duration),
+            },
             sidebar: frame?.querySelector('[data-ask-action="history"]')?.getAttribute("aria-expanded"),
             focus: active?.getAttribute("data-ask-action") ??
                 active?.getAttribute("data-window-action") ??
@@ -160,6 +167,10 @@ test.skipIf(!process.env.E2E_EVIDENCE_DIR).each([
         if (step.startsWith("creation") || step === "model-escape") {
             assert(settled.imageSubmit?.centerHit && !settled.imageSubmit.disabled, step + JSON.stringify(settled));
         }
+        if (step === "sidebar-closed") {
+            assert(settled.historyPanel?.inert);
+            assertEquals(settled.historyPanel.visibility, "hidden");
+        }
         if (step === "model-escape") assertEquals(settled.focus, "image-model");
         if (step === "escape-1") {
             assert(settled.fullscreen);
@@ -195,6 +206,24 @@ test.skipIf(!process.env.E2E_EVIDENCE_DIR).each([
     await capture("sidebar-closed");
     await history.click();
     await capture("sidebar-open");
+    // Reverse the transition from the keyboard without waiting for it to finish.
+    await history.focus();
+    await page.keyboard.press("Enter");
+    const closing = await windowState(page);
+    assertEquals(closing.sidebar, "false");
+    assert(closing.historyPanel?.inert);
+    if (reducedMotion === "reduce") assertEquals(closing.historyPanel.durations.length, 0);
+    else assert(closing.historyPanel.durations.some(ms => Number(ms) > 0));
+    await page.keyboard.press("Enter");
+    const reopened = await windowState(page);
+    assertEquals(reopened.sidebar, "true");
+    await settlePresentation(page);
+    const settled = await windowState(page);
+    assertEquals(settled.sidebar, "true");
+    assertEquals(settled.focus, "history");
+    assertEquals(settled.historyPanel?.visibility, "visible");
+    assertEquals(settled.historyPanel.inert, false);
+    records.interrupt = { closing, reopened, settled };
     await frame.locator('[data-window-action="restore"]').click();
     await frame.locator('[data-window-action="maximize"]').waitFor();
     await settlePresentation(page);

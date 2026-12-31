@@ -142,9 +142,10 @@ function StudioSurface(props: StudioProps & { workspace: ImageWorkspace }) {
         setEpoch(++catalogRevision.current);
     }
     useLayoutEffect(() => subscribeAiCapabilitiesChanged(refresh), []);
+    const overlayBlocked = revoked(preview?.taskId) || (overlay === "pick" && !maySend);
     useLayoutEffect(() => {
-        if (preview && revokedImageIds?.has(preview.taskId)) setOverlay(undefined);
-    }, [preview, revokedImageIds]);
+        if (overlayBlocked) setOverlay(undefined);
+    }, [overlayBlocked]);
     useLayoutEffect(() => {
         if (sideThread && editing) store.update({ editing: false });
         if (workspace.binding && ((!maySend && !sideThread) || !sameScope(workspace.binding.scope, scope))) store.update({ binding: undefined });
@@ -253,13 +254,14 @@ function StudioSurface(props: StudioProps & { workspace: ImageWorkspace }) {
             </Button>}
             <Button variant="ghost" data-ask-action="image-gallery" onClick={() => setOverlay("gallery")}>图库</Button>
         </div>}
-        <Dialog open={!!overlay && !revoked(preview?.taskId)} onOpenChange={open => { if (!open) setOverlay(undefined); }}>
+        <Dialog open={!!overlay && !overlayBlocked} onOpenChange={open => { if (!open) setOverlay(undefined); }}>
             <DialogContent size={gallery ? "wide" : "lg"} finalFocus={active ? prompt : undefined} scrollable className="image-studio">
-                {gallery ? <ImageGallery actions={actions} title={<DialogTitle>图库</DialogTitle>}
-                    close={<DialogClose render={<Button variant="ghost" size="icon" aria-label="关闭图库" />}>
+                {gallery ? <ImageGallery actions={actions} revokedImageIds={revokedImageIds} title={<DialogTitle>图库</DialogTitle>}
+                    close={<DialogClose render={<Button variant="ghost" size="icon" data-ask-action="close-gallery" aria-label="关闭图库" />}>
                         <ChromeIcon name="close" fallback={X} className="icon-md" aria-hidden="true" />
                     </DialogClose>}
-                    pick={overlay === "pick" && maySend ? item => {
+                    pick={overlay === "pick" ? item => {
+                        if (!maySend) return;
                         if (workspace.lost?.file) store.update({ lost: workspace.lost.pending ? { ...workspace.lost, file: false } : undefined });
                         store.modify({ file: undefined, source: item.imageId, sourceLabel: "第 " + item.position + " 张", sourceTaskId: item.taskId });
                         setOverlay(undefined);
@@ -275,7 +277,7 @@ function StudioSurface(props: StudioProps & { workspace: ImageWorkspace }) {
                 </>}
                 {overlay === "discard" && <Button variant="destructive" data-agent-confirm="丢弃图片描述、参考图和参数"
                     onClick={() => { setOverlay(undefined); close(true); }}>确认清空</Button>}
-                {preview && !revoked(preview.taskId) && <ImageDetail part={preview} actions={actions} removed={() => setOverlay(undefined)} />}
+                {preview && !revoked(preview.taskId) && <ImageDetail part={preview} actions={actions} revokedImageIds={revokedImageIds} removed={() => setOverlay(undefined)} />}
             </DialogContent>
         </Dialog>
     </>;
@@ -485,7 +487,7 @@ function ImageForm({ draft, workspace, scope, canSend, sourceAllowed, invalid, b
                                 if (event.currentTarget.files) receive(event.currentTarget.files);
                                 event.currentTarget.value = "";
                             }} /></label>
-                        <Button size="sm" disabled={locked || !!pending} onClick={() => { setChanging(false); pick(); }}>从图库选择</Button>
+                        <Button size="sm" data-ask-action="pick-gallery" disabled={locked || !!pending} onClick={() => { setChanging(false); pick(); }}>从图库选择</Button>
                         {!!versions?.length && <DropdownMenu>
                             <DropdownMenuTrigger className="button button--subtle" disabled={locked || !!pending}>空间参考图</DropdownMenuTrigger>
                             <DropdownMenuContent side="top" aria-label="空间参考图" className="image-studio-menu">

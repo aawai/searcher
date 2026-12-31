@@ -575,7 +575,7 @@ export function useConversationView({
                 focus?.image ? undefined : focus?.messageId,
                 side?.id,
             ),
-        [data?.messages, branch, focus?.messageId, side?.id],
+        [data?.messages, branch, focus?.messageId, focus?.image, side?.id],
     );
     const reviewing = !side && !!current && leaf !== active && !isStreaming;
     return {

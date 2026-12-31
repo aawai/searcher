@@ -81,7 +81,7 @@
 .image-studio :is(button:not([role="checkbox"]), a, summary) {
     cursor: pointer;
 }
-.image-studio :is(a, summary) {
+.image-studio :is(a:not(.button), summary) {
     display: inline-flex;
     align-items: center;
     text-decoration: underline;
@@ -98,7 +98,6 @@
     }
     .image-studio :is(button, a, summary) {
         --touch-target-size: var(--touch-hit-size);
-        min-height: var(--row-min-height);
     }
 }
 

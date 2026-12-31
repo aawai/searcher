@@ -21,42 +21,27 @@ export function ImagePreviewDialog({
     onOpenChange,
     images,
     initialIndex = 0,
+    finalFocus,
 }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     images: readonly ImagePreviewItem[];
     initialIndex?: number;
+    finalFocus?: React.RefObject<HTMLElement | null>;
 }) {
-    const [currentIndex, setCurrentIndex] = useState(0);
-    const [loadError, setLoadError] = useState(false);
-
+    const [index, setCurrentIndex] = useState<number>();
+    const [failed, setFailed] = useState<string>();
+    const [loaded, setLoaded] = useState<string>();
+    const currentIndex = Math.max(0, Math.min(index ?? initialIndex, images.length - 1));
+    const activeImage = images[currentIndex];
     useEffect(() => {
-        if (!open) return;
-        if (images.length === 0) {
-            onOpenChange(false);
-            return;
+        if (open && !images.length) onOpenChange(false);
+        if (!open) {
+            setCurrentIndex(undefined);
+            setLoaded(undefined);
+            setFailed(undefined);
         }
-        const clamped = Math.min(
-            Math.max(0, initialIndex),
-            images.length - 1,
-        );
-        setCurrentIndex(clamped);
-    }, [open, initialIndex, images.length, onOpenChange]);
-
-    useEffect(() => {
-        if (images.length === 0) {
-            if (open) onOpenChange(false);
-            return;
-        }
-        setCurrentIndex((prev) => Math.min(prev, images.length - 1));
-    }, [images.length, open, onOpenChange]);
-
-    const activeImage = images[currentIndex] ?? null;
-
-    useEffect(() => {
-        setLoadError(false);
-    }, [activeImage?.src, open]);
-
+    }, [open, images.length, onOpenChange]);
     const hasMultiple = images.length > 1;
 
     useEffect(() => {
@@ -64,17 +49,15 @@ export function ImagePreviewDialog({
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.key === "ArrowLeft") {
                 e.preventDefault();
-                setCurrentIndex((prev) =>
-                    (prev - 1 + images.length) % images.length
-                );
+                setCurrentIndex((currentIndex - 1 + images.length) % images.length);
             } else if (e.key === "ArrowRight") {
                 e.preventDefault();
-                setCurrentIndex((prev) => (prev + 1) % images.length);
+                setCurrentIndex((currentIndex + 1) % images.length);
             }
         };
         document.addEventListener("keydown", handleKeyDown);
         return () => document.removeEventListener("keydown", handleKeyDown);
-    }, [open, hasMultiple, images.length]);
+    }, [open, hasMultiple, images.length, currentIndex]);
 
     const handleDownload = () => {
         if (!activeImage) return;
@@ -88,17 +71,17 @@ export function ImagePreviewDialog({
 
     const handlePrev = () => {
         if (!hasMultiple) return;
-        setCurrentIndex((prev) => (prev - 1 + images.length) % images.length);
+        setCurrentIndex((currentIndex - 1 + images.length) % images.length);
     };
 
     const handleNext = () => {
         if (!hasMultiple) return;
-        setCurrentIndex((prev) => (prev + 1) % images.length);
+        setCurrentIndex((currentIndex + 1) % images.length);
     };
 
     return (
         <Dialog open={open && Boolean(activeImage)} onOpenChange={onOpenChange}>
-            <DialogContent className="ask-image-lightbox flex flex-col gap-3">
+            <DialogContent finalFocus={finalFocus} className="ask-image-lightbox flex flex-col gap-3">
                 <DialogHeader className="ask-image-lightbox__header flex min-w-0 items-center justify-between gap-3">
                     <div className="ask-image-lightbox__meta flex min-w-0 flex-1 items-center gap-2">
                         <DialogTitle
@@ -177,21 +160,27 @@ export function ImagePreviewDialog({
                         </Button>
                     )}
 
-                    {loadError || !activeImage
+                    {activeImage && failed !== activeImage.src && loaded !== activeImage.src && (
+                        <span role="status" className="absolute text-[var(--muted)]">加载原图中…</span>
+                    )}
+                    {!activeImage || failed === activeImage.src
                         ? (
                             <p
                                 role="status"
                                 className="ask-image-lightbox__error m-0 text-[length:var(--font-body-size)] text-[var(--muted)]"
                             >
                                 图片加载失败
+                                <Button variant="link" data-ask-action="retry-original" onClick={() => setFailed(undefined)}>重试</Button>
                             </p>
                         )
                         : (
                             <img
+                                key={activeImage.src}
                                 src={activeImage.src}
                                 alt={activeImage.name}
-                                className="ask-image-lightbox__img block h-auto max-h-full max-w-full rounded-[var(--radius-sm)] object-contain"
-                                onError={() => setLoadError(true)}
+                                className="ask-image-lightbox__img relative block h-auto max-h-full max-w-full rounded-[var(--radius-sm)] object-contain"
+                                onLoad={() => setLoaded(activeImage.src)}
+                                onError={() => setFailed(activeImage.src)}
                             />
                         )}
 

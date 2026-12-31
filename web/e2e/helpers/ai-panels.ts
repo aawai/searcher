@@ -24,6 +24,33 @@ export async function visibleAction(control: Locator) {
     return box;
 }
 
+export async function checkResearchFooter(page: Page, label: string) {
+    const submit = page.locator('[data-ask-action="research-submit"]');
+    const body = page.locator('[data-ask-research-scroll]');
+    const button = await visibleAction(submit);
+    const region = await body.evaluate(el => ({
+        height: el.clientHeight, content: el.scrollHeight, bottom: el.getBoundingClientRect().bottom,
+        overflow: el.scrollWidth - el.clientWidth, clip: getComputedStyle(el).overflowY,
+    }));
+    expect(region.bottom).toBeLessThanOrEqual(button.top + 1);
+    expect(region.overflow).toBeLessThanOrEqual(1);
+    expect(region.clip).toBe("auto");
+    await shot(page, label);
+    await page.locator('[data-ask-action="research-limits"]').press("Enter");
+    const minutes = body.locator('[data-ask-field="research-minutes"]');
+    await minutes.focus();
+    await minutes.scrollIntoViewIfNeeded();
+    const last = await visibleAction(minutes);
+    expect(last.top + last.height).toBeLessThanOrEqual(region.bottom + 1);
+    expect((await visibleAction(submit)).top).toBeCloseTo(button.top, 0);
+    if (page.viewportSize()!.width <= 640) {
+        expect(region.content).toBeGreaterThan(region.height);
+        expect(await body.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+        await shot(page, label + "-end");
+    }
+    return { button, region, last };
+}
+
 export const setting = (page: Page, name: string) => page.locator('[data-ai-action="' + name + '"]');
 export const modelRow = (page: Page, id: string) => page.locator('[data-ai-model-id="' + id + '"]');
 

@@ -270,7 +270,7 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
             using _hold = scopedEnv("AI_ROLLOUT", "*=read");
             await page.reload();
             await action(page, "image-gallery").click();
-            const gallery = dialog(page).locator(".image-gallery__tile");
+            const gallery = dialog(page).locator("[data-ask-gallery-image]");
             await gallery.nth(1).waitFor();
             expect(await gallery.count()).toBe(2);
             expect(await action(page, "image-create").count()).toBe(0);
@@ -598,6 +598,7 @@ test.each(["cancel", "partial", "revoke", "triple", "four"])("路径 B：逐格�
     });
     await using harness = await openE2eHarness();
     const { user, options } = await setup(harness, fake.origin, "ai_two_images");
+    if (mode === "triple") await seedReading(harness, user);
     const { page } = await harness.newPage({ ...options, viewport: { width: mode === "four" ? 320 : 390, height: 844 } });
     const model = await enableImageTarget(harness, page, user.providerId, identitySample.imageId);
     const cancelled: string[] = [];
@@ -671,10 +672,30 @@ test.each(["cancel", "partial", "revoke", "triple", "four"])("路径 B：逐格�
         expect(requests).toHaveLength(1);
         expect(await page.locator("[data-ask-image-state]").count()).toBe(count);
         await record("first", 1);
+        const reading = page.locator('[data-message-id="' + user.assistantMessageId + '"] h3').last();
+        const measured: { stage: string; top: number; bottomGap: number }[] = [];
+        async function locate(stage: string) {
+            if (mode !== "triple") return;
+            await settlePresentation(page);
+            const point = await reading.evaluate(el => {
+                const root = el.closest('[data-ask-region="messages"]')!;
+                return { top: el.getBoundingClientRect().top - root.getBoundingClientRect().top,
+                    bottomGap: root.scrollHeight - root.clientHeight - root.scrollTop };
+            });
+            expect(point.bottomGap).toBeGreaterThan(100);
+            expect(point.top).toBeGreaterThanOrEqual(-1);
+            if (measured.length) expect(Math.abs(point.top - measured[0].top), JSON.stringify({ measured, stage, point })).toBeLessThanOrEqual(2);
+            measured.push({ stage, ...point });
+        }
+        if (mode === "triple") {
+            await reading.scrollIntoViewIfNeeded();
+            await locate("before");
+        }
         first.resolve();
         await cell(1, "saved").locator("img").evaluate((img: HTMLImageElement) => img.decode());
         await cell(2, "generating").waitFor();
         await record("second", 1);
+        await locate("decoded");
         expect(requests).toHaveLength(2);
         if (!multiple) expect(requests).toMatchObject([
             { model, prompt: imageSample.items[0].prompt, size: "1536x1024" },
@@ -746,6 +767,22 @@ test.each(["cancel", "partial", "revoke", "triple", "four"])("路径 B：逐格�
                 });
                 expect(await images.evaluateAll(items => items.map(item => getComputedStyle(item).objectFit))).toEqual(Array(count).fill("contain"));
                 await record("saved", 0);
+                if (mode === "triple") {
+                    await locate("completed");
+                    const file = new URL((await images.first().getAttribute("src"))!, harness.origin);
+                    const root = file.pathname.slice(0, file.pathname.lastIndexOf("/"));
+                    const impact = await apiRequest<{ children: number; copies: number }>(page, root + "/impact");
+                    await apiRequest(page, root + "/remove", "POST", { ...impact, confirmed: true });
+                    await cell(1, "saved").waitFor({ state: "detached" });
+                    expect(await cell(2, "saved").count()).toBe(1);
+                    expect(await cell(3, "saved").count()).toBe(1);
+                    await locate("removed");
+                    await shot(page, "batch-triple-removed");
+                    await action(page, "jump-latest").click();
+                    await expect.poll(() => page.locator('[data-ask-region="messages"]').evaluate(el =>
+                        el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(3);
+                    await shot(page, "batch-triple-remaining");
+                }
             } else {
                 await cell(2, "failed").waitFor();
                 await action(page, "image-retry").waitFor();
@@ -762,7 +799,7 @@ test.each(["cancel", "partial", "revoke", "triple", "four"])("路径 B：逐格�
         expect(requests).toHaveLength(count);
         const attempts = (await receipt()).attempts.map(item => item.status);
         expect(attempts).toHaveLength(count);
-        await interactionRecord("B-" + mode, { taskId: task.taskId, attempts, records, cancelled, restricted });
+        await interactionRecord("B-" + mode, { taskId: task.taskId, attempts, records, cancelled, restricted, measured });
     } finally {
         first.resolve();
         second.resolve();

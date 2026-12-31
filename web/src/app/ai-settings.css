@@ -169,6 +169,12 @@
 .ai-provider-section {
     container: provider-group / inline-size;
 }
+.ai-provider-section .switch[data-checked] {
+    --switch-thumb: var(--accent-foreground);
+}
+[data-visual-style="vivid"] .ai-provider-section .switch[data-checked] {
+    --switch-thumb: var(--vivid-fill-ink);
+}
 .ai-provider-section .ai-provider-card {
     border: 0;
     border-radius: 0;

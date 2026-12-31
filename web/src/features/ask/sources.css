@@ -1,6 +1,6 @@
 .ask-sources {
     color: var(--foreground);
-    font-size: 0.875rem;
+    font-size: var(--font-body-size);
     line-height: 1.55;
     min-width: 0;
     overflow-wrap: anywhere;
@@ -11,7 +11,7 @@
     }
     & small {
         display: block;
-        font-size: 0.8125rem;
+        font-size: var(--font-metadata-size);
         color: var(--muted);
         font-variant-numeric: tabular-nums;
     }
@@ -23,7 +23,7 @@
     }
     & :is(select, button:not([role="checkbox"]), input, a, summary) {
         max-width: 100%;
-        min-height: 44px;
+        min-height: var(--control-height);
     }
     & :is(button, a, input, select, summary):focus-visible {
         outline: 2px solid var(--ring);
@@ -48,7 +48,7 @@
     & .source-choice {
         display: flex;
         align-items: center;
-        min-height: 44px;
+        min-height: var(--control-height);
         padding-block: 6px;
         gap: 10px;
         cursor: pointer;
@@ -110,4 +110,18 @@
 }
 .source-options:empty {
     display: none;
+}
+@media (pointer: coarse) {
+    .ask-sources :is(a, summary, .source-choice) {
+        position: relative;
+        margin-block: calc((var(--touch-hit-size) - var(--control-height)) / 2);
+    }
+    .ask-sources .source-choice [data-slot="checkbox"] {
+        z-index: 1;
+    }
+    .ask-sources :is(a, summary, .source-choice)::after {
+        content: "";
+        position: absolute;
+        inset: calc((100% - var(--touch-hit-size)) / 2) 0;
+    }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
     GalleryItem,
     GalleryPage,
@@ -7,7 +7,7 @@ import type {
 import { SearchField, StatusBanner } from "../../components/searcher/semantic.tsx";
 import { ImageSave, useApplyImageAsWallpaper } from "./ImageSave.tsx";
 import "./image-gallery.css";
-import { api, json } from "../../lib/api.ts";
+import { api, ApiError, json } from "../../lib/api.ts";
 import { Button } from "../../components/ui/button.tsx";
 import {
     DropdownMenu,
@@ -26,7 +26,7 @@ import {
     AlertDialogFooter,
 } from "../../components/ui/alert-dialog.tsx";
 import { ImagePreviewDialog } from "./ImagePreviewDialog.tsx";
-import { useAiAccess } from "./ai-access.tsx";
+import { useAiAccess, useAiScope } from "./ai-access.tsx";
 import { imageUrl, fileName, reusable, type ImageActions } from "./image-ui.ts";
 
 interface Version {
@@ -45,19 +45,92 @@ function storage(bytes: number) {
         ? Math.ceil(bytes / 1024) + " KB"
         : (bytes / 1024 ** 2).toFixed(1) + " MB";
 }
-export function ImageDetail({
-    part,
-    origin,
-    actions,
-    removed,
-}: {
+function revoked(item: { taskId?: string; messageId?: string }, blocked?: ReadonlySet<string>) {
+    return !!blocked && (!!item.taskId && blocked.has(item.taskId) || !!item.messageId && blocked.has(item.messageId));
+}
+
+function inaccessible(e: unknown) {
+    return e instanceof ApiError && [401, 403, 404, 410].includes(e.code);
+}
+
+function Prompt({ text }: { text: string }) {
+    const p = useRef<HTMLParagraphElement>(null);
+    const [expanded, setExpanded] = useState(false);
+    const [overflow, setOverflow] = useState(false);
+    useLayoutEffect(() => {
+        const element = p.current;
+        if (!element || expanded) return;
+        const measure = () => setOverflow(element.scrollHeight > element.clientHeight);
+        measure();
+        if (typeof ResizeObserver === "undefined") return;
+        const observer = new ResizeObserver(measure);
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, [expanded, text]);
+    return (
+        <div>
+            <p ref={p} data-ask-image-prompt="" className="image-detail__prompt"
+                data-expanded={expanded} tabIndex={expanded ? 0 : undefined}>{text}</p>
+            {overflow && <Button variant="link" data-ask-action="image-expand-prompt"
+                aria-expanded={expanded} onClick={() => {
+                    if (p.current) p.current.scrollTop = 0;
+                    setExpanded(!expanded);
+                }}>{expanded ? "收起提示词" : "展开提示词"}</Button>}
+        </div>
+    );
+}
+
+function ImageButton({ id, label, caption, view, onOpen, ordinal }: {
+    id: string;
+    label: string;
+    caption: string;
+    view: "grid" | "thumb";
+    onOpen: (trigger: HTMLElement) => void;
+    ordinal?: number;
+}) {
+    const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+    const failed = state === "error";
+    const tile = ordinal !== undefined;
+    return (
+        <Button variant="content" className={tile ? "image-gallery__tile" : "image-detail__preview"}
+            aria-label={failed ? `重新加载${tile ? `第 ${ordinal} 张` : caption}` : label}
+            data-ask-action={failed ? "retry-thumbnail" : undefined}
+            data-ask-gallery-image={tile ? id : undefined}
+            data-ask-image-preview={tile ? undefined : id}
+            aria-busy={state === "loading"}
+            onClick={e => failed ? setState("loading") : onOpen(e.currentTarget)}>
+            <span className="image-gallery__stage">
+                {!failed && <img loading={tile ? "lazy" : "eager"} decoding="async"
+                    src={imageUrl(id, view)} alt={caption}
+                    onLoad={() => setState("ready")} onError={() => setState("error")} />}
+                {state !== "ready" && <span className="image-gallery__status">
+                    {failed ? <>加载失败<br /><u>重试</u></> : "加载中…"}
+                </span>}
+            </span>
+            <span aria-hidden="true" className="image-gallery__caption">{caption}</span>
+        </Button>
+    );
+}
+
+interface DetailProps {
     part: ImageResultPart;
     origin?: GalleryItem;
     actions: ImageActions;
     removed: () => void;
-}) {
+    onDenied?: () => void;
+    revokedImageIds?: ReadonlySet<string>;
+}
+
+export function ImageDetail(props: DetailProps) {
+    const scope = useAiScope();
+    if (props.revokedImageIds?.has(props.part.taskId)) return null;
+    return <DetailView key={`${scope}:${props.part.imageId}`} {...props} />;
+}
+
+function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied }: DetailProps) {
     const can = useAiAccess();
     const canWrite = can("images", "write");
+    const returnForAttachment = origin && part.sourceId?.startsWith("attachment:") && origin.conversationId !== actions.conversationId;
     const canSource = canWrite && can("spaces", "write") && can("knowledge", "write");
     const [save, setSave] = useState<"source" | "icon" | "document">();
     const [showVersions, setShowVersions] = useState(false);
@@ -69,13 +142,47 @@ export function ImageDetail({
         const timer = setTimeout(() => setNotice(""), 3000);
         return () => clearTimeout(timer);
     }, [notice]);
-    const [versions, setVersions] = useState<Version[]>([]);
+    const [versions, setVersions] = useState<Version[]>();
+    const [versionError, setVersionError] = useState("");
+    const [retry, setRetry] = useState(0);
+    const [unavailable, setUnavailable] = useState(false);
+    useLayoutEffect(() => {
+        if (unavailable) onDenied?.();
+    }, [unavailable, onDenied]);
+    const [checking, setChecking] = useState(false);
+    const [deleting, setDeleting] = useState(false);
+    const more = useRef<HTMLButtonElement>(null);
+    const chooser = useRef<HTMLButtonElement>(null);
+    const back = useRef<HTMLButtonElement>(null);
+    const previewTrigger = useRef<HTMLElement | null>(null);
     const [choosing, setChoosing] = useState(false);
-    const [compare, setCompare] = useState("");
+    const [comparison, setComparison] = useState<{ id: string; taskId?: string; messageId?: string }>();
+    const compare = comparison && !revoked(comparison, revokedImageIds) ? comparison.id : "";
+    useLayoutEffect(() => {
+        if (comparison && !compare) {
+            setComparison(undefined);
+            setPreview(-1);
+        }
+    }, [comparison, compare]);
     const [preview, setPreview] = useState(-1);
     const [impact, setImpact] = useState<Impact | null>(null);
     const [error, setError] = useState("");
-    const path = "/api/ai/images/" + part.imageId;
+    const path = "/api/ai/images/" + encodeURIComponent(part.imageId);
+    const saving = save && canWrite && (save !== "source" || canSource) ? save : undefined;
+    const returnTo = useRef<"more" | "chooser" | null>(null);
+    useLayoutEffect(() => {
+        if (save && !saving) setSave(undefined);
+        if (choosing || saving) {
+            back.current?.focus();
+        } else if (returnTo.current) {
+            (returnTo.current === "more" ? more : chooser).current?.focus();
+            returnTo.current = null;
+        }
+    }, [choosing, saving, save]);
+    function fail(e: unknown, fallback: string) {
+        if (inaccessible(e)) setUnavailable(true);
+        else setError(e instanceof Error ? e.message : fallback);
+    }
     useEffect(() => {
         const ctl = new AbortController();
         api<Version[]>(path + "/versions", { signal: ctl.signal })
@@ -83,11 +190,14 @@ export function ImageDetail({
                 if (!ctl.signal.aborted) setVersions(items);
             })
             .catch((e) => {
-                if (!ctl.signal.aborted) setError(e.message);
+                if (ctl.signal.aborted) return;
+                if (inaccessible(e)) setUnavailable(true);
+                else setVersionError(e.message || "版本加载失败");
             });
         return () => ctl.abort();
-    }, [path]);
-    const names = new Map(versions.map((v, n) => [v.id, "版本 " + (n + 1)]));
+    }, [path, retry]);
+    const names = useMemo(() => new Map(versions?.map((v, n) => [v.id, "版本 " + (n + 1)])), [versions]);
+    const externalComparison = compare && !names.has(compare);
     const items = [
         {
             id: part.imageId,
@@ -102,6 +212,8 @@ export function ImageDetail({
             name: "image-" + compare,
         });
     async function remove() {
+        if (!impact || deleting) return;
+        setDeleting(true);
         try {
             await api(
                 path + "/remove",
@@ -111,66 +223,59 @@ export function ImageDetail({
             removed();
         } catch (e) {
             setImpact(null);
-            setError(e instanceof Error ? e.message : "删除失败");
+            fail(e, "删除失败");
+        } finally {
+            setDeleting(false);
         }
     }
-    if (save && canWrite && (save !== "source" || canSource))
+    if (unavailable) return <p role="alert">图片已不可用，请返回后重新加载。</p>;
+    if (saving || choosing)
         return (
-            <div className="image-studio-panel">
-                <Button onClick={() => setSave(undefined)}>返回当前图片</Button>
-                <ImageSave kind={save} part={part} done={() => {
+            <div className="image-detail-subview" onKeyDown={e => {
+                if (e.key !== "Escape" || e.nativeEvent.isComposing || !e.currentTarget.contains(e.target as Node)) return;
+                e.preventDefault();
+                setSave(undefined);
+                setChoosing(false);
+            }}>
+                <Button ref={back} onClick={() => { setSave(undefined); setChoosing(false); }}>返回当前图片</Button>
+                {saving ? <ImageSave kind={saving} part={part} done={() => {
                     setSave(undefined);
                     setNotice("已保存");
-                }} />
-            </div>
-        );
-    if (choosing)
-        return (
-            <>
-                <Button onClick={() => setChoosing(false)}>返回当前图片</Button>
-                <ImageGallery
-                    actions={actions}
+                }} /> : <ImageGallery actions={actions} revokedImageIds={revokedImageIds}
                     pick={(item) => {
-                        setCompare(
-                            item.imageId === part.imageId ? "" : item.imageId,
-                        );
+                        setComparison(item.imageId === part.imageId ? undefined : { id: item.imageId, taskId: item.taskId, messageId: item.messageId });
                         setChoosing(false);
                     }}
-                />
-            </>
-        );
-    return (
-        <div className="image-studio-panel">
-            <div className="image-studio-compare">
-                {items.map((item, index) => (
-                    <Button
-                        key={item.id}
-                        variant="content"
-                        onClick={() => setPreview(index)}
-                    >
-                        <img
-                            src={imageUrl(item.id, "grid")}
-                            alt={names.get(item.id) ?? "预览图片"}
-                        />
-                        {names.get(item.id)}
-                    </Button>
-                ))}
+                />}
             </div>
-            <p>{part.prompt}</p>
-            <p className="image-studio-meta">
-                {part.providerName} · {part.modelId} · {part.size} ·{" "}
-                {storage(part.bytes)}
-            </p>
-            <div className="image-studio-tools">
+        );
+    function startSave(kind: NonNullable<typeof save>) {
+        returnTo.current = "more";
+        setSave(kind);
+    }
+    return (
+        <div className="image-studio-panel image-detail" data-ask-image-detail={part.imageId}>
+            <div className="image-studio-compare">
+                {items.map((item, index) => {
+                    const caption = names.get(item.id) ?? (index === 0 ? "当前图片" : "图库图片");
+                    return <ImageButton key={item.id} id={item.id} view="grid" label={`预览原图，${caption}`}
+                        caption={caption} onOpen={trigger => {
+                            previewTrigger.current = trigger;
+                            setPreview(index);
+                        }} />;
+                })}
+            </div>
+            <div className="image-studio-tools image-detail__tools">
                 {can("images", "send") && (
                     <Button variant="default" onClick={() => actions.compose({
-                        edit: true, prompt: "", sourceId: part.imageId,
+                        edit: true, prompt: "", sourceId: part.imageId, sourceTaskId: part.taskId,
                         sourceLabel: names.get(part.imageId) ?? `第 ${part.position} 张`, count: 1,
                     })}>
                         编辑此图
                     </Button>
                 )}
-                <a href={imageUrl(part.imageId, "download")} download={fileName(part)}>下载</a>
+                <Button data-ask-action="image-download"
+                    render={<a href={imageUrl(part.imageId, "download")} download={fileName(part)} />}>下载</Button>
                 {canWrite && (
                     <Button disabled={applying} data-agent-confirm="设为壁纸" onClick={async () => {
                         setApplying(true);
@@ -189,54 +294,61 @@ export function ImageDetail({
                     </Button>
                 )}
                 <DropdownMenu>
-                    <DropdownMenuTrigger render={<Button variant="ghost" data-ask-action="image-detail-more" aria-label="更多图片操作" />}>
+                    <DropdownMenuTrigger render={<Button ref={more} variant="ghost" data-ask-action="image-detail-more" aria-label="更多图片操作" />}>
                         更多
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" aria-label="图片操作">
-                        {canWrite && <>
-                            <DropdownMenuItem onClick={() => setSave("icon")}>设为应用图标</DropdownMenuItem>
-                            <DropdownMenuItem onClick={() => setSave("document")}>插入文档</DropdownMenuItem>
-                            {canSource && <DropdownMenuItem onClick={() => setSave("source")}>存为空间参考图</DropdownMenuItem>}
-                        </>}
+                    <DropdownMenuContent className="image-studio-menu" align="end" aria-label="图片操作">
                         {can("images", "send") && <>
-                            {origin && part.sourceId?.startsWith("attachment:") && origin.conversationId !== actions.conversationId ? (
-                                <DropdownMenuItem onClick={() => actions.open(origin.conversationId, origin.messageId)}>
-                                    回原对话重新生成
-                                </DropdownMenuItem>
-                            ) : (
-                                <DropdownMenuItem onClick={() => actions.compose(reusable(part))}>重新生成</DropdownMenuItem>
-                            )}
+                            {!returnForAttachment &&
+                                <DropdownMenuItem onClick={() => actions.compose(reusable(part))}>重新生成</DropdownMenuItem>}
                             <DropdownMenuItem onClick={() => actions.compose({ prompt: part.prompt, count: 1, edit: false })}>
                                 仅复用提示词
                             </DropdownMenuItem>
                         </>}
-                        <DropdownMenuItem data-ask-action="image-versions" onClick={() => {
-                            if (showVersions) setCompare("");
-                            setShowVersions(!showVersions);
-                        }}>
-                            {showVersions ? "收起版本比较" : "版本比较"}
-                        </DropdownMenuItem>
-                        {origin && <DropdownMenuItem onClick={() => actions.open(origin.conversationId, origin.messageId)}>
-                            回原对话
-                        </DropdownMenuItem>}
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem variant="destructive" data-ask-action="image-remove" onClick={() =>
-                            api<Impact>(path + "/impact").then(setImpact).catch((e) => setError(e.message))
-                        }>
+                        {canWrite && <>
+                            {can("images", "send") && <DropdownMenuSeparator />}
+                            <DropdownMenuItem onClick={() => startSave("document")}>插入文档</DropdownMenuItem>
+                            {canSource && <DropdownMenuItem onClick={() => startSave("source")}>存为空间参考图</DropdownMenuItem>}
+                            <DropdownMenuItem onClick={() => startSave("icon")}>设为应用图标</DropdownMenuItem>
+                            <DropdownMenuSeparator />
+                        </>}
+                        <DropdownMenuItem variant="destructive" disabled={checking || deleting}
+                            data-ask-action="image-remove" onClick={() => {
+                                setChecking(true);
+                                setError("");
+                                api<Impact>(path + "/impact").then(setImpact)
+                                    .catch(e => fail(e, "删除影响加载失败")).finally(() => setChecking(false));
+                            }}>
                             删除
                         </DropdownMenuItem>
                     </DropdownMenuContent>
                 </DropdownMenu>
             </div>
             <StatusBanner presentation="floating" tone="success" open={!!notice}>{notice}</StatusBanner>
-            {can("images", "send") && <p className="image-studio-meta">修改会保留原图并创建新版本。重新生成是新任务，可能再次收费。</p>}
+            {checking && <p role="status">正在核对删除影响…</p>}
+            {deleting && <p role="status">正在删除…</p>}
+            {error && <p role="alert">{error}</p>}
+            <div className="image-studio-tools">
+                <Button variant="ghost" data-ask-action="image-compare" aria-expanded={showVersions} onClick={() => {
+                    if (showVersions) setComparison(undefined);
+                    setShowVersions(!showVersions);
+                }}>{showVersions ? "收起版本比较" : "版本比较"}</Button>
+                {origin && <Button variant="ghost" data-ask-action="image-origin"
+                    onClick={() => actions.open(origin.conversationId, origin.messageId)}>
+                    {returnForAttachment && can("images", "send") ? "回原对话重新生成" : "回原对话"}
+                </Button>}
+            </div>
             {showVersions && (
-                <div className="image-studio-panel">
-                    <Button onClick={() => compare ? setCompare("") : setChoosing(true)}>
-                        {compare ? "结束比较" : "与图库图片比较"}
-                    </Button>
-                    {versions.map((version) => (
-                        <div className="image-studio-tools" key={version.id}>
+                <div className="image-detail__versions">
+                    <Button ref={chooser} data-ask-action="compare-gallery" onClick={() => {
+                        if (externalComparison) setComparison(undefined);
+                        else { returnTo.current = "chooser"; setChoosing(true); }
+                    }}>{externalComparison ? "结束比较" : "与图库图片比较"}</Button>
+                    {versionError ? <p role="alert">{versionError}
+                        <Button variant="link" onClick={() => { setVersionError(""); setRetry(v => v + 1); }}>重试</Button>
+                    </p> : !versions && <p role="status">加载版本中…</p>}
+                    {versions?.filter(v => !revoked(v, revokedImageIds)).map((version) => (
+                        <div className="image-studio-tools" key={version.id} data-ask-image-version={version.id}>
                             <span>
                                 {names.get(version.id)}
                                 {version.sourceId
@@ -246,13 +358,11 @@ export function ImageDetail({
                             </span>
                             {version.id !== part.imageId ? (
                                 <Button
+                                    data-ask-action="compare-version"
+                                    aria-label={`与${names.get(version.id)}比较`}
                                     aria-pressed={compare === version.id}
                                     onClick={() =>
-                                        setCompare(
-                                            compare === version.id
-                                                ? ""
-                                                : version.id,
-                                        )
+                                        setComparison(compare === version.id ? undefined : version)
                                     }
                                 >
                                     {compare === version.id
@@ -267,22 +377,19 @@ export function ImageDetail({
                                     edit: true, sourceId: version.id, sourceLabel: names.get(version.id), prompt: "", count: 1,
                                 })}>修改{names.get(version.id)}</Button>
                             )}
-                            <Button
-                                variant="link"
-                                onClick={() =>
-                                    actions.open(
-                                        version.conversationId,
-                                        version.messageId,
-                                    )
-                                }
-                            >
-                                回原消息
-                            </Button>
+                            {(!origin || version.messageId !== origin.messageId || version.conversationId !== origin.conversationId) &&
+                                <Button variant="link" onClick={() => actions.open(version.conversationId, version.messageId)}>
+                                    回原消息
+                                </Button>}
                         </div>
                     ))}
                 </div>
             )}
-            {error && <p role="alert">{error}</p>}
+            <Prompt text={part.prompt} />
+            <p className="image-studio-meta">
+                {part.providerName} · {part.modelId} · {part.size} · {storage(part.bytes)}
+            </p>
+            {can("images", "send") && <p className="image-studio-meta">修改会保留原图并创建新版本。重新生成是新任务，可能再次收费。</p>}
             <AlertDialog
                 open={!!impact}
                 onOpenChange={(open) => {
@@ -313,10 +420,11 @@ export function ImageDetail({
                 </AlertDialogContent>
             </AlertDialog>
             <ImagePreviewDialog
-                open={preview >= 0}
+                open={preview >= 0 && preview < items.length}
                 onOpenChange={(open) => {
                     if (!open) setPreview(-1);
                 }}
+                finalFocus={previewTrigger}
                 images={items}
                 initialIndex={Math.max(0, preview)}
             />
@@ -349,70 +457,76 @@ function dayLabel(date: Date, today: Date) {
     return year + (date.getMonth() + 1) + " 月 " + date.getDate() + " 日";
 }
 
-function GalleryTile({ item, ordinal, select }: {
-    item: GalleryItem;
-    ordinal: number;
-    select: (item: GalleryItem) => void;
-}) {
-    const [actual, setActual] = useState<number>();
-    const dimensions = /^(\d+)[x:](\d+)$/.exec(item.size);
-    const ratio = actual ?? (dimensions ? Number(dimensions[1]) / Number(dimensions[2]) : 1);
-    return (
-        <Button
-            variant="content"
-            className="image-gallery__tile"
-            aria-label={item.prompt + "，第 " + ordinal + " 张"}
-            onClick={() => select(item)}
-        >
-            <img
-                loading="lazy"
-                decoding="async"
-                src={imageUrl(item.imageId, "grid")}
-                alt={item.prompt}
-                style={{ aspectRatio: String(ratio) }}
-                onLoad={({ currentTarget }) => {
-                    const { naturalWidth, naturalHeight } = currentTarget;
-                    if (naturalHeight && naturalWidth / naturalHeight !== ratio)
-                        setActual(naturalWidth / naturalHeight);
-                }}
-            />
-            <span aria-hidden="true">{item.prompt}</span>
-        </Button>
-    );
-}
-
-export function ImageGallery({
-    actions,
-    close,
-    pick,
-    title,
-}: {
+interface GalleryProps {
     actions: ImageActions;
     close?: React.ReactNode;
     pick?: (item: GalleryItem) => void;
     title?: React.ReactNode;
-}) {
+    revokedImageIds?: ReadonlySet<string>;
+}
+
+export function ImageGallery(props: GalleryProps) {
+    const scope = useAiScope();
+    return <GalleryBrowser key={scope} {...props} />;
+}
+
+function GalleryBrowser({ actions, close, pick, title, revokedImageIds }: GalleryProps) {
     const [input, setInput] = useState("");
     const [query, setQuery] = useState("");
     const [cursor, setCursor] = useState("");
     const [loadingMore, setLoadingMore] = useState(false);
     const [page, setPage] = useState<GalleryPage>();
     const [error, setError] = useState("");
-    const [selected, setSelected] = useState<GalleryItem>();
+    const [denied, setDenied] = useState(false);
+    const [selectedId, setSelectedId] = useState<string>();
     const [version, setVersion] = useState(0);
     const more = useRef<HTMLButtonElement>(null);
-    const days = useMemo(() => page ? groupDays(page.items) : [], [page]);
+    const back = useRef<HTMLButtonElement>(null);
+    const scroll = useRef<HTMLDivElement>(null);
+    const header = useRef<HTMLElement>(null);
+    const anchor = useRef<{ button: HTMLElement; top: number } | null>(null);
+    const pendingFocus = useRef<string | null>(null);
+    const view = pick ? "thumb" : "grid";
+    const visible = useMemo(() => {
+        if (!page || !revokedImageIds?.size) return page;
+        const items = page.items.filter(item => !revoked(item, revokedImageIds));
+        if (items.length === page.items.length) return page;
+        return { ...page, items, total: page.total - (page.items.length - items.length),
+            bytes: page.bytes - page.items.reduce((sum, item) => sum + (revoked(item, revokedImageIds) ? item.bytes : 0), 0) };
+    }, [page, revokedImageIds]);
+    const selected = selectedId ? visible?.items.find(item => item.imageId === selectedId) : undefined;
+    const days = useMemo(() => visible ? groupDays(visible.items) : [], [visible]);
     const today = new Date();
+    useLayoutEffect(() => {
+        if (page !== visible) setPage(visible);
+        if (selectedId && !selected) setSelectedId(undefined);
+    }, [page, visible, selected, selectedId]);
+    useLayoutEffect(() => {
+        if (selected) {
+            back.current?.focus({ preventScroll: true });
+        } else if (!selected && anchor.current && scroll.current) {
+            const { button, top } = anchor.current;
+            anchor.current = null;
+            scroll.current.scrollTop = top;
+            const target = button.isConnected ? button : header.current?.querySelector("input");
+            target?.focus({ preventScroll: true });
+        }
+    }, [selected]);
     useEffect(() => {
-        if (input.trim() === query) return;
+        if (selected || input.trim() === query) return;
         const timer = setTimeout(() => {
+            setDenied(false);
             setQuery(input.trim());
             setPage(undefined);
             setCursor("");
+            setError("");
+            setLoadingMore(false);
+            if (scroll.current) scroll.current.scrollTop = 0;
         }, 250);
         return () => clearTimeout(timer);
-    }, [input, query]);
+    }, [input, query, selected]);
     useEffect(() => {
+        if (denied) return;
         const ctl = new AbortController();
         setError("");
         const params = new URLSearchParams();
@@ -420,91 +534,109 @@ export function ImageGallery({
         if (cursor) params.set("cursor", cursor);
         api<GalleryPage>("/api/ai/images?" + params, { signal: ctl.signal })
             .then((next) => {
-                if (!ctl.signal.aborted)
-                    setPage((last) => cursor && last
-                        ? { ...next, items: last.items.concat(next.items) }
-                        : next);
+                if (ctl.signal.aborted) return;
+                if (cursor && more.current && document.activeElement === more.current)
+                    pendingFocus.current = next.items[0]?.imageId ?? null;
+                setPage(last => cursor && last
+                    ? { ...next, items: last.items.concat(next.items) }
+                    : next);
             })
             .catch((e) => {
-                if (!ctl.signal.aborted) setError(e.message);
+                if (ctl.signal.aborted) return;
+                if (inaccessible(e)) setPage(undefined);
+                setError(inaccessible(e) ? "图库暂不可用" : e.message || "图片加载失败");
             })
             .finally(() => {
                 if (!ctl.signal.aborted) setLoadingMore(false);
             });
         return () => ctl.abort();
-    }, [query, cursor, version]);
-    const next = page?.next;
+    }, [query, cursor, version, denied]);
+    useLayoutEffect(() => {
+        const id = pendingFocus.current;
+        pendingFocus.current = null;
+        if (!id || selected || !scroll.current) return;
+        const tile = scroll.current.querySelector<HTMLButtonElement>(`[data-ask-gallery-image=${JSON.stringify(id)}]`);
+        (tile ?? more.current ?? header.current?.querySelector("input"))?.focus();
+    }, [visible, selected]);
+    const next = visible?.next;
     useEffect(() => {
         const button = more.current;
         if (!button || selected || !next || error || loadingMore || typeof IntersectionObserver === "undefined") return;
         const observer = new IntersectionObserver(([entry]) => {
-            if (entry.isIntersecting) button.click();
-        });
+            if (entry.isIntersecting && button.isConnected) button.click();
+        }, { root: scroll.current });
         observer.observe(button);
         return () => observer.disconnect();
     }, [next, selected, error, loadingMore]);
-    if (selected)
-        return (
-            <div className="image-studio-panel">
-                {title && <div className="sr-only">{title}</div>}
-                <div className="image-studio-tools">
-                    <Button onClick={() => setSelected(undefined)}>返回图库</Button>
-                    {close}
-                </div>
-                <ImageDetail
-                    part={selected}
-                    origin={selected}
-                    actions={actions}
-                    removed={() => {
-                        setSelected(undefined);
-                        setPage(undefined);
-                        setCursor("");
-                        setVersion((v) => v + 1);
-                    }}
-                />
-            </div>
-        );
-    return (
-        <div className="image-gallery">
-            <header className="image-gallery__header">
-                {title ?? <h2>图库</h2>}
-                {page && <span className="image-studio-meta">{page.total} 张 · {storage(page.bytes)}</span>}
-                <SearchField
-                    wrapperClassName="image-gallery__search"
-                    value={input}
-                    maxLength={200}
-                    onValueChange={setInput}
-                    clearLabel="清空搜索"
-                    placeholder="搜索提示词或对话标题"
-                    aria-label="搜索提示词或对话标题"
-                />
-                {close}
+    return <>
+        <div className="image-gallery" data-ask-gallery={view} hidden={!!selected}>
+            <header className="image-gallery__header" ref={header}>
+                {!selected && (title ?? <h2>图库</h2>)}
+                <span className="image-studio-meta">{visible && (revokedImageIds?.size
+                    ? `已显示 ${visible.items.length} 张`
+                    : `${visible.total} 张 · ${storage(visible.bytes)}`)}</span>
+                <SearchField data-ask-field="gallery-search" wrapperClassName="image-gallery__search"
+                    value={input} maxLength={200} onValueChange={setInput} clearLabel="清空搜索"
+                    placeholder="搜索提示词或对话标题" aria-label="搜索提示词或对话标题" />
+                {!selected && close}
             </header>
-            {!page && !error && <p role="status">加载中…</p>}
-            {page?.total === 0 && <p role="status">{query ? "没有匹配的图片" : "图库暂无图片"}</p>}
-            {days.map(({ date, items, offset }) => (
-                <section key={date.toDateString()}>
-                    <h3 className="image-gallery__day">
-                        {dayLabel(date, today)} <span className="image-studio-meta">{items.length} 张</span>
-                    </h3>
-                    <div className="image-gallery__wall">
-                        {items.map((item, index) => (
-                            <GalleryTile key={item.imageId} item={item} ordinal={offset + index + 1} select={pick ?? setSelected} />
-                        ))}
-                    </div>
-                </section>
-            ))}
-            {error && <p role="alert">{error}</p>}
-            {!page && error && <Button onClick={() => setVersion((v) => v + 1)}>重试</Button>}
-            {next && (
-                <Button ref={more} disabled={loadingMore} onClick={() => {
-                    setLoadingMore(true);
-                    setCursor(next);
-                    setVersion((v) => v + 1);
-                }}>
-                    {loadingMore ? "加载中…" : "加载更多"}
-                </Button>
-            )}
+            <div ref={scroll} className="image-gallery__scroll" data-ask-gallery-scroll="">
+                {!visible && !error && <p role="status">加载中…</p>}
+                {visible && !days.length && !next && <p role="status">{query ? "没有匹配的图片" : "图库暂无图片"}</p>}
+                {days.map(({ date, items, offset }) => (
+                    <section key={date.toDateString()}>
+                        <h3 className="image-gallery__day" data-ask-gallery-day={date.toDateString()}>
+                            {dayLabel(date, today)} <span className="image-studio-meta">{items.length} 张</span>
+                        </h3>
+                        <div className="image-gallery__wall">
+                            {items.map((item, index) => (
+                                <ImageButton key={item.imageId} id={item.imageId} caption={item.prompt} view={view}
+                                    ordinal={offset + index + 1} label={item.prompt.slice(0, 80) + "，第 " + (offset + index + 1) + " 张"}
+                                    onOpen={button => {
+                                        if (pick) return pick(item);
+                                        anchor.current = { button, top: scroll.current!.scrollTop };
+                                        setSelectedId(item.imageId);
+                                    }} />
+                            ))}
+                        </div>
+                    </section>
+                ))}
+                {error && <p role="alert">{error}</p>}
+                {!visible && error && <Button onClick={() => { setDenied(false); setCursor(""); setVersion(v => v + 1); }}>重试</Button>}
+                {next && <Button ref={more} data-ask-action="gallery-more" focusableWhenDisabled disabled={loadingMore}
+                    onClick={() => {
+                        setLoadingMore(true);
+                        setCursor(next);
+                        setVersion(v => v + 1);
+                    }}>{loadingMore ? "加载中…" : error ? "重试加载更多" : "加载更多"}</Button>}
+            </div>
         </div>
-    );
+        {selected && <div className="image-gallery__detail" onKeyDown={e => {
+            if (e.key !== "Escape" || e.defaultPrevented || e.nativeEvent.isComposing || !e.currentTarget.contains(e.target as Node)) return;
+            e.preventDefault();
+            setSelectedId(undefined);
+        }}>
+            {title && <div className="sr-only">{title}</div>}
+            <div className="image-studio-tools">
+                <Button ref={back} data-ask-action="image-back" onClick={() => setSelectedId(undefined)}>返回图库</Button>
+                {close}
+            </div>
+            <ImageDetail part={selected} origin={selected} actions={actions} revokedImageIds={revokedImageIds}
+                onDenied={() => {
+                    setDenied(true);
+                    setSelectedId(undefined);
+                    setPage(undefined);
+                    setCursor("");
+                    setLoadingMore(false);
+                    setError("图片已不可用，请重新加载图库。");
+                }}
+                removed={() => {
+                    setSelectedId(undefined);
+                    setPage(undefined);
+                    setCursor("");
+                    setLoadingMore(false);
+                    setVersion(v => v + 1);
+                }} />
+        </div>}
+    </>;
 }

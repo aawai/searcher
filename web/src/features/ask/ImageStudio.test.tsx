@@ -240,12 +240,11 @@ test("gallery directs attachment regeneration to its original conversation", asy
                     "加载更多",
                     "加载更多",
                     "选图",
-                    "更多图片操作",
                     "回原对话重新生成",
                 ]) {
                     await ctx.actFlush(async () => {
                         const button = text === "选图" ? ctx.mustQuery('img[alt="sky"]').closest("button") :
-                            text === "更多图片操作" ? ctx.mustQuery('[aria-label="更多图片操作"]') :
+                            text === "回原对话重新生成" ? ctx.mustQuery('[data-ask-action="image-origin"]') :
                             [...ctx.document.querySelectorAll<HTMLElement>('button, [role="menuitem"]')].find((el) => el.textContent?.includes(text));
                         expect(button).toBeTruthy();
                         if (text === "选图") {
@@ -256,12 +255,14 @@ test("gallery directs attachment regeneration to its original conversation", asy
                             ]);
                             expect(ctx.document.querySelectorAll('img[alt="sky"]')).toHaveLength(2);
                         }
-                        if (text === "更多图片操作")
+                        if (text === "回原对话重新生成") {
+                            expect(button?.textContent).toBe(text);
                             expect(
                                 agent
                                     .snapshot()
-                                    .some((entry) => entry.label === text),
+                                    .some((entry) => entry.label === "更多图片操作"),
                             ).toBe(true);
+                        }
                         button!.click();
                         await flushMicrotasks(8);
                     });
@@ -1515,4 +1516,37 @@ test("刷新后只提示重选与核实，不保存本地文件、描述、绑�
             expect(posts).toEqual(["/api/ai/images/references", "/api/ai/tasks"]);
         } finally { navigation.mockRestore(); preview.mockRestore(); }
     })).finally(() => bindApiAccount(null));
+});
+
+
+test("进入单独讨论会关闭选图，返回主线保留未提交描述且不重开图库", () => {
+    const requests: string[] = [];
+    return withMockFetch(async input => {
+        const path = requestPath(input);
+        if (path.includes("/targets")) return okEnvelopeResponse([{ ...imageTarget, edit: true }]);
+        if (path.startsWith("/api/ai/images?")) {
+            requests.push(path);
+            return okEnvelopeResponse({ items: [], total: 0, next: null, bytes: 0 });
+        }
+        return okEnvelopeResponse([]);
+    }, () => withMounted(async ctx => {
+        const { ImageStudio } = await import("./ImageStudio.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        const render = (sideThread: boolean) => ctx.render(<EscapeLayerProvider>
+            <ImageStudio entry="edit" initialPrompt="保留这段描述" conversation={null} historyEnabled
+                sideThread={sideThread} onOpen={vi.fn()} />
+        </EscapeLayerProvider>);
+        await render(false);
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-create"]').click());
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="pick-gallery"]').click());
+        expect(ctx.document.querySelector('[data-ask-gallery="thumb"]')).not.toBeNull();
+        await render(true);
+        expect(ctx.document.querySelector('[data-ask-gallery="grid"]')).toBeNull();
+        await render(false);
+        expect(ctx.document.querySelector("[data-ask-gallery]")).toBeNull();
+        expect(ctx.document.querySelector('[role="dialog"]')).toBeNull();
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-create"]').click());
+        expect(ctx.mustQuery<HTMLTextAreaElement>("textarea").value).toBe("保留这段描述");
+        expect(requests).toHaveLength(1);
+    }));
 });

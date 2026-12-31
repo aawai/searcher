@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { withMounted } from "../../testing/react.ts";
-import { okEnvelopeResponse, requestPath, withMockFetch } from "../../testing/helpers.ts";
+import { errorEnvelopeResponse, okEnvelopeResponse, requestPath, withMockFetch } from "../../testing/helpers.ts";
 import { setInputValue } from "./test-helpers.ts";
 import type { GalleryItem } from "@shared/ai/image-studio.ts";
 
@@ -50,8 +50,7 @@ test("图库触底后跨页归并本地日期，搜索防抖并重置游标", as
         try {
             const pick = vi.fn();
             await ctx.render(<ImageGallery actions={actions} pick={pick} />);
-            expect(ctx.mustQuery("img").getAttribute("src")).toContain("view=grid");
-            expect(parseFloat(ctx.mustQuery("img").style.aspectRatio)).toBe(1.5);
+            expect(ctx.mustQuery("img").getAttribute("src")).toContain("view=thumb");
             expect(ctx.host.textContent).toContain("加载更多");
             await ctx.actFlush(intersect);
             expect(requests[1].get("cursor")).toBe("next");
@@ -118,5 +117,154 @@ test("详情一键设为壁纸并反馈，切换本地存储时中断云端写�
         } finally {
             app.deviceLocalAppearanceOverride = false;
         }
+    }));
+});
+
+
+test("图库保留过滤与滚动位置，缩略图可原位重试，键盘分页后焦点跟随首张新图", () => {
+    const second = { ...item, imageId: "b", taskId: "b-task", size: "auto", prompt: "Sky two" };
+    let attempt = 0;
+    return withMockFetch(async url => {
+        const path = requestPath(url);
+        if (path.endsWith("/versions")) return okEnvelopeResponse([]);
+        if (path.includes("cursor=next") && !attempt++) throw new TypeError("offline");
+        return okEnvelopeResponse({ items: path.includes("cursor=next") ? [second] : [item],
+            total: 2, bytes: 50, next: path.includes("cursor=next") ? null : "next" });
+    }, () => withMounted(async ctx => {
+        const { ImageGallery } = await import("./ImageGallery.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        const render = (blocked?: string) => ctx.render(<EscapeLayerProvider>
+            <ImageGallery actions={actions} revokedImageIds={blocked ? new Set([blocked]) : undefined} />
+        </EscapeLayerProvider>);
+        await render();
+        const input = ctx.mustQuery<HTMLInputElement>('[data-ask-field="gallery-search"]');
+        await ctx.actFlush(() => setInputValue(input, "Sky", ctx.env.win), 300);
+        await ctx.actFlush(() => {}, 270);
+        const original = ctx.mustQuery("img");
+        expect(original.getAttribute("src")).toContain("view=grid");
+        await ctx.actFlush(() => { original.dispatchEvent(new Event("error")); });
+        const retry = ctx.mustQuery('[data-ask-action="retry-thumbnail"]');
+        await ctx.actFlush(() => retry.click());
+        expect(ctx.mustQuery("img")).not.toBe(original);
+        expect(ctx.query("[data-ask-image-detail]")).toBeNull();
+        const more = ctx.mustQuery('[data-ask-action="gallery-more"]');
+        more.focus();
+        await ctx.actFlush(() => more.click());
+        expect(ctx.query("[role=alert]")).not.toBeNull();
+        expect(ctx.document.activeElement).toBe(more);
+        await ctx.actFlush(() => more.click());
+        const tile = ctx.mustQuery('[data-ask-gallery-image="b"]');
+        expect(ctx.document.activeElement).toBe(tile);
+        expect(ctx.host.querySelectorAll("[data-ask-gallery-day]")).toHaveLength(1);
+        const wall = ctx.mustQuery("[data-ask-gallery-scroll]");
+        wall.scrollTop = 340;
+        await ctx.actFlush(() => tile.click());
+        expect(wall.isConnected).toBe(true);
+        expect(ctx.document.activeElement).toBe(ctx.mustQuery('[data-ask-action="image-back"]'));
+        expect(ctx.mustQuery('[data-ask-image-detail="b"] a[download]').getAttribute("href")).toBe("/api/ai/images/b/file?view=download");
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-back"]').click());
+        expect(ctx.document.activeElement).toBe(tile);
+        expect(wall.scrollTop).toBe(340);
+        expect(input.value).toBe("Sky");
+        await ctx.actFlush(() => tile.click());
+        await render(second.taskId);
+        expect(ctx.query("[data-ask-image-detail]")).toBeNull();
+        expect(tile.isConnected).toBe(false);
+        await render();
+        expect(ctx.query('[data-ask-gallery-image="b"]')).toBeNull();
+    }));
+});
+
+test("版本比较只按点击顺序读取原图，失败可重试，修改与返回指向正确消息", () => {
+    const versions = [
+        { id: "parent", conversationId: "old", messageId: "m1", sourceId: null },
+        { id: item.imageId, conversationId: item.conversationId, messageId: item.messageId, sourceId: "parent" },
+    ];
+    return withMockFetch(async () => okEnvelopeResponse(versions), () => withMounted(async ctx => {
+        const { ImageDetail } = await import("./ImageGallery.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        const { createAgent } = await import("@ui-sdk/react/agent");
+        const agent = createAgent();
+        const open = vi.fn(), compose = vi.fn();
+        await ctx.render(<EscapeLayerProvider><ImageDetail part={{ ...item, prompt: "字".repeat(4000) }} origin={item}
+            actions={{ ...actions, open, compose }} removed={vi.fn()} /></EscapeLayerProvider>);
+        expect(ctx.mustQuery("[data-ask-image-prompt]").textContent).toHaveLength(4000);
+        await ctx.actFlush(async () => {
+            const result = await agent.act({ steps: [{ ref: "版本比较", action: "press" }] });
+            expect(result.ok, result.error?.message).toBe(true);
+        });
+        const row = ctx.mustQuery('[data-ask-image-version="parent"]');
+        await ctx.actFlush(() => row.querySelector<HTMLElement>('[data-ask-action="compare-version"]')!.click());
+        expect(ctx.document.querySelector('img[src*="view=original"]')).toBeNull();
+        const preview = ctx.mustQuery('[data-ask-image-preview="parent"]');
+        await ctx.actFlush(() => preview.click());
+        const img = ctx.document.querySelector<HTMLImageElement>('img[src*="view=original"]')!;
+        expect(img.getAttribute("src")).toBe("/api/ai/images/parent/file?view=original");
+        await ctx.actFlush(() => { img.dispatchEvent(new Event("error")); });
+        await ctx.actFlush(() => ctx.document.querySelector<HTMLElement>('[data-ask-action="retry-original"]')!.click());
+        expect(ctx.document.querySelector('img[src*="view=original"]')?.getAttribute("src")).toBe(img.getAttribute("src"));
+        await ctx.actFlush(() => ctx.document.querySelector<HTMLElement>('[aria-label="关闭预览"]')!.click());
+        await ctx.actFlush(() => [...row.querySelectorAll("button")].find(b => b.textContent?.includes("修改"))!.click());
+        expect(compose).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "parent", edit: true }));
+        await ctx.actFlush(() => [...row.querySelectorAll("button")].find(b => b.textContent === "回原消息")!.click());
+        expect(open).toHaveBeenLastCalledWith("old", "m1");
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-origin"]').click());
+        expect(open).toHaveBeenLastCalledWith(item.conversationId, item.messageId);
+    }));
+});
+
+
+test("详情收到 404 时不再提供任何缓存图或操作，显式重试读取新列表", () => {
+    let loads = 0;
+    return withMockFetch(async url => {
+        if (requestPath(url).endsWith("/versions")) return errorEnvelopeResponse("不可见的上游信息", 404);
+        loads++;
+        return okEnvelopeResponse({ items: loads === 1 ? [item] : [], total: loads === 1 ? 1 : 0, bytes: 0, next: null });
+    }, () => withMounted(async ctx => {
+        const { ImageGallery } = await import("./ImageGallery.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        await ctx.render(<EscapeLayerProvider><ImageGallery actions={actions} /></EscapeLayerProvider>);
+        await ctx.actFlush(() => ctx.mustQuery("[data-ask-gallery-image]").click());
+        expect(ctx.query("img, a[download], [data-ask-image-detail]")).toBeNull();
+        expect(ctx.mustQuery('[role="alert"]').textContent).not.toContain("不可见的上游信息");
+        expect(ctx.document.activeElement).toBe(ctx.mustQuery("input"));
+        expect(loads).toBe(1);
+        await ctx.actFlush(() => ctx.mustQuery("[data-ask-gallery-scroll] button").click());
+        expect(loads).toBe(2);
+        expect(ctx.query("[role=alert]")).toBeNull();
+        expect(ctx.query("img")).toBeNull();
+    }));
+});
+
+test("只读阶段仅保留导出、查看与安全删除，删除按经过确认的影响范围提交", () => {
+    const writes: unknown[] = [];
+    return withMockFetch(async (url, init) => {
+        const path = requestPath(url);
+        if (path.endsWith("/rollout")) {
+            const { aiStage } = await import("@shared/ai/rollout.ts");
+            return okEnvelopeResponse(aiStage("read"));
+        }
+        if (path.endsWith("/impact")) return okEnvelopeResponse({ children: 2, copies: 3 });
+        if (init?.method === "POST") writes.push({ path, body: JSON.parse(String(init.body)) });
+        return okEnvelopeResponse([]);
+    }, () => withMounted(async ctx => {
+        const { ImageDetail } = await import("./ImageGallery.tsx");
+        const { ConfirmedAccountProvider } = await import("../../app/confirmed-account.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        const removed = vi.fn();
+        await ctx.render(<ConfirmedAccountProvider owner="owner"><EscapeLayerProvider>
+            <ImageDetail part={item} origin={item} actions={actions} removed={removed} />
+        </EscapeLayerProvider></ConfirmedAccountProvider>);
+        expect(ctx.query('[data-agent-confirm="设为壁纸"]')).toBeNull();
+        expect(ctx.host.textContent).not.toContain("编辑此图");
+        expect(ctx.mustQuery("a[download]").getAttribute("download")).toBe("image-a.png");
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-detail-more"]').click());
+        expect(ctx.document.querySelectorAll('[role="menuitem"]')).toHaveLength(1);
+        await ctx.actFlush(() => ctx.document.querySelector<HTMLElement>('[data-ask-action="image-remove"]')!.click());
+        expect(ctx.document.querySelector('[role="alertdialog"]')?.textContent).toContain("2 个衍生版本、3 个共享引用");
+        expect(writes).toEqual([]);
+        await ctx.actFlush(() => ctx.document.querySelector<HTMLElement>('[data-ask-action="image-remove-confirm"]')!.click());
+        expect(writes).toEqual([{ path: "/api/ai/images/a/remove", body: { confirmed: true, copies: 3, children: 2 } }]);
+        expect(removed).toHaveBeenCalledOnce();
     }));
 });

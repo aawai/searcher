@@ -86,6 +86,7 @@
     margin: 0;
 }
 .research-stack {
+    grid-auto-rows: max-content;
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;

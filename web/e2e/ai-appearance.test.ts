@@ -11,6 +11,7 @@ import {
 import { scopedEnv, startFakeAiProvider } from "./helpers/fake-ai.ts";
 import { openE2eHarness, type E2eHarness } from "./helpers/production-app.ts";
 import { runE2eStep } from "./helpers/step.ts";
+import { checkResearchFooter, visibleAction } from "./helpers/ai-panels.ts";
 import { assertTouchSlot } from "./helpers/touch-target.ts";
 import { settlePresentation } from "./helpers/browser.ts";
 
@@ -145,13 +146,20 @@ test.each(cases)("四种风格的浅深色、触控窄窗、减少动效与 Esca
             await action(page, "settings").click();
             await action(page, "research").click();
             await page.locator('[data-ask-field="research-plan"]').waitFor();
-            await shot(page, label + "-research");
+            await checkResearchFooter(page, label + "-research");
             await page.keyboard.press("Escape");
             await dialog(page).waitFor({ state: "hidden" });
             await action(page, "model").click();
             await action(page, "manage-models").click();
             await page.locator("[data-ai-model]").first().waitFor();
             await shot(page, label + "-models");
+            await page.keyboard.press("Escape");
+            await dialog(page).waitFor({ state: "hidden" });
+            const save = action(page, "save-answer");
+            await save.press("Enter");
+            await action(page, "save-document").press("Enter");
+            await visibleAction(action(page, "submit-document"));
+            await shot(page, label + "-save-document");
             await page.keyboard.press("Escape");
             await dialog(page).waitFor({ state: "hidden" });
         }
@@ -264,7 +272,7 @@ test.each(cases)("一键确认横竖双图，多主题下占位、侧栏与按�
             await input(browser).waitFor();
             if (narrow) await action(browser, "history").first().tap();
             const sidebar = narrow ? browser.locator("[data-ask-drawer]") : browser;
-            const gallery = sidebar.locator(".ask-sidebar__nav-item");
+            const gallery = sidebar.locator('[data-ask-action="image-gallery"]');
             const dot = sidebar.locator('.ask-sidebar__item.is-active[data-streaming="true"] .ask-sidebar__streaming-dot');
             await dot.waitFor();
             if (reduced || highContrast) {
@@ -279,26 +287,48 @@ test.each(cases)("一键确认横竖双图，多主题下占位、侧栏与按�
             await gallery.waitFor();
             if (narrow) await assertTouchSlot(gallery);
             await shot(browser, label + "-sidebar");
-            if (label === "standard-light-desktop") {
-                await browser.locator(".ask-history-filter-trigger").click();
-                const select = browser.locator(".ask-history-filters select").first();
+            const inspectPanels = !!process.env.E2E_EVIDENCE_DIR && narrow === label.includes("-dark-");
+            if (label === "standard-light-desktop" || inspectPanels) {
+                const filters = sidebar.locator('[data-ask-action="history-filter"]');
+                if (narrow) await assertTouchSlot(filters);
+                await filters.press("Enter");
+                const select = browser.locator("[data-ask-history-filters] select").first();
+                await visibleAction(select);
+                await shot(browser, label + "-filters");
                 await select.selectOption("favorite");
                 expect(await select.isVisible()).toBe(true);
                 await select.selectOption("recent");
                 await browser.keyboard.press("Escape");
+                await select.waitFor({ state: "hidden" });
             }
             await gallery.click();
-            const wall = browser.locator(".image-gallery");
-            await wall.locator(".image-gallery__day").nth(1).waitFor();
-            expect(await wall.locator(".image-gallery__tile").count()).toBe(6);
+            const wall = browser.locator('[data-ask-gallery="grid"]');
+            await wall.locator("[data-ask-gallery-day]").nth(1).waitFor();
+            expect(await wall.locator("[data-ask-gallery-image]").count()).toBe(6);
             expect(await wall.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
-            if (narrow) await assertTouchSlot(wall.locator(".image-gallery__header > .button--icon"));
+            if (narrow) await assertTouchSlot(action(browser, "close-gallery"));
             await wall.locator("img").evaluateAll(async (images: HTMLImageElement[]) => {
                 await Promise.all(images.map((image) => image.decode()));
             });
             await shot(browser, label + "-gallery");
             await browser.keyboard.press("Escape");
             await wall.waitFor({ state: "hidden" });
+            if (inspectPanels) {
+                // Start with no staged studio draft; navigating must not silently discard it.
+                await browser.reload();
+                if (narrow) await action(browser, "history").first().tap();
+                await sidebar.locator('[data-ask-open-space="' + space.id + '"]').press("Enter");
+                await action(browser, "space-chat").waitFor();
+                await shot(browser, label + "-space");
+                await action(browser, "space-sources").press("Enter");
+                await action(browser, "add-source").press("Enter");
+                const kind = browser.locator('[data-ask-field="source-kind"]');
+                await kind.scrollIntoViewIfNeeded();
+                await visibleAction(kind);
+                await shot(browser, label + "-source");
+                await action(browser, "add-source").press("Enter");
+                await kind.waitFor({ state: "hidden" });
+            }
         });
     } finally {
         gate.resolve();

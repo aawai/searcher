@@ -51,13 +51,14 @@ async function imageFile(imageId: string, view: "icon" | "original", maxBytes?: 
 const wallpaperLimit = `原图超过壁纸大小上限（${WALLPAPER_MAX_BYTES / 1024 / 1024} MiB）`;
 export function useApplyImageAsWallpaper() {
     const app = useOptionalAppState();
+    const canWrite = useAiAccess()("images", "write");
     const local = !app?.user || app.deviceLocalAppearanceOverride;
     const owner = app?.user?.id;
     const localRef = useRef<{ local: boolean; owner?: string } | null>(null);
     useLayoutEffect(() => {
-        localRef.current = { local, owner };
+        localRef.current = canWrite ? { local, owner } : null;
         return () => { localRef.current = null; };
-    }, [local, owner]);
+    }, [local, owner, canWrite]);
 
     return async function applyImageAsWallpaper(imageId: string, bytes?: number): Promise<void> {
         if (!app) throw new Error("无法读取壁纸设置");
@@ -119,15 +120,21 @@ export function ImageSave({
     const previewKey = part.imageId + ":" + kind + ":" + reload;
     const [loaded, setLoaded] = useState("");
     const [broken, setBroken] = useState("");
+    const allowed = canSave && (kind !== "source" || canSaveSource);
+    const [targetsRetry, setTargetsRetry] = useState(0);
+    const [targetsError, setTargetsError] = useState("");
+    const [loading, setLoading] = useState(true);
     const active = useRef(true);
-    useEffect(() => {
-        active.current = true;
+    useLayoutEffect(() => {
+        active.current = allowed;
         return () => {
             active.current = false;
         };
-    }, []);
+    }, [allowed]);
     useEffect(() => {
-        if (!canSave || (kind === "source" && !canSaveSource)) return;
+        if (!allowed) return;
+        setLoading(true);
+        setTargetsError("");
         const ctl = new AbortController();
         const signal = ctl.signal;
         const load =
@@ -139,11 +146,13 @@ export function ImageSave({
         load.then((values) => {
             if (!signal.aborted) setOptions(values);
         }).catch((e) => {
-            if (!signal.aborted) setError(e.message);
+            if (!signal.aborted) setTargetsError(e.message || "保存目标加载失败");
+        }).finally(() => {
+            if (!signal.aborted) setLoading(false);
         });
         return () => ctl.abort();
-    }, [kind, loadWebApps, canSave, canSaveSource]);
-    if (!canSave || (kind === "source" && !canSaveSource)) return null;
+    }, [kind, loadWebApps, allowed, targetsRetry]);
+    if (!allowed) return null;
     async function save() {
         setSaving(true);
         setError("");
@@ -166,6 +175,7 @@ export function ImageSave({
                     const doc = await api<DocumentDto>(url);
                     if (!active.current) return;
                     const asset = await uploadDocumentAsset(id, file, "image");
+                    if (!active.current) return;
                     try {
                         await api(
                             url,
@@ -226,13 +236,18 @@ export function ImageSave({
                     setReload((value) => value + 1);
                 }}>重新加载</Button>
             </p>}
+            {loaded !== previewKey && broken !== previewKey && <p role="status">预览加载中…</p>}
+            {targetsError && <p role="alert">{targetsError}
+                <Button variant="link" onClick={() => setTargetsRetry(v => v + 1)}>重试</Button>
+            </p>}
                 <div className="flex flex-col gap-1">
                     <span className="text-sm font-medium">保存到</span>
                     <Select
+                        disabled={loading || !!targetsError || saving}
                         items={[
                             {
                                 value: "__none__",
-                                label: options.length ? "请选择" : "暂无可选目标",
+                                label: loading ? "加载中…" : options.length ? "请选择" : "暂无可选目标",
                             },
                             ...options.map((t) => ({ value: t.id, label: t.name })),
                         ]}
@@ -246,7 +261,7 @@ export function ImageSave({
                         </SelectTrigger>
                         <SelectContent>
                             <SelectItem value="__none__">
-                                {options.length ? "请选择" : "暂无可选目标"}
+                                {loading ? "加载中…" : options.length ? "请选择" : "暂无可选目标"}
                             </SelectItem>
                             {options.map((t) => (
                                 <SelectItem value={t.id} key={t.id}>
@@ -276,7 +291,7 @@ export function ImageSave({
                 variant="default"
                 data-agent-confirm={choices[kind]}
                 disabled={
-                    loaded !== previewKey || saving ||
+                    loaded !== previewKey || loading || !!targetsError || saving ||
                     !id ||
                     (kind === "source" && !name.trim())
                 }

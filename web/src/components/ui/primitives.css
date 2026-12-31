@@ -1401,8 +1401,23 @@
             -webkit-backdrop-filter: none;
             backdrop-filter: none;
         }
-        & :is(.overflow-fade-x, [data-overflow-fade="x"])::before,
-        & :is(.overflow-fade-x, [data-overflow-fade="x"])::after,
+        & [data-ask-overflow] {
+            &::before, &::after {
+                inset-block: min(50%, 2rem) auto;
+                transform: translateY(-50%);
+                width: 0;
+                border-block: 6px solid transparent;
+                background: none;
+            }
+            &::before {
+                border-inline-end: 7px solid currentColor;
+            }
+            &::after {
+                border-inline-start: 7px solid currentColor;
+            }
+        }
+        & :is(.overflow-fade-x, [data-overflow-fade="x"]):not([data-ask-overflow])::before,
+        & :is(.overflow-fade-x, [data-overflow-fade="x"]):not([data-ask-overflow])::after,
         & :is(.sliding-indicator, [data-sliding-indicator], [data-slot="radio-group"][data-variant="segmented"], [data-slot="tabs-list"][data-variant="default"], [data-slot="tabs-list"][data-variant="line"])::before {
             display: none;
         }
@@ -1463,8 +1478,25 @@
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
     }
-    :is(.overflow-fade-x, [data-overflow-fade="x"])::before,
-    :is(.overflow-fade-x, [data-overflow-fade="x"])::after,
+    [data-ask-overflow] {
+        &::before, &::after {
+            inset-block: min(50%, 2rem) auto;
+            transform: translateY(-50%);
+            width: 0;
+            border-block: 6px solid transparent;
+            background: none;
+            forced-color-adjust: none;
+            color: CanvasText;
+        }
+        &::before {
+            border-inline-end: 7px solid currentColor;
+        }
+        &::after {
+            border-inline-start: 7px solid currentColor;
+        }
+    }
+    :is(.overflow-fade-x, [data-overflow-fade="x"]):not([data-ask-overflow])::before,
+    :is(.overflow-fade-x, [data-overflow-fade="x"]):not([data-ask-overflow])::after,
     :is(.sliding-indicator, [data-sliding-indicator], [data-slot="radio-group"][data-variant="segmented"], [data-slot="tabs-list"][data-variant="default"], [data-slot="tabs-list"][data-variant="line"])::before {
         display: none;
     }

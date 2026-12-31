@@ -1,7 +1,7 @@
-import { useVisibleConversations } from "./useVisibleConversations.tsx";
+import { useConversationKeys, useVisibleConversations } from "./useVisibleConversations.tsx";
+import { ConversationTime, useRepeatedTitles } from "./ConversationTime.tsx";
 import { useAiAccess } from "./ai-access.tsx";
 import {
-    type KeyboardEvent as ReactKeyboardEvent,
     memo,
     type RefObject,
     type ReactNode,
@@ -72,6 +72,7 @@ interface ConversationSidebarProps {
     drawerOpen: boolean;
     onDrawerOpenChange: (open: boolean) => void;
     narrow?: boolean;
+    desktopCollapsed?: boolean;
     keepDrawerOpenOnSelect?: boolean;
     transparentBackdrop?: boolean;
     restoreFocusRef?: RefObject<HTMLElement | null>;
@@ -82,30 +83,26 @@ interface ConversationSidebarProps {
     onDeleteConversation: (id: string, title: string) => Promise<void>;
 }
 
+function currentConversation(panel: HTMLElement) {
+    return panel.querySelector<HTMLElement>('[data-ask-conversation][aria-current="page"]') ??
+        panel.querySelector<HTMLElement>('[data-ask-space-conversation][aria-current="page"]:not([hidden] *)');
+}
+
 function askDrawerInitialFocus(panel: HTMLElement): HTMLElement {
     return (
-        panel.querySelector<HTMLElement>('[aria-current="page"]') ??
+        currentConversation(panel) ??
         panel.querySelector<HTMLElement>('[data-ask-action="new"]') ??
         panel
     );
 }
 
-function bucket(time: number) {
-    const today = new Date();
-    const date = new Date(time);
-    const days = Math.floor(
-        (new Date(
-            today.getFullYear(),
-            today.getMonth(),
-            today.getDate(),
-        ).getTime() -
-            new Date(
-                date.getFullYear(),
-                date.getMonth(),
-                date.getDate(),
-            ).getTime()) /
-            86400000,
-    );
+function localDay(date: Date) {
+    // Compare calendar days rather than elapsed hours across DST changes.
+    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000;
+}
+
+function bucket(time: number, today: number) {
+    const days = today - localDay(new Date(time));
     return days <= 0
         ? "今天"
         : days === 1
@@ -119,6 +116,7 @@ const ConversationSidebarItem = memo(function ConversationSidebarItem({
     item,
     isSelected,
     isStreaming,
+    showTime,
     filter,
     renaming,
     onSelect,
@@ -136,6 +134,7 @@ const ConversationSidebarItem = memo(function ConversationSidebarItem({
     item: AiConversationDto;
     isSelected: boolean;
     isStreaming: boolean;
+    showTime: boolean;
     filter: string;
     renaming: boolean;
     onSelect: (id: string) => void;
@@ -290,6 +289,7 @@ const ConversationSidebarItem = memo(function ConversationSidebarItem({
                     <Button
                         ref={titleButtonRef}
                         data-ask-conversation={item.id}
+                        data-hit-axis="y"
                         type="button"
                         variant="content"
                         className="ask-sidebar__item-title flex min-h-[var(--control-height)] min-w-0 flex-1 items-center justify-start rounded-[inherit] px-2 text-left"
@@ -316,6 +316,7 @@ const ConversationSidebarItem = memo(function ConversationSidebarItem({
                                 ),
                             )}
                         </span>
+                        {showTime && <ConversationTime value={item.updatedAt} />}
                     </Button>
                 )}
 
@@ -323,7 +324,7 @@ const ConversationSidebarItem = memo(function ConversationSidebarItem({
                     <span
                         className="ask-sidebar__streaming-dot"
                         data-streaming="true"
-                        role="status"
+                        role="img"
                         aria-label="正在生成"
                     />
                 )}
@@ -378,6 +379,7 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
     filter,
     onFilterChange,
     grouped,
+    repeatedTitles,
     boundary,
     expand,
     activeIndex,
@@ -414,6 +416,7 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
     isSheet: boolean;
     filter: string;
     onFilterChange: (next: string) => void;
+    repeatedTitles: ReadonlySet<string>;
     grouped: Partial<Record<Group, AiConversationDto[]>>;
     boundary: ReactNode;
     expand?: () => void;
@@ -434,28 +437,31 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
     onRenameConversation: (id: string, newTitle: string) => Promise<void>;
     onDeleteConversation: (id: string, title: string) => Promise<void>;
 }) {
+    const [top, setTop] = useState<HTMLDivElement | null>(null);
     const listRef = useRef<HTMLDivElement>(null);
     useScrollEdges(listRef, [filteredCount, grouped]);
-    const advanceFrom = useRef<HTMLButtonElement | null>(null);
+    const handleListKeyDown = useConversationKeys(
+        search.remote ? ".ask-history-hits .ask-sidebar__item-title" : ".ask-sidebar__item-title",
+        search.remote ? search.loadMore : expand,
+        search.loadingMore,
+    );
     useLayoutEffect(() => {
         const list = listRef.current;
-        if (!list || activeIndex < 0 || !activeId) return;
-        const current = list.querySelector<HTMLElement>('[data-ask-conversation][aria-current="page"]');
-        if (!current) return;
-        const row = current.getBoundingClientRect();
-        const bounds = list.getBoundingClientRect();
-        if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
-        else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
-    }, [activeId, activeIndex]);
-    useLayoutEffect(() => {
-        const from = advanceFrom.current;
-        if (!from) return;
-        advanceFrom.current = null;
-        if (from.ownerDocument.activeElement !== from) return;
-        const buttons = listRef.current!.querySelectorAll<HTMLButtonElement>(".ask-sidebar__item-title");
-        const index = Array.prototype.indexOf.call(buttons, from);
-        if (index >= 0) buttons[index + 1]?.focus();
-    }, [grouped]);
+        if (!list || !activeId || isSheet !== drawerOpen) return;
+        const reveal = () => {
+            const current = currentConversation(list);
+            if (!current) return;
+            const row = current.getBoundingClientRect();
+            const bounds = list.getBoundingClientRect();
+            if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
+            else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
+        };
+        reveal();
+        if (typeof ResizeObserver === "undefined") return;
+        const observer = new ResizeObserver(reveal);
+        observer.observe(list);
+        return () => observer.disconnect();
+    }, [activeId, activeIndex, drawerOpen, isSheet]);
 
     const handleItemSelect = useCallback(
         (id: string) => {
@@ -494,6 +500,7 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
             key={item.id}
             item={item}
             isSelected={item.id === activeId}
+            showTime={repeatedTitles.has(item.title)}
             isStreaming={streamingConversationIds.has(item.id)}
             filter={filter}
             renaming={renamingId === item.id}
@@ -508,49 +515,9 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
         />
     );
 
-    const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-        if (event.ctrlKey || event.metaKey || event.altKey) return;
-        const target = event.target as HTMLElement;
-        const rowTitle = target.closest<HTMLButtonElement>(
-            ".ask-sidebar__item-title",
-        );
-        if (!rowTitle) return;
-        const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
-        if (!keys.includes(event.key)) return;
-        const list = listRef.current;
-        if (!list) return;
-        const buttons = Array.from(
-            list.querySelectorAll<HTMLButtonElement>(
-                ".ask-sidebar__item-title",
-            ),
-        );
-        const currentIndex = buttons.indexOf(rowTitle);
-        if (currentIndex < 0) return;
-        let nextIndex = -1;
-        if (event.key === "ArrowDown") {
-            if (currentIndex === buttons.length - 1 && expand) {
-                event.preventDefault();
-                advanceFrom.current = rowTitle;
-                expand();
-                return;
-            }
-            nextIndex = Math.min(currentIndex + 1, buttons.length - 1);
-        } else if (event.key === "ArrowUp") {
-            nextIndex = Math.max(currentIndex - 1, 0);
-        } else if (event.key === "Home") {
-            nextIndex = 0;
-        } else if (event.key === "End") {
-            nextIndex = buttons.length - 1;
-        }
-        if (nextIndex >= 0) {
-            event.preventDefault();
-            buttons[nextIndex].focus();
-        }
-    };
-
     return (
         <div className="ask-sidebar__content flex h-full min-h-0 min-w-0 flex-col gap-2 p-3">
-            <div className="ask-sidebar__top flex shrink-0 flex-col gap-2 pb-1">
+            <div ref={setTop} className="ask-sidebar__top flex shrink-0 flex-col gap-2 pb-1">
                 <div className="ask-sidebar__top-row flex min-w-0 items-center gap-1">
                     <Button
                         variant="ghost"
@@ -632,6 +599,7 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
                     >
                         <SearchField
                             wrapperClassName="ask-sidebar__search"
+                            data-ask-field="history-search"
                             value={filter}
                             onValueChange={onFilterChange}
                             clearLabel="清空搜索"
@@ -639,7 +607,7 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
                             aria-label="搜索历史对话"
                         />
                     </div>
-                    {search.renderControls(isSheet ? drawerOpen : !drawerOpen)}
+                    {search.renderControls(isSheet ? drawerOpen : !drawerOpen, top)}
                 </div>
             </div>
 
@@ -650,7 +618,7 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
                 aria-label="历史对话列表"
                 onKeyDown={handleListKeyDown}
             >
-                {spacesSlot}
+                {spacesSlot && <div hidden={search.remote}>{spacesSlot}</div>}
                 {error && <div role="alert">{error}</div>}
                 {search.remote
                     ? search.results((id, message) => {
@@ -709,6 +677,7 @@ export const ConversationSidebar = memo(function ConversationSidebar({
     drawerOpen,
     onDrawerOpenChange,
     narrow = false,
+    desktopCollapsed = false,
     keepDrawerOpenOnSelect = false,
     transparentBackdrop = false,
     restoreFocusRef,
@@ -732,7 +701,7 @@ export const ConversationSidebar = memo(function ConversationSidebar({
     const { view, remote, closeFilters } = search;
     useEffect(() => {
         closeFilters();
-    }, [drawerOpen]);
+    }, [drawerOpen, desktopCollapsed]);
     const onOrganize = useCallback<Organize>(
         (item, field, value) => {
             setError("");
@@ -790,7 +759,9 @@ export const ConversationSidebar = memo(function ConversationSidebar({
         view + ":" + (spaceId ?? ""),
         activeId,
     );
+    const repeatedTitles = useRepeatedTitles(search.favoriteRows ?? ordered);
     const grouped = useMemo(() => {
+        const today = localDay(new Date());
         const groups: Partial<Record<Group, AiConversationDto[]>> = {};
         for (const item of items ?? []) {
             const group =
@@ -798,7 +769,7 @@ export const ConversationSidebar = memo(function ConversationSidebar({
                     ? "最近关闭"
                     : item.pinnedAt != null
                       ? "置顶"
-                      : bucket(item.updatedAt);
+                      : bucket(item.updatedAt, today);
             (groups[group] ??= []).push(item);
         }
         return groups;
@@ -815,6 +786,7 @@ export const ConversationSidebar = memo(function ConversationSidebar({
         filter,
         onFilterChange: setFilter,
         grouped,
+        repeatedTitles,
         boundary,
         expand,
         activeIndex,
@@ -838,6 +810,8 @@ export const ConversationSidebar = memo(function ConversationSidebar({
     return (
         <>
             <aside
+                data-ask-history-panel=""
+                inert={desktopCollapsed}
                 className="ask-sidebar flex h-full w-[var(--layout-ask-sidebar)] shrink-0 flex-col bg-[var(--surface-grouped-canvas)]"
                 aria-label="历史对话"
             >

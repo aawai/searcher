@@ -1224,6 +1224,7 @@ function AskWorkspaceContent({
                 data-space-home={session.home ? true : undefined}
             >
                 <ConversationSidebar
+                    desktopCollapsed={desktopSidebarCollapsed}
                     onLocateMessage={session.open}
                     onHistoryChange={session.refreshHistory}
                     onOpenGallery={can("images", "read") ? () => {
@@ -1234,13 +1235,16 @@ function AskWorkspaceContent({
                     spacesSlot={
                         <SpaceNavigator
                             state={session.spaces}
-                            activeId={session.conversation?.id ?? null}
+                            activeId={session.home ? null : (session.conversation?.id ?? null)}
                             streamingConversationIds={session.activeConversationIds}
                             onOpenSpace={(id) => {
                                 session.setHome(id);
                                 setDrawerOpen(false);
                             }}
-                            onOpenConversation={session.open}
+                            onOpenConversation={(id) => {
+                                handleSelectSidebarConversation(id);
+                                if (!keepDrawerOpenOnSelect) setDrawerOpen(false);
+                            }}
                         />
                     }
                     onMoveConversation={
@@ -1254,7 +1258,7 @@ function AskWorkspaceContent({
                     spaceNames={session.names}
                     history={history}
                     historyLoaded={baseLoaded}
-                    activeId={conversation?.conversation.id ?? null}
+                    activeId={session.home ? null : (conversation?.conversation.id ?? null)}
                     streamingConversationIds={session.activeConversationIds}
                     drawerOpen={drawerOpen}
                     onDrawerOpenChange={setDrawerOpen}

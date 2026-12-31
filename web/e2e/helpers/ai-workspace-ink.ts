@@ -30,9 +30,16 @@ export function workspaceInk(page: Page) {
                 const fg = luminance();
                 return +((Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)).toFixed(2);
             }
+            // A checked switch paints a thumb, not its inherited text color.
+            const thumb = el.matches('[role="switch"]') && el.querySelector(":scope > span");
+            const dot = el.matches('[role="status"][data-streaming="true"]');
+            const shape = el.matches("[data-ask-image-state]") && el.querySelector('[aria-hidden="true"]');
             return {
                 font: style.fontSize,
-                ink: ratio(style.color),
+                ink: dot ? ratio(style.backgroundColor, true) : ratio(thumb ? getComputedStyle(thumb).backgroundColor : style.color),
+                ...(dot && { indicator: "activity-dot" }),
+                ...(thumb && { indicator: "switch-thumb" }),
+                ...(shape && { sizeOutline: ratio(getComputedStyle(shape).borderTopColor) }),
                 border: ratio(style.borderTopColor),
                 outline: style.outlineStyle === "none" ? null : {
                     width: style.outlineWidth, style: style.outlineStyle, ratio: ratio(style.outlineColor, true),
@@ -52,7 +59,9 @@ export function workspaceInk(page: Page) {
             icon: 'button:not(:disabled) svg',
             field: 'textarea:not([aria-hidden="true"]),input[type="text"],input[type="search"]',
             selected: '[aria-selected="true"],[aria-checked="true"],[aria-current="page"],[aria-pressed="true"]',
-            waiting: '[data-ask-image-state="waiting"],[data-ask-image-state="generating"],[role="status"]',
+            waiting: '[data-ask-image-state="waiting"]',
+            generating: '[data-ask-image-state="generating"]',
+            status: '[role="status"]',
             alert: '[role="alert"],[data-tone="warning"]',
             title: 'h1,h2,h3',
             focus: ':focus-visible',

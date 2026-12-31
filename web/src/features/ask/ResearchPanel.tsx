@@ -375,150 +375,153 @@ function Plan({
         invalidLimits;
     return (
         <>
-            <fieldset className="research-stack" disabled={busy}>
-                {sourceError}
-                <label>
-                    研究计划
-                    <Textarea
-                        rows={4}
-                        maxLength={2000}
-                        data-ask-field="research-plan"
-                        placeholder="写下研究问题、要核对的结论和比较维度"
-                        value={plan}
-                        onInput={(e) => setPlan(e.currentTarget.value)}
-                    />
-                </label>
-                <p>至少选择一种来源。研究只核验以下范围，不发送对话历史。</p>
-                {canUseSources && (
-                    <div>
-                        <strong>资料 · {chosen.length}/12</strong>
-                        <SourcePicker
-                            uniqueVersions
-                            spaceId={spaceId}
-                            value={chosen}
-                            onChange={setChosen}
+            <div className="research-stack" data-ask-research-scroll="">
+                <fieldset className="research-fields-stack" disabled={busy}>
+                    {sourceError}
+                    <label>
+                        研究计划
+                        <Textarea
+                            rows={4}
+                            maxLength={2000}
+                            data-ask-field="research-plan"
+                            placeholder="写下研究问题、要核对的结论和比较维度"
+                            value={plan}
+                            onInput={(e) => setPlan(e.currentTarget.value)}
                         />
-                        {chosen.map((s) => (
-                            <Button
-                                key={`${s.sourceId}:${s.versionId}`}
-                                variant="ghost"
-                                onClick={() =>
-                                    setChosen(
-                                        chosen.filter(
-                                            (v) => !sameSource(v, s),
-                                        ),
-                                    )
-                                }
-                            >
-                                移除 · {sourceLabel(sources, s)}
-                            </Button>
-                        ))}
-                    </div>
-                )}
-                <label>
-                    指定网页 · 每行一个 HTTPS 地址
-                    <Textarea
-                        rows={3}
-                        placeholder="https://example.org/report"
-                        data-ask-field="research-pages"
-                        aria-invalid={!!pageError}
-                        aria-describedby={pageError ? "research-page-error" : undefined}
-                        disabled={offline}
-                        value={offline ? "" : urls}
-                        onInput={(e) => setUrls(e.currentTarget.value)}
-                    />
-                </label>
-                <label className="research-check">
-                    <Checkbox
-                        disabled={offline}
-                        data-ask-field="research-web"
-                        indeterminate={pending && webChoice === undefined}
-                        checked={web}
-                        onCheckedChange={(next) => setWeb(next)}
-                    />
-                    允许全网搜索（不限指定站点）
-                </label>
-                {pageError && <p role="alert" id="research-page-error">{pageError}</p>}
-                {!offline && initial?.web && webChoice === undefined && !pending && !sameChannel && (
-                    <p role="alert">原搜索通道已变更或不可用，未沿用全网搜索授权。{channel && `如需改用 ${channel.name}，请重新勾选。`}</p>
-                )}
-                <p>
-                    {offline && "空间已关闭联网，请选择资料。"}
-                    {!!pages.length && "指定网页只允许同源重定向。"}
-                    {pending ? channelError ? null : "正在读取全网搜索通道…" : !offline && (web
-                        ? channel
-                            ? "仅研究计划发送给 " +
-                              channel.name +
-                              "，不发送文件或历史。"
-                            : "没有可用的外部搜索通道，请关闭全网搜索。"
-                        : pages.length ? "仅访问指定站点，不搜索全网。" : "不访问网页或搜索全网。")}
-                </p>
-                {pending && channelError && (
-                    <p role="alert">
-                        {channelError} <Button onClick={() => setChannelError("")}>重试</Button>
-                        <Button onClick={() => setWeb(false)}>不搜索全网</Button>
-                    </p>
-                )}
-                <div className="flex flex-col gap-1">
-                    <span className="text-sm font-medium">核验模型</span>
-                    <Select
-                        items={options.map((m) => ({
-                            value: m.id,
-                            label: `${m.providerName ?? m.providerId} · ${m.displayName}`,
-                        }))}
-                        value={pk}
-                        onValueChange={(value) => { if (value) setPk(value); }}
-                    >
-                        <SelectTrigger aria-label="核验模型" data-ask-field="research-model"><SelectValue placeholder="选择模型" /></SelectTrigger>
-                        <SelectContent>
-                            {options.map((m) => (
-                                <SelectItem key={m.id} value={m.id}>
-                                    {`${m.providerName ?? m.providerId} · ${m.displayName}`}
-                                </SelectItem>
+                    </label>
+                    <p>至少选择一种来源。研究只核验以下范围，不发送对话历史。</p>
+                    {canUseSources && (
+                        <div>
+                            <strong>资料 · {chosen.length}/12</strong>
+                            <SourcePicker
+                                uniqueVersions
+                                spaceId={spaceId}
+                                value={chosen}
+                                onChange={setChosen}
+                            />
+                            {chosen.map((s) => (
+                                <Button
+                                    key={`${s.sourceId}:${s.versionId}`}
+                                    variant="ghost"
+                                    onClick={() =>
+                                        setChosen(
+                                            chosen.filter(
+                                                (v) => !sameSource(v, s),
+                                            ),
+                                        )
+                                    }
+                                >
+                                    移除 · {sourceLabel(sources, s)}
+                                </Button>
                             ))}
-                        </SelectContent>
-                    </Select>
-                </div>
-                {!model && <p role="alert">核验模型不可用，请选择有效的文字模型。</p>}
-                <p>
-                    {model && <>接收方：{model.providerName ?? model.providerId} · {model.modelId}。 </>}
-                    核验模型将收到计划和所选资料、网页的标题与摘录。
-                    {!pending && <>预计 {estimatedCalls} 次调用（网页 {pages.length}、搜索 {Number(web)}、核验 1），每次重定向另计。</>}
-                    暂停计入时长。
-                </p>
-                <details>
-                    <summary className="touch-target" data-hit-axis="y">调整上限 · 最多 {calls} 次调用，{minutes} 分钟</summary>
-                    <div className="research-fields">
-                        <label>
-                            调用上限（1–42）
-                            <Input
-                                type="number"
-                                min={1}
-                                max={42}
-                                value={calls}
-                                onInput={(e) => setCalls(Number(e.currentTarget.value))}
-                            />
-                        </label>
-                        <label>
-                            分钟（1–10）
-                            <Input
-                                type="number"
-                                min={1}
-                                max={10}
-                                value={minutes}
-                                onInput={(e) =>
-                                    setMinutes(Number(e.currentTarget.value))
-                                }
-                            />
-                        </label>
+                        </div>
+                    )}
+                    <label>
+                        指定网页 · 每行一个 HTTPS 地址
+                        <Textarea
+                            rows={3}
+                            placeholder="https://example.org/report"
+                            data-ask-field="research-pages"
+                            aria-invalid={!!pageError}
+                            aria-describedby={pageError ? "research-page-error" : undefined}
+                            disabled={offline}
+                            value={offline ? "" : urls}
+                            onInput={(e) => setUrls(e.currentTarget.value)}
+                        />
+                    </label>
+                    <label className="research-check">
+                        <Checkbox
+                            disabled={offline}
+                            data-ask-field="research-web"
+                            indeterminate={pending && webChoice === undefined}
+                            checked={web}
+                            onCheckedChange={(next) => setWeb(next)}
+                        />
+                        允许全网搜索（不限指定站点）
+                    </label>
+                    {pageError && <p role="alert" id="research-page-error">{pageError}</p>}
+                    {!offline && initial?.web && webChoice === undefined && !pending && !sameChannel && (
+                        <p role="alert">原搜索通道已变更或不可用，未沿用全网搜索授权。{channel && `如需改用 ${channel.name}，请重新勾选。`}</p>
+                    )}
+                    <p>
+                        {offline && "空间已关闭联网，请选择资料。"}
+                        {!!pages.length && "指定网页只允许同源重定向。"}
+                        {pending ? channelError ? null : "正在读取全网搜索通道…" : !offline && (web
+                            ? channel
+                                ? "仅研究计划发送给 " +
+                                  channel.name +
+                                  "，不发送文件或历史。"
+                                : "没有可用的外部搜索通道，请关闭全网搜索。"
+                            : pages.length ? "仅访问指定站点，不搜索全网。" : "不访问网页或搜索全网。")}
+                    </p>
+                    {pending && channelError && (
+                        <p role="alert">
+                            {channelError} <Button onClick={() => setChannelError("")}>重试</Button>
+                            <Button onClick={() => setWeb(false)}>不搜索全网</Button>
+                        </p>
+                    )}
+                    <div className="flex flex-col gap-1">
+                        <span className="text-sm font-medium">核验模型</span>
+                        <Select
+                            items={options.map((m) => ({
+                                value: m.id,
+                                label: `${m.providerName ?? m.providerId} · ${m.displayName}`,
+                            }))}
+                            value={pk}
+                            onValueChange={(value) => { if (value) setPk(value); }}
+                        >
+                            <SelectTrigger aria-label="核验模型" data-ask-field="research-model"><SelectValue placeholder="选择模型" /></SelectTrigger>
+                            <SelectContent>
+                                {options.map((m) => (
+                                    <SelectItem key={m.id} value={m.id}>
+                                        {`${m.providerName ?? m.providerId} · ${m.displayName}`}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
                     </div>
-                </details>
-                {invalidLimits ? (
-                    <p role="alert">请展开调整上限，填写 1–42 次调用和 1–10 分钟的整数。</p>
-                ) : !pending && calls < estimatedCalls && (
-                    <p role="status">调用上限低于预计次数，可能只能保留部分证据，无法完成核验。</p>
-                )}
-            </fieldset>
+                    {!model && <p role="alert">核验模型不可用，请选择有效的文字模型。</p>}
+                    <p>
+                        {model && <>接收方：{model.providerName ?? model.providerId} · {model.modelId}。 </>}
+                        核验模型将收到计划和所选资料、网页的标题与摘录。
+                        {!pending && <>预计 {estimatedCalls} 次调用（网页 {pages.length}、搜索 {Number(web)}、核验 1），每次重定向另计。</>}
+                        暂停计入时长。
+                    </p>
+                    <details>
+                        <summary className="touch-target" data-hit-axis="y" data-ask-action="research-limits">调整上限 · 最多 {calls} 次调用，{minutes} 分钟</summary>
+                        <div className="research-fields">
+                            <label>
+                                调用上限（1–42）
+                                <Input
+                                    type="number"
+                                    min={1}
+                                    max={42}
+                                    value={calls}
+                                    onInput={(e) => setCalls(Number(e.currentTarget.value))}
+                                />
+                            </label>
+                            <label>
+                                分钟（1–10）
+                                <Input
+                                    type="number"
+                                    min={1}
+                                    max={10}
+                                    data-ask-field="research-minutes"
+                                    value={minutes}
+                                    onInput={(e) =>
+                                        setMinutes(Number(e.currentTarget.value))
+                                    }
+                                />
+                            </label>
+                        </div>
+                    </details>
+                    {invalidLimits ? (
+                        <p role="alert">请展开调整上限，填写 1–42 次调用和 1–10 分钟的整数。</p>
+                    ) : !pending && calls < estimatedCalls && (
+                        <p role="status">调用上限低于预计次数，可能只能保留部分证据，无法完成核验。</p>
+                    )}
+                </fieldset>
+            </div>
             <DialogFooter bordered>
                 {error && <p role="alert">{error}</p>}
                 <Button variant="default" data-ask-action="research-submit" disabled={busy || invalid} onClick={submit}>
@@ -855,7 +858,7 @@ function Run({
     const step = (task.progress as { step?: string } | null)?.step;
     return (
         <>
-            <div className="research-stack" ref={bodyRef}>
+            <div className="research-stack" data-ask-research-scroll="" ref={bodyRef}>
                 {sourceError}
                 {p.plan.length > 72 ? (
                     <details>

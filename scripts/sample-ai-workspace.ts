@@ -274,12 +274,12 @@ async function sampleGallery() {
     });
     const open = now();
     await action("image-gallery").click();
-    const grid = page.locator(".image-gallery__wall img");
+    const grid = page.locator('[data-ask-gallery="grid"] [data-ask-gallery-image] img');
     await grid.first().waitFor();
     const visible = await grid.evaluateAll(
         async (images: HTMLImageElement[]) => {
             const bounds = images[0]
-                .closest(".image-studio")!
+                .closest("[data-ask-gallery-scroll]")!
                 .getBoundingClientRect();
             const shown = images.filter((img) => {
                 const rect = img.getBoundingClientRect();
@@ -305,13 +305,10 @@ async function sampleGallery() {
     );
     assert.equal(first.originals, 0);
     await grid.first().click();
-    const compare = page.locator(".image-studio-compare img");
+    const compare = page.locator("[data-ask-image-preview] img");
     await compare.first().waitFor();
-    await action("image-more").click();
-    await action("image-versions").click();
-    const other = page.locator(
-        '.image-studio button[aria-pressed="false"]',
-    );
+    await action("image-compare").click();
+    const other = action("compare-version");
     await other.waitFor();
     const switchStart = now();
     await other.click();

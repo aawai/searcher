@@ -291,6 +291,7 @@ export function SearcherThread({
         <Button
             variant="outline"
             className="ask-jump-latest"
+            data-ask-action="jump-latest"
             data-streaming={isStreaming ? "true" : undefined}
             onClick={onJumpToLatest}
             aria-label="跳到最新内容"

@@ -1,5 +1,7 @@
 import type { DocumentDto } from "../../src/shared/documents.ts";
 import type { ArtifactLink } from "../../src/shared/ai/artifacts.ts";
+import { AiBlobStore } from "../../src/internal/storage/binary-asset-store.ts";
+import { readFromGallery, seedGalleryReading } from "./helpers/ai-reading.ts";
 import sharp from "sharp";
 import { createRandomId } from "../src/lib/random-id.ts";
 import { AiSpaceService } from "../../src/features/ai/space-service.ts";
@@ -9,7 +11,7 @@ import type { ContextPreview } from "../../src/shared/ai/context.ts";
 import type { SourceSelection } from "../../src/shared/ai/sources.ts";
 import { saveBackground } from "../../src/features/ai/context-references.ts";
 import { redact } from "../../src/features/ai/task-state.ts";
-import { configureResearch, modelRow, providerFooter, setting, visibleAction } from "./helpers/ai-panels.ts";
+import { checkResearchFooter, configureResearch, modelRow, providerFooter, setting, visibleAction } from "./helpers/ai-panels.ts";
 import { interactionRecord } from "./helpers/ai-image-interactions.ts";
 import { settlePresentation } from "./helpers/browser.ts";
 import type { Page, Request } from "playwright";
@@ -28,9 +30,9 @@ import {
 } from "./helpers/production-app.ts";
 import { runE2eStep } from "./helpers/step.ts";
 import { openNoteRows } from "./helpers/library.ts";
-import { identitySample, readSample, seedReading } from "./helpers/ai-workspace-samples.ts";
+import { identitySample, imageSample, readSample, seedReading } from "./helpers/ai-workspace-samples.ts";
 import {
-    action, closed, closeContext, dialog, fixture, input, reply, send, setup, shot, viewport,
+    action, closed, closeContext, dialog, enableImageTarget, fixture, input, reply, send, setup, shot, viewport,
 } from "./helpers/ai-conversation.ts";
 
 async function openContext(page: Page) {
@@ -869,18 +871,16 @@ test("工作台只发送 CRLF 原文选区，回答可写回同一来源并撤�
     });
 });
 
-test("两个浏览器同时审阅：文档冲突不覆盖，重核对后只追加一次，撤销保留对端修改", async () => {
+test("路径 E：从图库和同名历史定位，读宽表和代码，两个浏览器同时审阅：文档冲突不覆盖，重核对后只追加一次，撤销保留对端修改", async () => {
     using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", {
         keepExisting: true,
     });
     await using fake = await startFakeAiProvider(fixture);
-    await using harness = await openE2eHarness();
-    const { user, options } = await setup(
-        harness,
-        fake.origin,
-        "ai_document_conflict",
-    );
-    const { page } = await harness.newPage(options);
+    const aiBlobs = new AiBlobStore(":memory:");
+    await using harness = await openE2eHarness({ app: { aiBlobs } });
+    const { user, options } = await setup(harness, fake.origin, "ai_document_conflict");
+    const sample = await seedGalleryReading(harness, aiBlobs, user);
+    const { page } = await harness.newPage({ ...options, hasTouch: true });
     const peer = await harness.newPage(options);
     const path = harness.origin + "/ask/" + user.conversationId;
     const title = "Station log 977";
@@ -889,6 +889,7 @@ test("两个浏览器同时审阅：文档冲突不覆盖，重核对后只追�
     const remote = "entry-peer-914";
     const accept = (tab: Page) => action(tab, "submit-document");
     await Promise.all([page.goto(path), peer.page.goto(path)]);
+    const journey = await readFromGallery(page, harness.origin, user, sample);
     const target = await apiRequest<DocumentDto>(
         page,
         "/api/documents",
@@ -980,6 +981,7 @@ test("两个浏览器同时审阅：文档冲突不覆盖，重核对后只追�
             expect(restored.body).toBe(before.body);
             expect(restored.version).toBe(saved.version + 1);
             expect(fake.chatBodies).toHaveLength(0);
+            await interactionRecord("E-reading", { ...journey, target: target.id, before, saved, restored, calls: fake.chatBodies.length });
         },
     );
 });
@@ -1510,7 +1512,7 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
     let researchId = "";
     const controls: { paused: boolean; revision: number; scope?: unknown }[] = [];
     const dispatches: { payload: { modelPk: string; sources: SourceSelection[]; web: boolean; pages: string[] } }[] = [];
-    const steps: { pause?: unknown; stop?: unknown; report?: unknown; open?: unknown } = {};
+    const steps: { plan?: unknown; pause?: unknown; stop?: unknown; report?: unknown; open?: unknown } = {};
     page.on("request", (req) => {
         const path = new URL(req.url()).pathname;
         if (req.method() !== "POST") return;
@@ -1565,6 +1567,11 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
             );
             expect(fake.chatBodies).toHaveLength(0);
             await plan.fill("Train A77");
+            await page.setViewportSize({ width: 640, height: 375 });
+            const form = await checkResearchFooter(page, "research-plan-short");
+            expect(form.button.disabled).toBe(false);
+            steps.plan = form;
+            await page.setViewportSize(viewport);
             const closures: string[] = [];
             const cancellations: string[] = [];
             page.on("request", (request) => {
@@ -1707,6 +1714,81 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
                 researchCalls: fake.chatBodies.length, reportMessage: message_id, afterRedaction: await body.innerText() });
         },
     );
+});
+
+test("放大字体和缩短可用高度后，长代码流式增长保留阅读锚点并可复制 SVG 原文", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 60"><rect width="120" height="60" fill="#189"/><path d="M1 42L20 13L36 42L53 8L76 42L90 21L119 42" stroke="#fff" fill="none"/></svg>';
+    const suffix = "survey-".repeat(40);
+    await using fake = await startFakeAiProvider({ ...fixture,
+        firstWords: "\x60\x60\x60js\nconst url = '",
+        lastWords: suffix + "';\n\x60\x60\x60\n\n\x60\x60\x60svg\n" + svg + "\n\x60\x60\x60\n\n" + readSample.short,
+    });
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "ai_stream_reading");
+    await seedReading(harness, user);
+    const { page, context } = await harness.newPage({ ...options, hasTouch: true, viewport: { width: 390, height: 844 } });
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: harness.origin });
+    await enableImageTarget(harness, page, user.providerId, identitySample.imageId);
+    const cdp = await context.newCDPSession(page);
+    const release = fake.hold();
+    try {
+        await cdp.send("Page.setFontSizes", { fontSizes: { standard: 20, fixed: 18 } });
+        await page.goto(harness.origin + "/ask/" + user.conversationId);
+        const paragraph = page.locator('[data-answer-id="' + user.assistantMessageId + '"] p').first();
+        expect(await paragraph.evaluate(el => parseFloat(getComputedStyle(el).fontSize))).toBe(17.5);
+        await action(page, "settings").tap();
+        await action(page, "image-create").tap();
+        const prompt = page.locator('[data-ask-field="image-prompt"]');
+        await prompt.fill(imageSample.prompt);
+        // A reduced viewport tests the layout, not OS-specific keyboard behavior.
+        await page.setViewportSize({ width: 390, height: 524 });
+        await settlePresentation(page);
+        expect(await prompt.evaluate(el => document.activeElement === el)).toBe(true);
+        await visibleAction(prompt);
+        expect((await visibleAction(action(page, "image-submit"))).disabled).toBe(false);
+        await shot(page, "large-type-short-input");
+        await page.keyboard.press("Escape");
+        await page.setViewportSize({ width: 390, height: 844 });
+        await send(page, "Draw the wind distribution as inline code");
+        const code = page.locator('[data-ask-overflow="code"]').filter({ hasText: "const url =" });
+        await code.waitFor();
+        await settlePresentation(page);
+        expect(await code.getAttribute("data-overflow-right")).toBeNull();
+        const title = page.locator('[data-answer-id="' + user.assistantMessageId + '"] h3').nth(2);
+        await title.scrollIntoViewIfNeeded();
+        const position = () => title.evaluate(el => el.getBoundingClientRect().top -
+            el.closest('[data-ask-region="messages"]')!.getBoundingClientRect().top);
+        await settlePresentation(page);
+        const before = await position();
+        await shot(page, "read-stream-initial");
+        release();
+        await code.locator("code").filter({ hasText: suffix }).waitFor();
+        await expect.poll(() => code.getAttribute("data-overflow-right")).toBe("true");
+        const svgMode = action(page, "svg-code");
+        await svgMode.waitFor();
+        await settlePresentation(page);
+        const after = await position();
+        expect(Math.abs(after - before)).toBeLessThanOrEqual(2);
+        await shot(page, "read-stream-finished");
+        await action(page, "jump-latest").tap();
+        await svgMode.tap();
+        const lastCode = page.locator('[data-ask-scroll="code"]').last();
+        expect((await lastCode.innerText()).trim()).toBe(svg);
+        await action(page, "wrap-code").last().tap();
+        await expect.poll(() => lastCode.getAttribute("data-wrap")).toBe("true");
+        expect(await lastCode.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+        await action(page, "copy-code").last().press("Enter");
+        await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(svg);
+        await shot(page, "read-svg-wrapped");
+        await action(page, "svg-preview").tap();
+        await page.locator('[data-answer-id] img[src^="blob:"]').evaluate((img: HTMLImageElement) => img.decode());
+        expect(fake.chatBodies.filter(b => b.stream)).toHaveLength(1);
+        await interactionRecord("E-stream", { before, after, copied: svg.length, overflow: await code.getAttribute("data-overflow-right") });
+    } finally {
+        release();
+        await cdp.detach();
+    }
 });
 
 test("会话地图跳到早期区段后，跳到最新跨过未载入区段且不更改续写位置", async () => {

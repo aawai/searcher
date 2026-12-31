@@ -78,6 +78,44 @@ test("文档换版、锁定及换账号废弃选择、命中和迟到的候选�
     });
 });
 
+test("历史翻页断网保留前页，重试沿用游标；权限失效清除旧命中", async () => {
+    const history: never[] = [];
+    const requests: string[] = [];
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+        const cursor = new URL(String(url), "http://localhost").searchParams.get("cursor") ?? "";
+        requests.push(cursor);
+        if (requests.length === 2) throw new TypeError("离线");
+        if (cursor === "end") return Response.json({ status: false, message: "不可用" }, { status: 404 });
+        return Response.json({ status: true, data: {
+            total: 3, nextCursor: cursor ? "end" : "next",
+            items: [{ conversationId: cursor || "first", title: "海岸", snippet: cursor ? "新命中" : "已读", messageId: null }],
+        } });
+    });
+    function Harness() {
+        const search = useHistorySearch("海岸", null, undefined, history);
+        return <>{search.results(vi.fn())}</>;
+    }
+    try {
+        await withMounted(async (ctx) => {
+            await ctx.render(<Harness />);
+            await ctx.actFlush(() => {}, 240);
+            const more = () => ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>(".ask-history-hits > button:last-child").click(), 12);
+            await more();
+            expect(ctx.host.textContent).toContain("已读");
+            expect(ctx.host.textContent).toContain("离线");
+            await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>('[role="alert"] button').click(), 12);
+            expect(ctx.host.textContent).toContain("新命中");
+            expect(ctx.host.textContent).toContain("已读");
+            await more();
+            expect(requests).toEqual(["", "next", "next", "end"]);
+            expect(ctx.host.textContent).not.toMatch(/已读|新命中/);
+            expect(ctx.host.textContent).toContain("不可用");
+        });
+    } finally {
+        fetch.mockRestore();
+    }
+});
+
 test("收藏对话与消息共用入口，按显示名选择并提交稳定来源", async () => {
     const history: never[] = [];
     function Harness() {
