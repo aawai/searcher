@@ -3,6 +3,7 @@
  * transport mapping, and generation parameters synthesis.
  */
 
+import { effectiveCapability } from "./capability.ts";
 import {
     CANONICAL_REASONING_EFFORTS,
     getTransportSupportedLevels,
@@ -245,7 +246,7 @@ export function resolveModelSwitchGenerationConfig(params: {
         userDefaults?.models?.[targetModel.id];
     const globalDefault = userDefaults?.default;
 
-    const reasoningEffort = targetModel.supportsReasoning
+    const reasoningEffort = effectiveCapability(targetModel, "reasoning")
         ? findSupportedEffort(
             [
                 currentConfig?.reasoningEffort,

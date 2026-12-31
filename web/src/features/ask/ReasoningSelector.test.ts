@@ -102,3 +102,27 @@ test("ReasoningSelector: desktop hides popover duplicate while mobile narrow bre
         /\.ask-composer__section\.ask-composer__popover-reasoning\s*\{[^}]*display:\s*flex;/,
     );
 });
+
+test("ReasoningSelector: hides control and clears level when effective reasoning capability is false", () => {
+    const blocked: AiModelDto = {
+        ...makeModel(true, ["low", "high"], "high"),
+        capabilityStates: {
+            chat: { declared: true, effective: true, automatic: true, status: "passed" },
+            reasoning: { declared: true, effective: false, automatic: false, status: "failed" },
+            vision: { declared: false, effective: false, automatic: false, status: "unverified" },
+            tools: { declared: false, effective: false, automatic: false, status: "unverified" },
+            nativeWebSearch: { declared: false, effective: false, automatic: false, status: "unverified" },
+            imageGeneration: { declared: false, effective: false, automatic: false, status: "unverified" },
+            imageEditing: { declared: false, effective: false, automatic: false, status: "unverified" },
+        },
+    };
+    assertEquals(resolveEffectiveReasoningLevel(blocked, "high", "low"), undefined);
+    const html = ReactDOMServer.renderToString(
+        createElement(ReasoningSelector, {
+            model: blocked,
+            value: "high",
+            onChange: () => {},
+        }),
+    );
+    assertEquals(html, "");
+});

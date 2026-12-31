@@ -187,17 +187,64 @@ export function AskComposerTools({ session: s, onReturn }: Props & { onReturn: (
                     className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--control-radius)] border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs"
                 >
                     <span className="min-w-0 flex-1">{s.capabilityGap.reason}</span>
-                    {s.capabilityGap.suggestedModel && s.capabilityGap.switchToSuggested && (
-                        <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            data-ask-action="switch-capable-model"
-                            onClick={s.capabilityGap.switchToSuggested}
-                        >
-                            切换为 {s.capabilityGap.suggestedModel.displayName}
-                        </Button>
-                    )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        {s.clearReasoning && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                data-ask-action="clear-reasoning"
+                                onClick={s.clearReasoning}
+                            >
+                                清除推理档位
+                            </Button>
+                        )}
+                        {s.capabilityGap.disableIncompatibleTools && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                data-ask-action="disable-incompatible-tools"
+                                disabled={s.choice.saving}
+                                onClick={s.capabilityGap.disableIncompatibleTools}
+                            >
+                                {s.capabilityGap.disableToolsLabel ?? "关闭不兼容工具"}
+                            </Button>
+                        )}
+                        {s.capabilityGap.excludeHistoricalImages && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                data-ask-action="exclude-historical-images"
+                                onClick={s.capabilityGap.excludeHistoricalImages}
+                            >
+                                忽略历史图片
+                            </Button>
+                        )}
+                        {s.capabilityGap.openModelSettings && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                data-ask-action="open-model-settings"
+                                onClick={s.capabilityGap.openModelSettings}
+                            >
+                                管理模型
+                            </Button>
+                        )}
+                        {s.capabilityGap.suggestedModel && s.capabilityGap.switchToSuggested && (
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                data-ask-action="switch-capable-model"
+                                onClick={s.capabilityGap.switchToSuggested}
+                            >
+                                切换为 {s.capabilityGap.suggestedModel.displayName}
+                            </Button>
+                        )}
+                    </div>
                 </div>
             )}
             {choice.error && <div role="alert" className="ask-scope-status">
@@ -206,7 +253,7 @@ export function AskComposerTools({ session: s, onReturn }: Props & { onReturn: (
                 <Button variant="ghost" size="sm" disabled={s.view.loading} onClick={choice.retry}>重试保存</Button>
                 <Button variant="ghost" size="sm" onClick={choice.discard}>使用最新设置</Button>
             </div>}
-            {s.guard && !editor.checking && (
+            {s.guard && !editor.checking && !s.guardIsCapabilityGap && (
                 <div role="status" className="ask-scope-status">
                     {s.guard}
                     {s.clearReasoning && (

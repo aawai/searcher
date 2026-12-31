@@ -387,3 +387,54 @@ test("首页默认对话指向不可自动选用的模型时拒绝发送，不�
         expect(sends).toEqual([]);
     }));
 });
+
+test("首页纯文本非工具模型在模型列表刷新完成后仍启用外置联网搜索", async () => {
+    const owner = new AiHandoff("owner");
+    const plain = {
+        ...chatModel,
+        id: "plain", modelId: "plain", providerId: "provider", configurationId: "same",
+        isDefault: true, supportsTools: false, nativeWebSearchMode: "disabled" as const,
+    };
+    let answer!: InlineAnswer;
+    function Home() {
+        const models = useAiModels(true, owner.owner);
+        const value = useInlineAnswer({ aiHandoff: owner, models });
+        useLayoutEffect(() => { answer = value; });
+        return null;
+    }
+    const delayedCatalog = Promise.withResolvers<Response>();
+    const sends: Record<string, unknown>[] = [];
+    let catalogCall = 0;
+    await withMockFetch(async (input, init) => {
+        const path = requestPath(input);
+        if (path === "/api/ai/models") {
+            catalogCall++;
+            return catalogCall === 1 ? okEnvelopeResponse([plain]) : delayedCatalog.promise;
+        }
+        if (path === "/api/ai/capabilities") {
+            return okEnvelopeResponse({
+                defaults: {},
+                tools: { documents: false, apps: false, webSearch: true },
+                webSearch: { externalConfigured: true, externalProvider: "searxng", preferNative: true },
+            });
+        }
+        if (path === "/api/preferences") {
+            return okEnvelopeResponse({ aiGenerationDefaults: { tools: { webSearch: true } } });
+        }
+        if (path === "/api/ai/chat/stream") {
+            sends.push(JSON.parse(String(init?.body)));
+            return new Response(null, { status: 403 });
+        }
+        return okEnvelopeResponse({});
+    }, () => withMounted(async ({ render, actFlush }) => {
+        await render(<EscapeLayerProvider><Home /></EscapeLayerProvider>);
+        // Trigger refresh so model transitions null -> plain while settings stays unchanged.
+        await actFlush(notifyAiModelsChanged);
+        await actFlush(() => answer.ask("查天气"));
+        expect(sends).toEqual([]);
+        await actFlush(() => delayedCatalog.resolve(okEnvelopeResponse([plain])));
+        expect(sends).toHaveLength(1);
+        expect(sends[0].tools).toEqual({ webSearch: true });
+        expect(sends[0].inheritedTools).toEqual(["webSearch"]);
+    }));
+});

@@ -1,7 +1,8 @@
 import { test } from "vitest";
 import { assertEquals, assertStringIncludes } from "@std/assert";
+import type { AiModelDto } from "@shared/ai/types.ts";
 import { makeAiMessage } from "../features/ask/test-helpers.ts";
-import { latestChatReply, resolveConversationModelFallback } from "./ask-model-fallback.ts";
+import { latestChatReply, planUserModelSwitch, resolveConversationModelFallback } from "./ask-model-fallback.ts";
 
 const MODELS = [
     {
@@ -109,3 +110,76 @@ for (const unloaded of [false, true]) {
         assertEquals(await latestChatReply([{ ...image, parentMessageId: null }], "image", async () => []), undefined);
     });
 }
+
+function makeSwitchModel(overrides: Partial<AiModelDto>): AiModelDto {
+    return {
+        id: "m",
+        providerId: "p",
+        modelId: "model",
+        displayName: "Model",
+        enabled: true,
+        visibleToUsers: true,
+        isDefault: false,
+        supportsText: true,
+        supportsVision: false,
+        supportsTools: false,
+        supportsStreaming: true,
+        supportsReasoning: false,
+        reasoningEfforts: [],
+        defaultReasoningEffort: null,
+        reasoningCapabilitySource: "unknown",
+        isReasoningStrict: false,
+        nativeWebSearchMode: "disabled",
+        updatedAt: 1,
+        ...overrides,
+    };
+}
+
+test("planUserModelSwitch reconciles incompatible tools, preserves external webSearch, and reports notice", () => {
+    const plain = makeSwitchModel({ id: "plain", displayName: "Plain" });
+    const withExt = planUserModelSwitch({
+        targetModel: plain,
+        currentInteraction: { modelPk: "prev", tools: { documents: true, webSearch: true } },
+        currentTools: { documents: true, webSearch: true },
+        currentGenerationConfig: { reasoningEffort: "high" },
+        externalWebSearch: true,
+    });
+    assertEquals(withExt.nextInteraction, { modelPk: "plain", tools: { webSearch: true } });
+    assertStringIncludes(withExt.switchNotice ?? "", "文档检索、推理");
+
+    const withoutExt = planUserModelSwitch({
+        targetModel: plain,
+        currentInteraction: { modelPk: "prev", tools: { documents: true, webSearch: true } },
+        currentTools: { documents: true, webSearch: true },
+        currentGenerationConfig: {},
+        externalWebSearch: false,
+    });
+    assertEquals(withoutExt.nextInteraction, { modelPk: "plain" });
+    assertStringIncludes(withoutExt.switchNotice ?? "", "文档检索、联网搜索");
+
+    const gemini = makeSwitchModel({
+        id: "gem",
+        displayName: "Gemini",
+        supportsTools: true,
+        nativeWebSearchMode: "gemini_native",
+    });
+    const gemPlan = planUserModelSwitch({
+        targetModel: gemini,
+        currentInteraction: { modelPk: "prev", tools: { documents: true, webSearch: true } },
+        currentTools: { documents: true, webSearch: true },
+        currentGenerationConfig: {},
+        externalWebSearch: false,
+    });
+    assertEquals(gemPlan.nextInteraction, { modelPk: "gem", tools: { documents: true } });
+    assertStringIncludes(gemPlan.switchNotice ?? "", "联网搜索");
+
+    const compatible = planUserModelSwitch({
+        targetModel: makeSwitchModel({ id: "full", displayName: "Full", supportsTools: true, supportsReasoning: true, reasoningEfforts: ["high"] }),
+        currentInteraction: { modelPk: "prev", tools: { documents: true } },
+        currentTools: { documents: true },
+        currentGenerationConfig: { reasoningEffort: "high" },
+        externalWebSearch: true,
+    });
+    assertEquals(compatible.nextInteraction, { modelPk: "full", tools: { documents: true } });
+    assertEquals(compatible.switchNotice, null);
+});

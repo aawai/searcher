@@ -19,11 +19,13 @@ import {
     automaticCapability,
     chatPurposes,
     effectiveCapability,
+    incompatibleToolsForModel,
     matchModelsForRequirements,
     preferredChatModel,
     pickDefaultAiModel,
     type ModelPurpose,
     type PurposePolicy,
+    type ReconcilableToolKey,
 } from "@shared/ai/capability.ts";
 import { isTaskActive, type TaskSnapshot } from "@shared/ai/tasks.ts";
 import type { ImageRequest } from "@shared/ai/image-studio.ts";
@@ -98,6 +100,7 @@ interface Options {
     onDraftSwitch: () => void;
     retryOpen: (id: string) => Promise<void>;
     tools: ToolsConfig;
+    userToolDefaults?: ToolsConfig;
     choice: ReturnType<typeof useConversationInteraction>;
     saveDefaults: () => Promise<void>;
     manageModels?: () => void;
@@ -333,27 +336,136 @@ export function useAskSession(options: Options) {
     const toolsBlocked = space?.toolPreference === "off"
         ? "此空间已关闭工具"
         : editor.selection.mode === "strict" ? "仅依据资料时不使用其他工具" : null;
-    const tools = toolsBlocked ? {} : options.tools;
+    const rawTools = toolsBlocked ? {} : options.tools;
     const pins = conversation?.pinnedReferences;
-    const turn = useMemo(() => turnScope(editor.selection, pins, tools), [editor.selection, pins, tools]);
-    const historyVision = useMemo(() => replaysImage(nodes, leaf, editor.selection, turn.excerpts, summary),
-        [nodes, leaf, editor.selection, turn.excerpts, summary]);
+    const routingTurn = useMemo(
+        () => turnScope(editor.selection, pins, rawTools),
+        [editor.selection, pins, rawTools],
+    );
+    const historyVision = useMemo(
+        () => replaysImage(nodes, leaf, editor.selection, routingTurn.excerpts, summary),
+        [nodes, leaf, editor.selection, routingTurn.excerpts, summary],
+    );
     const vision = heldVision ?? (draftVision || historyVision);
     const { data: capabilities, status, isCurrent } = options.runtime;
     const defaults = capabilities?.defaults;
     const effort = options.generation.reasoningEffort;
-    const { documents, apps, images, webSearch } = turn.tools;
-    const purposes = useMemo(() => chatPurposes({
-        vision, tools: { documents, apps, images, webSearch }, reasoningEffort: effort,
-    }), [vision, documents, apps, images, webSearch, effort]);
+    const {
+        documents: routingDocs,
+        apps: routingApps,
+        images: routingImages,
+        webSearch: routingWebSearch,
+    } = routingTurn.tools;
+    const routingPurposes = useMemo(
+        () =>
+            chatPurposes({
+                vision,
+                tools: {
+                    documents: routingDocs,
+                    apps: routingApps,
+                    images: routingImages,
+                    webSearch: routingWebSearch,
+                },
+                reasoningEffort: effort,
+            }),
+        [vision, routingDocs, routingApps, routingImages, routingWebSearch, effort],
+    );
     const scoped = policy.data?.defaults;
     function defaultFor(requested: ModelPurpose[]) {
         const preferred = preferredChatModel(requested, scoped, defaults);
         return preferred === undefined ? pickDefaultAiModel(options.models, capabilities?.withdrawnDefault)
             : options.models.find(m => m.id === preferred) ?? null;
     }
-    const target = defaultFor(purposes);
+    const target = defaultFor(routingPurposes);
     const choice = options.choice;
+    const externalWebSearch = Boolean(capabilities?.webSearch?.externalConfigured ?? capabilities?.tools.webSearch);
+    function nativeProblem(candidate: AiModelDto, required: ModelPurpose[]) {
+        return automatic && required.includes("nativeWebSearch") &&
+            (scoped?.nativeWebSearch ?? defaults?.nativeWebSearch) === candidate.id &&
+            !effectiveCapability(candidate, "nativeWebSearch")
+            ? "默认模型的原生联网不可用，请重新选择模型或关闭联网搜索。" : null;
+    }
+    const automaticTarget = useCallback((preferred: AiModelDto | null, required: ModelPurpose[]) => {
+        // Historical recipients may adapt only within the original provider.
+        const base = lockedProviderId ? model?.providerId === lockedProviderId ? model : null : preferred;
+        if (!base) return null;
+        if (!lockedProviderId && preferredChatModel(required, scoped, defaults) !== undefined && !automaticCapability(base, "chat")) {
+            return base;
+        }
+        const candidate = matchModelsForRequirements({
+            models: options.models, currentModel: base, required, externalWebSearch, reasoningEffort: effort,
+        }).sameProviderCandidate;
+        return candidate ?? base;
+    }, [lockedProviderId, model, options.models, externalWebSearch, effort, scoped, defaults]);
+    const autoTarget = useMemo(() => automatic ? automaticTarget(target, routingPurposes) : null,
+        [automatic, automaticTarget, target, routingPurposes]);
+    const activeForGap = automatic && autoTarget ? autoTarget : model;
+    const adaptInheritedTools = useCallback(
+        (
+            candidate: AiModelDto | null,
+            baseTools: ToolsConfig,
+            scopedTools: ToolsConfig,
+            required: ModelPurpose[],
+        ): ToolsConfig => {
+            if (!candidate || !options.userToolDefaults) return baseTools;
+            const inheritedKeys = (["documents", "apps", "webSearch"] as const).filter(
+                (key) =>
+                    Boolean(options.userToolDefaults?.[key]) &&
+                    choice.value.tools?.[key] === undefined,
+            );
+            if (!inheritedKeys.length) return baseTools;
+            const eligibleKeys: ReconcilableToolKey[] = nativeProblem(candidate, required)
+                ? inheritedKeys.filter((key) => key !== "webSearch")
+                : [...inheritedKeys];
+            if (!eligibleKeys.length) return baseTools;
+            const adaptedOff = incompatibleToolsForModel({
+                model: candidate,
+                tools: scopedTools,
+                externalWebSearch,
+                eligibleKeys,
+            });
+            // Keep UI switches/chips consistent when turnScope hid documents on a non-tool model.
+            if (
+                !effectiveCapability(candidate, "tools") &&
+                baseTools.documents &&
+                eligibleKeys.includes("documents") &&
+                !adaptedOff.includes("documents")
+            ) {
+                adaptedOff.push("documents");
+            }
+            if (!adaptedOff.length) return baseTools;
+            const next: ToolsConfig = { ...baseTools };
+            for (const key of adaptedOff) next[key] = false;
+            return next;
+        },
+        [
+            options.userToolDefaults,
+            choice.value.tools,
+            externalWebSearch,
+            automatic,
+            scoped?.nativeWebSearch,
+            defaults?.nativeWebSearch,
+        ],
+    );
+    const adaptedTools = useMemo<ToolsConfig>(
+        () => adaptInheritedTools(activeForGap, rawTools, routingTurn.tools, routingPurposes),
+        [adaptInheritedTools, activeForGap, rawTools, routingTurn.tools, routingPurposes],
+    );
+    const tools = adaptedTools;
+    const turn = useMemo(
+        () => turnScope(editor.selection, pins, adaptedTools),
+        [editor.selection, pins, adaptedTools],
+    );
+    const { documents, apps, images, webSearch } = turn.tools;
+    const purposes = useMemo(
+        () =>
+            chatPurposes({
+                vision,
+                tools: { documents, apps, images, webSearch },
+                reasoningEffort: effort,
+            }),
+        [vision, documents, apps, images, webSearch, effort],
+    );
     const spacePurpose = purposes.find((key) => scoped?.[key] !== undefined);
     const userPurpose = purposes.find((key) => defaults?.[key] !== undefined);
     const source = lockedProviderId
@@ -377,28 +489,6 @@ export function useAskSession(options: Options) {
         return !!recipient && effectiveCapability(recipient, purpose);
     };
     const reasoningModel = recipientFor("reasoning");
-    const externalWebSearch = Boolean(capabilities?.webSearch?.externalConfigured ?? capabilities?.tools.webSearch);
-    function nativeProblem(candidate: AiModelDto, required: ModelPurpose[]) {
-        return automatic && required.includes("nativeWebSearch") &&
-            (scoped?.nativeWebSearch ?? defaults?.nativeWebSearch) === candidate.id &&
-            !effectiveCapability(candidate, "nativeWebSearch")
-            ? "默认模型的原生联网不可用，请重新选择模型或关闭联网搜索。" : null;
-    }
-    const automaticTarget = useCallback((preferred: AiModelDto | null, required: ModelPurpose[]) => {
-        // Historical recipients may adapt only within the original provider.
-        const base = lockedProviderId ? model?.providerId === lockedProviderId ? model : null : preferred;
-        if (!base) return null;
-        if (!lockedProviderId && preferredChatModel(required, scoped, defaults) !== undefined && !automaticCapability(base, "chat")) {
-            return base;
-        }
-        const candidate = matchModelsForRequirements({
-            models: options.models, currentModel: base, required, externalWebSearch, reasoningEffort: effort,
-        }).sameProviderCandidate;
-        return candidate ?? base;
-    }, [lockedProviderId, model, options.models, externalWebSearch, effort, scoped, defaults]);
-    const autoTarget = useMemo(() => automatic ? automaticTarget(target, purposes) : null,
-        [automatic, automaticTarget, target, purposes]);
-    const activeForGap = automatic && autoTarget ? autoTarget : model;
     const match = useMemo(
         () =>
             matchModelsForRequirements({
@@ -411,25 +501,60 @@ export function useAskSession(options: Options) {
             }),
         [options.models, activeForGap, purposes, externalWebSearch, effort],
     );
+    const isHistoryOnlyVision = historyVision && !draftVision;
     const incompatibility = useCallback((candidate: AiModelDto) => {
         const { missing } = matchModelsForRequirements({
             models: [], currentModel: candidate, required: purposes, externalWebSearch, reasoningEffort: effort,
         });
-        if (missing.length) return "不支持" + missing.map(p => capabilityLabels[p]).join("、");
-    }, [purposes, externalWebSearch, effort]);
+        if (!missing.length) return;
+        const blocking = missing.filter((p) => p === "chat" || p === "vision");
+        const adjustable = missing.filter((p) => p !== "chat" && p !== "vision");
+        const parts: string[] = [];
+        if (blocking.length) {
+            parts.push(
+                "不支持" +
+                    blocking
+                        .map((p) =>
+                            p === "vision" && isHistoryOnlyVision ? "历史图片" : capabilityLabels[p],
+                        )
+                        .join("、"),
+            );
+        }
+        if (adjustable.length) {
+            const prefix =
+                !adjustable.includes("reasoning") || !effectiveCapability(candidate, "reasoning")
+                    ? "切换后关闭"
+                    : "切换后调整";
+            parts.push(prefix + adjustable.map((p) => capabilityLabels[p]).join("、"));
+        }
+        return parts.join(" · ");
+    }, [purposes, externalWebSearch, effort, isHistoryOnlyVision]);
     const missingForDraft = match.missing;
     const invalidEffort = effort && missingForDraft.includes("reasoning");
     const suggestedModel = match.sameProviderCandidate ?? match.anyCandidate;
-    const capabilityGap =
-        !match.compatible && activeForGap && missingForDraft.length > 0
-            ? {
-                  reason: `当前模型不支持${missingForDraft.map((p) => capabilityLabels[p]).join("、")}`,
-                  suggestedModel,
-                  switchToSuggested: suggestedModel
-                      ? () => choice.change({ ...choice.value, modelPk: suggestedModel.id })
-                      : undefined,
-              }
-            : null;
+    const explicitIncompatibleTools = activeForGap
+        ? incompatibleToolsForModel({ model: activeForGap, tools: adaptedTools, externalWebSearch })
+        : [];
+    const disableToolsLabel =
+        explicitIncompatibleTools.length === 1 && explicitIncompatibleTools[0] === "webSearch"
+            ? "关闭联网搜索"
+            : "关闭不兼容工具";
+    const missingLabels = missingForDraft
+        .map((p) =>
+            p === "vision" && isHistoryOnlyVision ? "历史图片" : capabilityLabels[p],
+        )
+        .join("、");
+    const pendingChatVerification = Boolean(
+        activeForGap?.capabilityStates?.chat?.availability === "tentative" &&
+            missingForDraft.some(
+                (p) => p !== "chat" && activeForGap.capabilityStates?.[p]?.declared,
+            ),
+    );
+    const capabilityReason = pendingChatVerification
+        ? `当前模型尚未核实对话能力，暂无法使用${missingLabels}，请先在模型设置中验证对话能力`
+        : missingForDraft.length === 1 && missingForDraft[0] === "vision" && isHistoryOnlyVision
+          ? "当前模型不支持对话中的历史图片"
+          : `当前模型不支持${missingLabels}`;
     const unsupported = "当前模型不支持本次请求，请更换模型或调整附件、工具和推理设置。";
     const scopeError =
         spaceId && !space
@@ -510,14 +635,29 @@ export function useAskSession(options: Options) {
         automaticModel: automatic && !lockedProviderId,
         draftVision,
         routeHistory(original, previous, attachments) {
-            const { tools: historyTools, excerpts } = turnScope(previous, pins,
-                space?.toolPreference === "off" || previous.mode === "strict" ? {} : options.tools);
+            const baseTools =
+                space?.toolPreference === "off" || previous.mode === "strict" ? {} : rawTools;
+            const { tools: rawHistoryTools, excerpts } = turnScope(previous, pins, baseTools);
+            const hasVision =
+                attachments?.some(a => a.type === "image") ||
+                replaysImage(nodes, original.parentMessageId, previous, excerpts);
+            const routingRequested = chatPurposes({
+                vision: hasVision,
+                tools: rawHistoryTools,
+                reasoningEffort: effort,
+            });
+            const recipient = automatic ? automaticTarget(defaultFor(routingRequested), routingRequested) : model;
+            const historyTools = adaptInheritedTools(
+                recipient,
+                rawHistoryTools,
+                rawHistoryTools,
+                routingRequested,
+            );
             const requested = chatPurposes({
-                vision: attachments?.some(a => a.type === "image") || replaysImage(nodes, original.parentMessageId, previous, excerpts),
+                vision: hasVision,
                 tools: historyTools,
                 reasoningEffort: effort,
             });
-            const recipient = automatic ? automaticTarget(defaultFor(requested), requested) : model;
             const compatible = recipient && !nativeProblem(recipient, requested) && matchModelsForRequirements({
                 models: [], currentModel: recipient, required: requested, externalWebSearch, reasoningEffort: effort,
             }).compatible;
@@ -525,7 +665,7 @@ export function useAskSession(options: Options) {
         },
         onAdopt: choice.adopt,
         inheritedTools: (["documents", "apps", "webSearch"] as const)
-            .filter((tool) => options.tools[tool] && choice.value.tools?.[tool] === undefined),
+            .filter((tool) => rawTools[tool] && choice.value.tools?.[tool] === undefined),
         holdVision: (hold) => setHeldVision(hold ? vision : undefined),
         generation: options.generation,
         context: editor.selection,
@@ -661,6 +801,37 @@ export function useAskSession(options: Options) {
     // An unnamed first send owns a snapshot until the server binds it. A local
     // change in this interval would otherwise disappear when the saved row arrives.
     const bindingChoices = !id && (delivery.busy || streaming);
+    const capabilityGap =
+        !match.compatible && activeForGap && missingForDraft.length > 0
+            ? {
+                  reason: capabilityReason,
+                  suggestedModel,
+                  switchToSuggested: suggestedModel
+                      ? () => choice.change({ ...choice.value, modelPk: suggestedModel.id })
+                      : undefined,
+                  disableIncompatibleTools:
+                      explicitIncompatibleTools.length > 0 && !bindingChoices && !choice.saving
+                          ? () => {
+                                const nextTools: ToolsConfig = { ...adaptedTools };
+                                for (const key of explicitIncompatibleTools) {
+                                    nextTools[key] = false;
+                                }
+                                choice.changeTools(nextTools, adaptedTools);
+                            }
+                          : undefined,
+                  disableToolsLabel: explicitIncompatibleTools.length > 0 ? disableToolsLabel : undefined,
+                  excludeHistoricalImages:
+                      missingForDraft.includes("vision") && isHistoryOnlyVision
+                          ? () =>
+                                editor.update({
+                                    ...editor.selection,
+                                    excludeHistoricalImages: true,
+                                })
+                          : undefined,
+                  openModelSettings:
+                      pendingChatVerification ? options.manageModels : undefined,
+              }
+            : null;
     function apply(value: WorkbenchDraft) {
         if ((bindingChoices || choice.saving) && value.tool) {
             onError("正在保存对话设置，请稍后再更改工具。");
@@ -680,7 +851,7 @@ export function useAskSession(options: Options) {
         if (value.image)
             openImage("generate", value.draft);
         if (value.tool)
-            choice.changeTools({ ...options.tools, [value.tool]: true }, options.tools);
+            choice.changeTools({ ...adaptedTools, [value.tool]: true }, adaptedTools);
         return true;
     }
     useEffect(() => {
@@ -708,7 +879,7 @@ export function useAskSession(options: Options) {
             onError(pending.imageRecovery.reason);
         } else if (pending.image) openImage("generate", pending.draft);
         if (pending.tool)
-            choice.changeTools({ ...options.tools, [pending.tool]: true }, options.tools);
+            choice.changeTools({ ...adaptedTools, [pending.tool]: true }, adaptedTools);
     }, [pending, id, routeId]);
     // Only the explicit SpaceHome send intent can consume a newly bound draft.
     // Wait for both the space and its specialist recipient, never send an edit.
@@ -793,6 +964,7 @@ export function useAskSession(options: Options) {
         editor,
         delivery,
         guard,
+        guardIsCapabilityGap: Boolean(capabilityGap && guard === unsupported),
         capabilityGap,
         clearReasoning: invalidEffort && status === "ready" ? options.clearReasoning : undefined,
         home,
@@ -818,8 +990,8 @@ export function useAskSession(options: Options) {
         manageModels: options.manageModels,
         saveDefaults: options.saveDefaults,
         enableWebSearch: space?.toolPreference !== "off" && !bindingChoices && !choice.saving &&
-            (capable("nativeWebSearch") || (capabilities?.tools.webSearch && capable("tools")))
-            ? () => choice.changeTools({ ...options.tools, webSearch: true }, options.tools)
+            (capable("nativeWebSearch") || (externalWebSearch && capable("chat")))
+            ? () => choice.changeTools({ ...adaptedTools, webSearch: true }, adaptedTools)
             : undefined,
         branchId,
         activeConversationIds,

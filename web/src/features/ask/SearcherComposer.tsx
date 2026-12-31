@@ -60,6 +60,7 @@ import {
 import { Switch } from "../../components/ui/switch.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
+import { effectiveCapability } from "@shared/ai/capability.ts";
 import type { AiModelDto } from "@shared/ai/types.ts";
 import {
     type AiCapabilitiesDto,
@@ -257,9 +258,12 @@ export const SearcherComposer = memo(function SearcherComposer({
     const supportsTools = tools ?? activeModel?.supportsTools ?? false;
     const nativeWebSearchMode = activeModel?.nativeWebSearchMode ?? "disabled";
     const hasNativeWebSearch = supportsNativeSearch ?? nativeWebSearchMode !== "disabled";
-    const hasExternalWebSearch = capabilities?.tools.webSearch === true;
+    const hasExternalWebSearch = Boolean(
+        capabilities?.webSearch?.externalConfigured ?? capabilities?.tools.webSearch,
+    );
+    const activeCanChat = Boolean(activeModel && effectiveCapability(activeModel, "chat"));
     const webSearchAvailable =
-        (supportsTools && hasExternalWebSearch) || hasNativeWebSearch;
+        (activeCanChat && hasExternalWebSearch) || hasNativeWebSearch;
     // P2-12: allow toggling web search on a fixed non-search model when any other usable model supports it,
     // so useAskSession can surface the capability-gap one-click switch prompt.
     const anyModelSupportsWebSearch = models.some(
@@ -267,7 +271,8 @@ export const SearcherComposer = memo(function SearcherComposer({
             m.enabled &&
             m.visibleToUsers &&
             m.providerEnabled !== false &&
-            (m.nativeWebSearchMode !== "disabled" || (hasExternalWebSearch && m.supportsTools)),
+            (effectiveCapability(m, "nativeWebSearch") ||
+                (hasExternalWebSearch && effectiveCapability(m, "chat"))),
     );
     const canToggleWebSearch =
         webSearchAvailable || anyModelSupportsWebSearch || Boolean(toolsConfig.webSearch);
@@ -286,9 +291,10 @@ export const SearcherComposer = memo(function SearcherComposer({
             toolsConfig.documents || toolsConfig.apps || toolsConfig.images,
         );
     const reasoning = reasoningModel === undefined ? activeModel : reasoningModel;
-    const availableReasoningLevels = reasoning?.supportsReasoning
-        ? (reasoning.reasoningEfforts ?? [])
-        : [];
+    const availableReasoningLevels =
+        reasoning && effectiveCapability(reasoning, "reasoning")
+            ? (reasoning.reasoningEfforts ?? [])
+            : [];
 
     const aui = useAui();
     const fileInput = useRef<HTMLInputElement>(null);
@@ -1008,7 +1014,9 @@ export const SearcherComposer = memo(function SearcherComposer({
                                             className="ask-composer__tools-unavailable m-0 mb-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                                             role="status"
                                         >
-                                            当前模型不支持工具
+                                            {webSearchAvailable
+                                                ? "当前模型不支持文档、应用等工具"
+                                                : "当前模型不支持工具"}
                                         </p>
                                     )}
                                     <div className="ask-composer__tool-options flex flex-col">

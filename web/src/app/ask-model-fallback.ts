@@ -1,4 +1,74 @@
-import type { AiMessageDto } from "@shared/ai/types.ts";
+import { incompatibleToolsForModel, type ReconcilableToolKey } from "@shared/ai/capability.ts";
+import { resolveModelSwitchGenerationConfig } from "@shared/ai/reasoning.ts";
+import type {
+    AiMessageDto,
+    AiModelDto,
+    ConversationInteraction,
+    GenerationConfig,
+    ToolsConfig,
+} from "@shared/ai/types.ts";
+import type { AiGenerationDefaultsDto } from "@shared/contracts.ts";
+
+const switchToolLabels: Record<ReconcilableToolKey, string> = {
+    documents: "文档检索",
+    apps: "应用检索",
+    images: "生成图片",
+    webSearch: "联网搜索",
+};
+
+export function planUserModelSwitch(params: {
+    targetModel: AiModelDto;
+    currentInteraction: ConversationInteraction;
+    currentTools: ToolsConfig;
+    currentGenerationConfig: GenerationConfig;
+    userDefaults?: AiGenerationDefaultsDto;
+    externalWebSearch: boolean;
+}): { nextInteraction: ConversationInteraction; switchNotice: string | null } {
+    const {
+        targetModel,
+        currentInteraction,
+        currentTools,
+        currentGenerationConfig,
+        userDefaults,
+        externalWebSearch,
+    } = params;
+    const droppedTools = incompatibleToolsForModel({
+        model: targetModel,
+        tools: currentTools,
+        externalWebSearch,
+    });
+    const nextInteraction: ConversationInteraction = {
+        ...currentInteraction,
+        modelPk: targetModel.id,
+    };
+    if (droppedTools.length > 0 && currentInteraction.tools) {
+        const nextTools = { ...currentInteraction.tools };
+        for (const key of droppedTools) {
+            if (nextTools[key] === true) delete nextTools[key];
+        }
+        if (Object.keys(nextTools).length === 0) delete nextInteraction.tools;
+        else nextInteraction.tools = nextTools;
+    }
+    const nextGen = resolveModelSwitchGenerationConfig({
+        targetModel,
+        currentConfig: currentGenerationConfig,
+        userDefaults,
+    });
+    const adjustedLabels = droppedTools.map((key) => switchToolLabels[key]);
+    if (
+        currentGenerationConfig.reasoningEffort &&
+        nextGen.reasoningEffort !== currentGenerationConfig.reasoningEffort
+    ) {
+        adjustedLabels.push(nextGen.reasoningEffort ? "推理档位" : "推理");
+    }
+    return {
+        nextInteraction,
+        switchNotice:
+            adjustedLabels.length > 0
+                ? `已切换为 ${targetModel.displayName}，已自动调整当前模型不支持的${adjustedLabels.join("、")}。`
+                : null,
+    };
+}
 
 /** Topology rows omit parts, so load their window before classifying an answer. */
 export async function latestChatReply(

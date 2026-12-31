@@ -113,6 +113,7 @@ import { useWindowManager } from "../features/windowing/window-context.tsx";
 import {
     type ConversationModelResolution,
     latestChatReply,
+    planUserModelSwitch,
     resolveConversationModelFallback,
 } from "./ask-model-fallback.ts";
 
@@ -238,6 +239,7 @@ function AskWorkspaceContent({
     const loaded = baseLoaded && modelsLoaded;
     const defaultsAppliedRef = useRef(false);
     const userEditedConfigRef = useRef(false);
+    const pendingSwitchNoticeRef = useRef<{ modelId: string; message: string } | null>(null);
     const handedOverRef = useRef(Boolean(conversation));
     const routeIdRef = useCommittedRef(routeId);
     const openedRouteRef = useRef<string | null>(null);
@@ -251,21 +253,7 @@ function AskWorkspaceContent({
 
 
     // Generation and streaming states
-    const [generationConfig, setGenerationConfig] = useState<GenerationConfig>(
-        () => {
-            const activeModel = initialSelectedModelId
-                ? initialModels.find(
-                      (item) => item.id === initialSelectedModelId,
-                  )
-                : undefined;
-            return activeModel
-                ? resolveModelSwitchGenerationConfig({
-                      targetModel: activeModel,
-                      userDefaults: {},
-                  })
-                : {};
-        },
-    );
+    const [generationConfig, setGenerationConfig] = useState<GenerationConfig>({});
     const [userDefaults, setUserDefaults] = useState<AiGenerationDefaultsDto>(
         {},
     );
@@ -399,10 +387,12 @@ function AskWorkspaceContent({
             setBranchModel(undefined);
             generationEpochRef.current++;
             resetStream();
+            resetGenerationState();
             setNewConvSystemInstruction(null);
         },
         retryOpen: openConversation,
         tools: effectiveToolsConfig,
+        userToolDefaults: userDefaults.tools,
         choice,
         saveDefaults: saveToolDefaults,
         manageModels: can("models", "read") ? () => setManagingModels(true) : undefined,
@@ -639,14 +629,14 @@ function AskWorkspaceContent({
     // Apply saved generation defaults once preferences finish loading.
     useEffect(() => {
         if (!baseLoaded || !modelsLoaded || defaultsAppliedRef.current) return;
-        defaultsAppliedRef.current = true;
-        if (userEditedConfigRef.current) return;
+        if (userEditedConfigRef.current) {
+            defaultsAppliedRef.current = true;
+            return;
+        }
         const activeModel = models.find((item) => item.id === selectedModelId);
         if (!activeModel) return;
-        const nextConfig = resolveModelSwitchGenerationConfig({
-            targetModel: activeModel,
-            userDefaults,
-        });
+        defaultsAppliedRef.current = true;
+        const nextConfig = resolveGenerationForModel(activeModel, undefined, fixed == null);
         setGenerationConfig((previous) =>
             previous.temperature === nextConfig.temperature &&
             previous.topP === nextConfig.topP &&
@@ -656,7 +646,7 @@ function AskWorkspaceContent({
                 : nextConfig,
         );
 
-    }, [baseLoaded, modelsLoaded, models, selectedModelId, userDefaults]);
+    }, [baseLoaded, modelsLoaded, models, selectedModelId, userDefaults, fixed]);
 
     // Continue receiving live tokens when expanded from Home mid-stream.
     useEffect(() => {
@@ -715,36 +705,90 @@ function AskWorkspaceContent({
         }
     }, [shownConversationId]);
 
+    function resetGenerationState() {
+        userEditedConfigRef.current = false;
+        defaultsAppliedRef.current = false;
+        pendingSwitchNoticeRef.current = null;
+        setGenerationConfig({});
+    }
+
+    function resolveGenerationForModel(
+        targetModel: AiModelDto,
+        currentConfig: GenerationConfig | undefined,
+        automatic: boolean,
+    ): GenerationConfig {
+        const next = resolveModelSwitchGenerationConfig({
+            targetModel,
+            currentConfig,
+            userDefaults,
+        });
+        if (automatic) {
+            const currentEffort = currentConfig?.reasoningEffort;
+            next.reasoningEffort =
+                currentEffort &&
+                effectiveCapability(targetModel, "reasoning") &&
+                targetModel.reasoningEfforts.includes(currentEffort)
+                    ? currentEffort
+                    : undefined;
+        }
+        return next;
+    }
+
     // Handle model change and resolve reasoning level compatibility
     function handleSelectModel(
         newModelId: string,
         options?: { automatic?: boolean },
     ) {
         setSelectedModelId(newModelId);
-        setModelNotice(null);
+        if (!options?.automatic && pendingSwitchNoticeRef.current?.modelId === newModelId) {
+            setModelNotice(pendingSwitchNoticeRef.current.message);
+            pendingSwitchNoticeRef.current = null;
+        } else {
+            if (!options?.automatic) pendingSwitchNoticeRef.current = null;
+            setModelNotice(null);
+        }
         const newModel = models.find((m) => m.id === newModelId);
         if (!newModel) return;
-        setGenerationConfig((currentConfig) => {
-            const next = resolveModelSwitchGenerationConfig({
-                targetModel: newModel,
-                currentConfig,
-                userDefaults,
-            });
-            // A recipient's own defaults must not recursively change the requested purpose.
-            if (options?.automatic) next.reasoningEffort = currentConfig.reasoningEffort;
-            return next;
+        setGenerationConfig((currentConfig) =>
+            resolveGenerationForModel(newModel, currentConfig, Boolean(options?.automatic)),
+        );
+    }
+
+    function handleUserSelectModel(id: string) {
+        if (id === fixed || choice.saving) return;
+        const targetModel = models.find((m) => m.id === id);
+        if (!targetModel) {
+            pendingSwitchNoticeRef.current = null;
+            void choice.change({ ...choice.value, modelPk: id });
+            return;
+        }
+        const externalWebSearch = Boolean(
+            capabilities?.webSearch?.externalConfigured ?? capabilities?.tools.webSearch,
+        );
+        const { nextInteraction, switchNotice } = planUserModelSwitch({
+            targetModel,
+            currentInteraction: choice.value,
+            currentTools: session.tools,
+            currentGenerationConfig: generationConfig,
+            userDefaults,
+            externalWebSearch,
         });
+        pendingSwitchNoticeRef.current = switchNotice
+            ? { modelId: id, message: switchNotice }
+            : null;
+        void choice.change(nextInteraction);
     }
 
     async function saveToolDefaults() {
         if (!accountId || savingDefaults) return;
         setSavingDefaults(true);
+        const currentTools = sessionRef.current?.tools ?? toolsConfig;
         try {
             const preferences = await api<PreferencesDto>("/api/preferences", {
                 ...json("PATCH", { aiGenerationDefaults: { tools: {
-                    documents: Boolean(toolsConfig.documents),
-                    apps: Boolean(toolsConfig.apps),
-                    webSearch: Boolean(toolsConfig.webSearch),
+                    documents: Boolean(currentTools.documents),
+                    apps: Boolean(currentTools.apps),
+                    webSearch: Boolean(currentTools.webSearch),
                 } } }),
                 expectedUserId: accountId,
             });
@@ -809,6 +853,7 @@ function AskWorkspaceContent({
             }
             return;
         }
+        pendingSwitchNoticeRef.current = null;
         if (!conversation || !shownConversationId) return;
         let current = true;
         setSelectedModelId(null);
@@ -837,6 +882,7 @@ function AskWorkspaceContent({
         resetStream();
         if (conversation?.conversation.id !== id) {
             purgeTemporaryIfNeeded(conversation);
+            resetGenerationState();
         }
         resetView();
 
@@ -872,6 +918,7 @@ function AskWorkspaceContent({
     function startNewConversation() {
         purgeTemporaryIfNeeded(conversation);
         resetView();
+        resetGenerationState();
         draft.newDraft();
         setConversation(null);
         setNewConvHistoryEnabled(true);
@@ -1302,7 +1349,7 @@ function AskWorkspaceContent({
                             supportsTools={session.supportsTools}
                             supportsNativeSearch={session.supportsNativeSearch}
                             reasoningModel={session.reasoningModel}
-                            onSelectModel={(id) => void choice.change({ ...choice.value, modelPk: id })}
+                            onSelectModel={handleUserSelectModel}
                             generationConfig={generationConfig}
                             onChangeGenerationConfig={(cfg) => {
                                 userEditedConfigRef.current = true;
@@ -1525,7 +1572,7 @@ function AskWorkspaceContent({
                 </Button>
             </StatusBanner>
             <StatusBanner
-                open={Boolean(modelNotice) && !baseError && !error && runtime.status !== "failed"}
+                open={Boolean(modelNotice) && !baseError && !error && !choice.error && runtime.status !== "failed"}
                 tone="info"
                 density="compact"
                 className="ask-page-banner flex items-center justify-between gap-2"

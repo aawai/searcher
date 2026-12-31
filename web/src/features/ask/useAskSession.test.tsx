@@ -1383,3 +1383,506 @@ test("预览后未改问题正文但修改引用或分支时清空过期 preview
         expect(options.request.previewId).toBeUndefined();
     });
 });
+
+test("新建会话继承个人默认联网搜索但默认模型不支持时自动降级，显式开启后给出就地关闭动作", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const deepseek = {
+            id: "ds", modelId: "deepseek-v4.1-flash", displayName: "DeepSeek-V4.1-Flash",
+            providerId: "p-ds", enabled: true, visibleToUsers: true, isDefault: true,
+            supportsStreaming: true, supportsText: true, supportsVision: false,
+            supportsTools: true, supportsReasoning: false, reasoningEfforts: [],
+            nativeWebSearchMode: "disabled" as const,
+            fields: { chat: { value: true, source: "provider", version: "1", updatedAt: 1 } },
+        };
+        const astra = {
+            id: "astra", modelId: "gpt-6.3-astra", displayName: "gpt-6.3-astra",
+            providerId: "p-openai", enabled: true, visibleToUsers: true, isDefault: false,
+            supportsStreaming: true, supportsText: true, supportsVision: true,
+            supportsTools: true, supportsReasoning: true, reasoningEfforts: ["high"],
+            nativeWebSearchMode: "openai_responses" as const,
+            fields: { chat: { value: true, source: "provider", version: "1", updatedAt: 1 } },
+        };
+        const models = [deepseek, astra];
+        vi.spyOn(network, "api").mockResolvedValue([]);
+        vi.spyOn(spaces, "useSpaces").mockReturnValue({
+            spaces: [], epoch: 0,
+        } as unknown as ReturnType<typeof spaces.useSpaces>);
+        vi.spyOn(chat, "useChatTasks").mockReturnValue({
+            tasks: [], active: null, running: null, activeConversationIds: new Set(),
+        } as unknown as chat.ChatTaskState);
+        const sendImmediate = vi.fn(async () => true);
+        let session!: AskSession;
+        const userToolDefaults = { documents: true, webSearch: true };
+        function Harness({ runtime }: { runtime?: ReturnType<typeof useAskCapabilities> }) {
+            const [selected, setSelected] = useState("ds");
+            const [overrides, setOverrides] = useState<Record<string, boolean> | undefined>();
+            const [data, setData] = useState<ConversationFullData | null>(null);
+            const sidebar = useConversationHistory("owner");
+            const mergedTools = { ...userToolDefaults, ...overrides };
+            session = useAskSession({
+                loadHistory: sidebar.loadHistory, data, setData, routeId: undefined,
+                inputRef: { current: "" }, epoch: { current: 0 }, instruction: null,
+                retryOpen: vi.fn(), sendImmediate, onError: vi.fn(),
+                host: { location: { search: "" } }, leaseOwner: { forget: vi.fn() },
+                ready: true, aiHandoff: null, historyEnabled: true, accountId: "owner",
+                recipient: () => ({
+                    model: models.find((m) => m.id === selected) ?? null,
+                    modelPinned: false,
+                }),
+                choice: {
+                    value: { modelPk: null, ...(overrides ? { tools: overrides } : {}) },
+                    tools: mergedTools,
+                    adopt: vi.fn(),
+                    change: ({ modelPk }: { modelPk: string }) => setSelected(modelPk),
+                    changeTools: (next: Record<string, boolean>, shown: Record<string, boolean> = mergedTools) => {
+                        const updated = { ...overrides };
+                        for (const key of ["documents", "apps", "webSearch", "images"] as const) {
+                            if (Boolean(next[key]) !== Boolean(shown[key])) updated[key] = Boolean(next[key]);
+                        }
+                        setOverrides(updated);
+                    },
+                },
+                tools: mergedTools,
+                userToolDefaults,
+                generation: {},
+                models,
+                clearReasoning: vi.fn(),
+                runtime: runtime ?? {
+                    status: "ready",
+                    isCurrent: () => true,
+                    data: { defaults: { chat: "ds" }, tools: { documents: true, webSearch: false } },
+                },
+                attachments: { current: 0 },
+                requestDraftSwitch: (proceed: () => void) => proceed(),
+                onDraftSwitch: vi.fn(),
+                replaceDraft: vi.fn(),
+                closeDrawer: vi.fn(),
+                setHistoryEnabled: vi.fn(),
+                onDefault: (id: string | null) => { if (id) setSelected(id); },
+            } as unknown as Parameters<typeof useAskSession>[0]);
+            return null;
+        }
+        await render(<Harness />);
+        expect(session.tools).toEqual({ documents: true, webSearch: false });
+        expect(session.capabilityGap).toBeNull();
+        expect(session.guard).toBeNull();
+        expect(session.delivery.disabled).toBe(false);
+        await actFlush(async () => { expect(await session.delivery.send("你好")).toBe(true); });
+        expect(sendImmediate).toHaveBeenCalledWith("你好", undefined, expect.objectContaining({
+            request: expect.objectContaining({
+                modelId: "deepseek-v4.1-flash",
+                tools: { documents: true, webSearch: false },
+                inheritedTools: ["documents"],
+            }),
+        }));
+
+        // User explicitly enables webSearch from the adapted-off state -> triggers capabilityGap with one-click disable.
+        await actFlush(() => session.choice.changeTools({ ...session.tools, webSearch: true }, session.tools));
+        expect(session.tools.webSearch).toBe(true);
+        expect(session.capabilityGap?.reason).toContain("联网搜索");
+        expect(session.capabilityGap?.disableToolsLabel).toBe("关闭联网搜索");
+        expect(session.guardIsCapabilityGap).toBe(true);
+        expect(session.delivery.disabled).toBe(true);
+        expect(session.capabilityGap?.suggestedModel?.id).toBe("astra");
+
+        await actFlush(() => session.capabilityGap?.disableIncompatibleTools?.());
+        expect(session.tools.webSearch).toBe(false);
+        expect(session.capabilityGap).toBeNull();
+        expect(session.guard).toBeNull();
+        expect(session.delivery.disabled).toBe(false);
+    }));
+
+test("配置了有效原生联网专项模型时，继承默认联网搜索会路由到专项模型并保持开启", () =>
+    withMounted(async ({ render }) => {
+        const deepseek = {
+            id: "ds", modelId: "deepseek-v4.1-flash", displayName: "DeepSeek-V4.1-Flash",
+            providerId: "p-ds", enabled: true, visibleToUsers: true, isDefault: true,
+            supportsStreaming: true, supportsText: true, supportsVision: false,
+            supportsTools: true, supportsReasoning: false, reasoningEfforts: [],
+            nativeWebSearchMode: "disabled" as const,
+            fields: { chat: { value: true, source: "provider", version: "1", updatedAt: 1 } },
+        };
+        const astra = {
+            id: "astra", modelId: "gpt-6.3-astra", displayName: "gpt-6.3-astra",
+            providerId: "p-openai", enabled: true, visibleToUsers: true, isDefault: false,
+            supportsStreaming: true, supportsText: true, supportsVision: true,
+            supportsTools: true, supportsReasoning: true, reasoningEfforts: ["high"],
+            nativeWebSearchMode: "openai_responses" as const,
+            fields: { chat: { value: true, source: "provider", version: "1", updatedAt: 1 } },
+        };
+        const models = [deepseek, astra];
+        vi.spyOn(network, "api").mockResolvedValue([]);
+        vi.spyOn(spaces, "useSpaces").mockReturnValue({ spaces: [], epoch: 0 } as unknown as ReturnType<typeof spaces.useSpaces>);
+        vi.spyOn(chat, "useChatTasks").mockReturnValue({ tasks: [], active: null, running: null, activeConversationIds: new Set() } as unknown as chat.ChatTaskState);
+        let session!: AskSession;
+        const userToolDefaults = { webSearch: true };
+        function Harness() {
+            const [selected, setSelected] = useState("ds");
+            const [data, setData] = useState<ConversationFullData | null>(null);
+            const sidebar = useConversationHistory("owner");
+            session = useAskSession({
+                loadHistory: sidebar.loadHistory, data, setData, routeId: undefined,
+                inputRef: { current: "" }, epoch: { current: 0 }, instruction: null,
+                retryOpen: vi.fn(), sendImmediate: vi.fn(async () => true), onError: vi.fn(),
+                host: { location: { search: "" } }, leaseOwner: { forget: vi.fn() },
+                ready: true, aiHandoff: null, historyEnabled: true, accountId: "owner",
+                recipient: () => ({ model: models.find((m) => m.id === selected) ?? null, modelPinned: false }),
+                choice: { value: { modelPk: null }, tools: userToolDefaults, adopt: vi.fn(), change: vi.fn(), changeTools: vi.fn() },
+                tools: userToolDefaults,
+                userToolDefaults,
+                generation: {},
+                models,
+                clearReasoning: vi.fn(),
+                runtime: {
+                    status: "ready",
+                    isCurrent: () => true,
+                    data: { defaults: { chat: "ds", nativeWebSearch: "astra" }, tools: { webSearch: false } },
+                },
+                attachments: { current: 0 },
+                requestDraftSwitch: (proceed: () => void) => proceed(),
+                onDraftSwitch: vi.fn(),
+                replaceDraft: vi.fn(),
+                closeDrawer: vi.fn(),
+                setHistoryEnabled: vi.fn(),
+                onDefault: (id: string | null) => { if (id) setSelected(id); },
+            } as unknown as Parameters<typeof useAskSession>[0]);
+            return null;
+        }
+        await render(<Harness />);
+        expect(session.model?.id).toBe("astra");
+        expect(session.tools.webSearch).toBe(true);
+        expect(session.capabilityGap).toBeNull();
+        expect(session.guard).toBeNull();
+    }));
+
+test("历史图片缺口提供忽略历史图片动作，且模型下拉区分阻断与切换可调整项", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const picture = makeAiMessage({
+            ...message,
+            parts: [{ type: "attachment" as const, id: "pic", name: "x.png", mimeType: "image/png" }],
+        });
+        const f = fixture(true, undefined, false, undefined, answer, [picture, answer]);
+        await render(<f.Editor pinned tools={{ apps: true }} effort="high" />);
+        expect(f.session.capabilityGap?.reason).toContain("历史图片");
+        expect(f.session.capabilityGap?.excludeHistoricalImages).toBeDefined();
+        expect(f.session.guardIsCapabilityGap).toBe(true);
+        expect(f.session.incompatibility(f.models[0]! as never)).toBe("不支持历史图片 · 切换后关闭调用工具、推理");
+        // Candidate supports reasoning but not the current "high" level -> uses "切换后调整".
+        const otherEffort = { ...f.models[1]!, supportsVision: false, reasoningEfforts: ["low"] };
+        expect(f.session.incompatibility(otherEffort as never)).toBe("不支持历史图片 · 切换后调整推理");
+        await actFlush(() => f.session.capabilityGap?.excludeHistoricalImages?.());
+        expect(f.session.capabilityGap?.reason).not.toContain("历史图片");
+        await render(<f.Editor pinned tools={{}} effort={undefined} />);
+        expect(f.session.capabilityGap).toBeNull();
+        expect(f.session.guard).toBeNull();
+    }));
+
+test("方案 A: 无工具且无原生联网模型在系统配置外置搜索时保持联网开启并可直接发送，仅关闭不兼容的文档检索", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const plain = {
+            id: "plain", modelId: "plain-chat", displayName: "Plain",
+            providerId: "p-plain", enabled: true, visibleToUsers: true, isDefault: true,
+            supportsStreaming: true, supportsText: true, supportsVision: false,
+            supportsTools: false, supportsReasoning: false, reasoningEfforts: [],
+            nativeWebSearchMode: "disabled" as const,
+            fields: { chat: { value: true, source: "provider", version: "1", updatedAt: 1 } },
+        };
+        const models = [plain];
+        vi.spyOn(network, "api").mockResolvedValue([]);
+        vi.spyOn(spaces, "useSpaces").mockReturnValue({ spaces: [], epoch: 0 } as unknown as ReturnType<typeof spaces.useSpaces>);
+        vi.spyOn(chat, "useChatTasks").mockReturnValue({ tasks: [], active: null, running: null, activeConversationIds: new Set() } as unknown as chat.ChatTaskState);
+        const sendImmediate = vi.fn(async () => true);
+        let session!: AskSession;
+        const userToolDefaults = { documents: true, webSearch: true };
+        function Harness() {
+            const [data, setData] = useState<ConversationFullData | null>(null);
+            const sidebar = useConversationHistory("owner");
+            session = useAskSession({
+                loadHistory: sidebar.loadHistory, data, setData, routeId: undefined,
+                inputRef: { current: "" }, epoch: { current: 0 }, instruction: null,
+                retryOpen: vi.fn(), sendImmediate, onError: vi.fn(),
+                host: { location: { search: "" } }, leaseOwner: { forget: vi.fn() },
+                ready: true, aiHandoff: null, historyEnabled: true, accountId: "owner",
+                recipient: () => ({ model: plain, modelPinned: false }),
+                choice: { value: { modelPk: null }, tools: userToolDefaults, adopt: vi.fn(), change: vi.fn(), changeTools: vi.fn() },
+                tools: userToolDefaults,
+                userToolDefaults,
+                generation: {},
+                models,
+                clearReasoning: vi.fn(),
+                runtime: {
+                    status: "ready",
+                    isCurrent: () => true,
+                    data: {
+                        defaults: { chat: "plain" },
+                        tools: { documents: true, webSearch: true },
+                        webSearch: { externalConfigured: true, externalProvider: "searxng", preferNative: true },
+                    },
+                },
+                attachments: { current: 0 },
+                requestDraftSwitch: (proceed: () => void) => proceed(),
+                onDraftSwitch: vi.fn(),
+                replaceDraft: vi.fn(),
+                closeDrawer: vi.fn(),
+                setHistoryEnabled: vi.fn(),
+                onDefault: vi.fn(),
+            } as unknown as Parameters<typeof useAskSession>[0]);
+            return null;
+        }
+        await render(<Harness />);
+        expect(session.tools).toEqual({ documents: false, webSearch: true });
+        expect(session.capabilityGap).toBeNull();
+        expect(session.guard).toBeNull();
+        expect(session.delivery.disabled).toBe(false);
+        expect(session.enableWebSearch).toBeDefined();
+        await actFlush(async () => { expect(await session.delivery.send("查天气")).toBe(true); });
+        expect(sendImmediate).toHaveBeenCalledWith("查天气", undefined, expect.objectContaining({
+            request: expect.objectContaining({
+                modelId: "plain-chat",
+                tools: { documents: false, webSearch: true },
+                inheritedTools: ["webSearch"],
+            }),
+        }));
+    }));
+
+test("tentative 模型声明了能力但因待核实对话能力被阻断时，如实提示验证并提供管理模型动作", () =>
+    withMounted(async ({ render }) => {
+        const manageModels = vi.fn();
+        const tentative = {
+            id: "ds", modelId: "deepseek-flash", displayName: "DeepSeek-V4.1-Flash",
+            providerId: "p-ds", enabled: true, visibleToUsers: true, isDefault: true,
+            supportsStreaming: true, supportsText: true, supportsVision: false,
+            supportsTools: true, supportsReasoning: false, reasoningEfforts: [],
+            nativeWebSearchMode: "disabled" as const,
+            capabilityStates: {
+                chat: { declared: true, effective: true, automatic: false, status: "expired", availability: "tentative" },
+                tools: { declared: true, effective: false, automatic: false, status: "unverified", availability: "unavailable", reason: "请先核实流式对话能力" },
+            },
+        };
+        vi.spyOn(network, "api").mockResolvedValue([]);
+        vi.spyOn(spaces, "useSpaces").mockReturnValue({ spaces: [], epoch: 0 } as unknown as ReturnType<typeof spaces.useSpaces>);
+        vi.spyOn(chat, "useChatTasks").mockReturnValue({ tasks: [], active: null, running: null, activeConversationIds: new Set() } as unknown as chat.ChatTaskState);
+        let session!: AskSession;
+        function Harness() {
+            const [data, setData] = useState<ConversationFullData | null>(null);
+            const sidebar = useConversationHistory("owner");
+            session = useAskSession({
+                loadHistory: sidebar.loadHistory, data, setData, routeId: undefined,
+                inputRef: { current: "" }, epoch: { current: 0 }, instruction: null,
+                retryOpen: vi.fn(), sendImmediate: vi.fn(async () => true), onError: vi.fn(),
+                host: { location: { search: "" } }, leaseOwner: { forget: vi.fn() },
+                ready: true, aiHandoff: null, historyEnabled: true, accountId: "owner",
+                recipient: () => ({ model: tentative, modelPinned: true }),
+                choice: { value: { modelPk: "ds", tools: { apps: true } }, tools: { apps: true }, adopt: vi.fn(), change: vi.fn(), changeTools: vi.fn() },
+                tools: { apps: true },
+                generation: {},
+                models: [tentative],
+                manageModels,
+                clearReasoning: vi.fn(),
+                runtime: { status: "ready", isCurrent: () => true, data: { defaults: {}, tools: { apps: true } } },
+                attachments: { current: 0 },
+                requestDraftSwitch: (proceed: () => void) => proceed(),
+                onDraftSwitch: vi.fn(),
+                replaceDraft: vi.fn(),
+                closeDrawer: vi.fn(),
+                setHistoryEnabled: vi.fn(),
+                onDefault: vi.fn(),
+            } as unknown as Parameters<typeof useAskSession>[0]);
+            return null;
+        }
+        await render(<Harness />);
+        expect(session.capabilityGap?.reason).toContain("尚未核实对话能力");
+        expect(session.capabilityGap?.openModelSettings).toBe(manageModels);
+    }));
+
+test("gemini_native 无外置搜索时选定显式文档引用不误关继承的 webSearch", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const gemini = {
+            id: "gem", modelId: "gemini-2.5-pro", displayName: "Gemini",
+            providerId: "p-gem", enabled: true, visibleToUsers: true, isDefault: true,
+            supportsStreaming: true, supportsText: true, supportsVision: true,
+            supportsTools: true, supportsReasoning: false, reasoningEfforts: [],
+            nativeWebSearchMode: "gemini_native" as const,
+            fields: {
+                chat: { value: true, source: "provider", version: "1", updatedAt: 1 },
+                nativeWebSearch: { value: "gemini_native", source: "provider", version: "1", updatedAt: 1 },
+            },
+        };
+        vi.spyOn(network, "api").mockResolvedValue([]);
+        vi.spyOn(spaces, "useSpaces").mockReturnValue({ spaces: [], epoch: 0 } as unknown as ReturnType<typeof spaces.useSpaces>);
+        vi.spyOn(chat, "useChatTasks").mockReturnValue({ tasks: [], active: null, running: null, activeConversationIds: new Set() } as unknown as chat.ChatTaskState);
+        const sendImmediate = vi.fn(async () => true);
+        let session!: AskSession;
+        const userToolDefaults = { documents: true, webSearch: true };
+        const models = [gemini];
+        const inputRef = { current: "" };
+        const epoch = { current: 0 };
+        const attachments = { current: 0 };
+        const host = { location: { search: "" } };
+        const leaseOwner = { forget: vi.fn() };
+        const choice = { value: { modelPk: "gem" }, tools: userToolDefaults, adopt: vi.fn(), change: vi.fn(), changeTools: vi.fn() };
+        const runtime = {
+            status: "ready",
+            isCurrent: () => true,
+            data: {
+                defaults: {},
+                tools: { documents: true, webSearch: false },
+                webSearch: { externalConfigured: false, externalProvider: null, preferNative: true },
+            },
+        };
+        const retryOpen = vi.fn();
+        const onDraftSwitch = vi.fn();
+        const replaceDraft = vi.fn();
+        const closeDrawer = vi.fn();
+        const setHistoryEnabled = vi.fn();
+        const onDefault = vi.fn();
+        const clearReasoning = vi.fn();
+        function Harness() {
+            const [data, setData] = useState<ConversationFullData | null>(null);
+            const sidebar = useConversationHistory("owner");
+            session = useAskSession({
+                loadHistory: sidebar.loadHistory, data, setData, routeId: undefined,
+                inputRef, epoch, instruction: null,
+                retryOpen, sendImmediate, onError: vi.fn(),
+                host, leaseOwner,
+                ready: true, aiHandoff: null, historyEnabled: true, accountId: "owner",
+                recipient: () => ({ model: gemini, modelPinned: true }),
+                choice,
+                tools: userToolDefaults,
+                userToolDefaults,
+                generation: {},
+                models,
+                clearReasoning,
+                runtime,
+                attachments,
+                requestDraftSwitch: (proceed: () => void) => proceed(),
+                onDraftSwitch,
+                replaceDraft,
+                closeDrawer,
+                setHistoryEnabled,
+                onDefault,
+            } as unknown as Parameters<typeof useAskSession>[0]);
+            return null;
+        }
+        await render(<Harness />);
+        await actFlush(() => {
+            session.editor.update({
+                references: [{ type: "document", id: "doc-1", version: 1, policy: "once" }],
+            });
+        });
+        expect(session.tools.webSearch).toBe(true);
+        expect(session.capabilityGap).toBeNull();
+        expect(session.guard).toBeNull();
+        await actFlush(async () => { expect(await session.delivery.send("总结文档并联网")).toBe(true); });
+        expect(sendImmediate).toHaveBeenCalledWith("总结文档并联网", undefined, expect.objectContaining({
+            request: expect.objectContaining({
+                tools: { documents: false, webSearch: true },
+                inheritedTools: ["webSearch"],
+            }),
+        }));
+    }));
+
+test("routeHistory 在自动模式下按历史目标模型重新适配继承工具", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const plain = {
+            id: "plain", modelId: "plain-chat", displayName: "Plain",
+            providerId: "p-1", enabled: true, visibleToUsers: true, isDefault: true,
+            supportsStreaming: true, supportsText: true, supportsVision: false,
+            supportsTools: false, supportsReasoning: false, reasoningEfforts: [],
+            nativeWebSearchMode: "disabled" as const,
+            fields: { chat: { value: true, source: "provider", version: "1", updatedAt: 1 } },
+        };
+        const toolModel = {
+            ...plain,
+            id: "tool", modelId: "tool-model", displayName: "Tool",
+            isDefault: false, supportsTools: true,
+            fields: {
+                chat: { value: true, source: "provider", version: "1", updatedAt: 1 },
+                tools: { value: true, source: "provider", version: "1", updatedAt: 1 },
+            },
+        };
+        const conv: ConversationFullData = {
+            conversation: {
+                id: "c1", title: "历史", userId: "owner", revision: 1, branchRevision: 1,
+                activeLeafMessageId: "a1", historyEnabled: true, systemInstruction: null,
+                createdAt: 1, updatedAt: 2,
+            },
+            messages: [
+                { id: "u1", conversationId: "c1", parentMessageId: null, role: "user", content: "搜文档", createdAt: 1, status: "complete" },
+                { id: "a1", conversationId: "c1", parentMessageId: "u1", role: "assistant", content: "旧答", createdAt: 2, status: "complete", providerId: "p-1", modelId: "tool-model" },
+            ] as ConversationFullData["messages"],
+        };
+        vi.spyOn(network, "api").mockResolvedValue([]);
+        vi.spyOn(spaces, "useSpaces").mockReturnValue({ spaces: [], epoch: 0 } as unknown as ReturnType<typeof spaces.useSpaces>);
+        vi.spyOn(chat, "useChatTasks").mockReturnValue({ tasks: [], active: null, running: null, activeConversationIds: new Set() } as unknown as chat.ChatTaskState);
+        const sendImmediate = vi.fn(async () => true);
+        let session!: AskSession;
+        const userToolDefaults = { documents: true, webSearch: false };
+        const models = [plain, toolModel];
+        const inputRef = { current: "" };
+        const epoch = { current: 0 };
+        const attachments = { current: 0 };
+        const host = { location: { search: "" } };
+        const leaseOwner = { forget: vi.fn() };
+        const choice = { value: { modelPk: null }, tools: userToolDefaults, adopt: vi.fn(), change: vi.fn(), changeTools: vi.fn() };
+        const runtime = {
+            status: "ready",
+            isCurrent: () => true,
+            data: {
+                defaults: { chat: "plain", tools: "tool" },
+                tools: { documents: true, webSearch: false },
+            },
+        };
+        const retryOpen = vi.fn();
+        const onDraftSwitch = vi.fn();
+        const replaceDraft = vi.fn();
+        const closeDrawer = vi.fn();
+        const setHistoryEnabled = vi.fn();
+        const onDefault = vi.fn();
+        const clearReasoning = vi.fn();
+        function Harness() {
+            const [data, setData] = useState<ConversationFullData | null>(conv);
+            const sidebar = useConversationHistory("owner");
+            session = useAskSession({
+                loadHistory: sidebar.loadHistory, data, setData, routeId: "c1",
+                inputRef, epoch, instruction: null,
+                retryOpen, sendImmediate, onError: vi.fn(),
+                host, leaseOwner,
+                ready: true, aiHandoff: null, historyEnabled: true, accountId: "owner",
+                // Draft carries an explicit document ref (so turnScope disables broad search and picks plain).
+                // Historical message a1 has no explicit ref, so routeHistory restores documents and routes to toolModel.
+                recipient: () => ({ model: plain, modelPinned: false }),
+                choice,
+                tools: userToolDefaults,
+                userToolDefaults,
+                generation: {},
+                models,
+                clearReasoning,
+                runtime,
+                attachments,
+                requestDraftSwitch: (proceed: () => void) => proceed(),
+                onDraftSwitch,
+                replaceDraft,
+                closeDrawer,
+                setHistoryEnabled,
+                onDefault,
+            } as unknown as Parameters<typeof useAskSession>[0]);
+            return null;
+        }
+        await render(<Harness />);
+        await actFlush(() => {
+            session.editor.update({
+                references: [{ type: "document", id: "draft-doc", version: 1 }],
+            });
+        });
+        await actFlush(async () => {
+            expect(await session.delivery.send("搜文档", undefined, { regenerateMessageId: "a1" })).toBe(true);
+        });
+        expect(sendImmediate).toHaveBeenCalledWith("搜文档", undefined, expect.objectContaining({
+            request: expect.objectContaining({
+                modelId: "tool-model",
+                tools: { documents: true, webSearch: false },
+                inheritedTools: ["documents"],
+            }),
+        }));
+    }));

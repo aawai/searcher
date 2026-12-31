@@ -119,3 +119,33 @@ export function migrateAiEvidence(db: DatabaseSync) {
         }
     }
 }
+
+/**
+ * Idempotently rebind legacy same-connection capability checks whose database
+ * ran an earlier 0076 migration without the evidence conversion hook.
+ * Never modifies metadata_json and never resurrects checks across changed credentials.
+ */
+export function repairLegacyCapabilityChecks(db: DatabaseSync) {
+    if (!db.prepare("SELECT 1 FROM ai_capability_checks LIMIT 1").get()) return;
+    const providerRow = decoder(aiProviders);
+    const modelRow = decoder(aiModels);
+    const checkRow = decoder(aiCapabilityChecks);
+    const models = db.prepare(
+        "SELECT DISTINCT m.* FROM ai_models m INNER JOIN ai_capability_checks c ON c.model_pk=m.id WHERE m.provider_id=?",
+    );
+    const checks = db.prepare("SELECT * FROM ai_capability_checks WHERE model_pk=?");
+    const bind = db.prepare("UPDATE ai_capability_checks SET configuration_id=? WHERE model_pk=? AND purpose=?");
+    for (const row of db.prepare(
+        "SELECT DISTINCT p.* FROM ai_providers p INNER JOIN ai_models m ON m.provider_id=p.id INNER JOIN ai_capability_checks c ON c.model_pk=m.id",
+    ).iterate()) {
+        const provider = providerRow(row);
+        for (const item of models.all(provider.id)) {
+            const model = modelRow(item);
+            for (const previous of checks.all(model.id)) {
+                const check = checkRow(previous);
+                const next = migrateCheckId(provider, model, check, model.metadataJson);
+                if (next && next !== check.configurationId) bind.run(next, model.id, check.purpose);
+            }
+        }
+    }
+}

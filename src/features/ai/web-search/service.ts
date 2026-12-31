@@ -445,7 +445,11 @@ export class AiWebSearchService {
             );
         }
         if (expectedConfiguration && digest(config) !== expectedConfiguration)
-            throw new AiServiceError("联网服务已变更，请重新核对接收方", 409);
+            throw new AiServiceError(
+                "联网服务已变更，请重新核对接收方",
+                409,
+                "WEB_SEARCH_CONFIG_CHANGED",
+            );
         return await executeExternalWebSearch(config, query, {
             fetchFn,
             signal,

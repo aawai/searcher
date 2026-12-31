@@ -109,6 +109,7 @@ export function useInlineAnswer(
             delete generationConfig.reasoningEffort;
         return { model, generationConfig };
     }, [recipients, refreshing, settings]);
+    const canChat = Boolean(model && effectiveCapability(model, "chat"));
     const hasNativeWebSearch = !!model && effectiveCapability(model, "nativeWebSearch");
     const hasTools = !!model && effectiveCapability(model, "tools");
     const toolsConfig = useMemo<ToolsConfig>(
@@ -122,11 +123,11 @@ export function useInlineAnswer(
                     apps: Boolean(hasTools && settings.defaults.tools?.apps && settings.tools.apps),
                     webSearch: Boolean(
                         settings.defaults.tools?.webSearch &&
-                            ((hasTools && settings.tools.webSearch) || hasNativeWebSearch),
+                            ((canChat && settings.tools.webSearch) || hasNativeWebSearch),
                     ),
                 }
                 : NO_TOOLS,
-        [hasTools, hasNativeWebSearch, settings],
+        [canChat, hasTools, hasNativeWebSearch, settings],
     );
 
     const { isStreaming, stop, reset, sendChatRequest } =

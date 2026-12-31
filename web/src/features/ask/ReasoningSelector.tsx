@@ -3,6 +3,7 @@ import {
     RadioGroupItem,
 } from "../../components/ui/radio-group.tsx";
 import { cn } from "../../lib/utils.ts";
+import { effectiveCapability } from "@shared/ai/capability.ts";
 import type { AiModelDto } from "@shared/ai/types.ts";
 import { REASONING_EFFORT_LABELS, type ReasoningEffort } from "./types.ts";
 
@@ -21,7 +22,7 @@ export function ReasoningSelector({
     onChange,
     className,
 }: ReasoningSelectorProps) {
-    if (!model || !model.supportsReasoning) {
+    if (!model || !effectiveCapability(model, "reasoning")) {
         return null;
     }
 
@@ -65,7 +66,7 @@ export function resolveEffectiveReasoningLevel(
     currentChoice: ReasoningEffort | undefined,
     userPreference?: ReasoningEffort,
 ): ReasoningEffort | undefined {
-    if (!targetModel || !targetModel.supportsReasoning) {
+    if (!targetModel || !effectiveCapability(targetModel, "reasoning")) {
         return undefined;
     }
     const supported = targetModel.reasoningEfforts ?? [];

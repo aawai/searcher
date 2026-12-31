@@ -732,3 +732,78 @@ test("SearcherComposer: gates document parser preload behind explicit attachment
     const matches = source.match(/preloadDocumentParser\(\)/g) ?? [];
     assertEquals(matches.length, 3);
 });
+
+test("SearcherComposer: respects effective reasoning capability and differentiates external webSearch tool hint", async () => {
+    const failedReasoningModel: AiModelDto = {
+        ...TEST_MODEL,
+        id: "m-plain",
+        modelId: "plain-model",
+        supportsTools: false,
+        supportsReasoning: true,
+        reasoningEfforts: ["low", "high"],
+        defaultReasoningEffort: "high",
+        nativeWebSearchMode: "disabled",
+        capabilityStates: {
+            chat: { declared: true, effective: true, automatic: true, status: "passed" },
+            reasoning: { declared: true, effective: false, automatic: false, status: "failed" },
+            vision: { declared: false, effective: false, automatic: false, status: "unverified" },
+            tools: { declared: false, effective: false, automatic: false, status: "unverified" },
+            nativeWebSearch: { declared: false, effective: false, automatic: false, status: "unverified" },
+            imageGeneration: { declared: false, effective: false, automatic: false, status: "unverified" },
+            imageEditing: { declared: false, effective: false, automatic: false, status: "unverified" },
+        },
+    };
+    const renderWithExternal = async (externalConfigured: boolean) => {
+        let text = "";
+        let hasReasoningTrigger = false;
+        await withMounted(async ({ render, actFlush, mustQuery, query }) => {
+            await render(
+                <EscapeLayerProvider>
+                    <SearcherAssistantRuntimeProvider
+                        messages={[]}
+                        isRunning={false}
+                        draftCommand={{ text: "", version: 0 }}
+                        draftKey={0}
+                        onDraftChange={() => {}}
+                        onNewMessage={async () => true}
+                    >
+                        <SearcherComposer
+                            models={[failedReasoningModel]}
+                            modelOptions={[{ id: failedReasoningModel.id, label: failedReasoningModel.displayName, provider: "Test" }]}
+                            selectedModelId={failedReasoningModel.id}
+                            onSelectModel={() => {}}
+                            generationConfig={{}}
+                            onChangeGenerationConfig={() => {}}
+                            supportsTools={false}
+                            supportsNativeSearch={false}
+                            toolsConfig={{ webSearch: externalConfigured }}
+                            onChangeToolsConfig={() => {}}
+                            capabilities={{
+                                tools: { documents: true, apps: true, webSearch: externalConfigured },
+                                webSearch: { externalConfigured, externalProvider: externalConfigured ? "searxng" : null, preferNative: true },
+                            } as AiCapabilitiesDto}
+                            layoutMode="adaptive"
+                            draftKey={0}
+                            mentions={[]}
+                            onMentionsChange={() => {}}
+                        />
+                    </SearcherAssistantRuntimeProvider>
+                </EscapeLayerProvider>,
+            );
+            hasReasoningTrigger = query(".ask-composer__reasoning-trigger") !== null;
+            await actFlush(() => {
+                mustQuery<HTMLButtonElement>('[data-ask-action="settings"]').click();
+            }, 30);
+            text = mustQuery(".ask-composer__tools-unavailable", document.body).textContent ?? "";
+        });
+        return { text, hasReasoningTrigger };
+    };
+
+    const withExt = await renderWithExternal(true);
+    assertEquals(withExt.hasReasoningTrigger, false);
+    assertEquals(withExt.text, "当前模型不支持文档、应用等工具");
+
+    const withoutExt = await renderWithExternal(false);
+    assertEquals(withoutExt.hasReasoningTrigger, false);
+    assertEquals(withoutExt.text, "当前模型不支持工具");
+});

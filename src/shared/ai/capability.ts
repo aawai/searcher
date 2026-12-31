@@ -172,6 +172,67 @@ export function effectiveCapability(
     }
 }
 
+export type ReconcilableToolKey = "documents" | "apps" | "images" | "webSearch";
+
+const functionToolKeys: readonly ("documents" | "apps" | "images")[] = [
+    "documents",
+    "apps",
+    "images",
+];
+
+/**
+ * Returns enabled tool keys that are incompatible with `model` (filtered to `eligibleKeys` if provided).
+ * Matches `matchModelsForRequirements` and backend `chat-plan.ts`, including Gemini native search vs function tools.
+ */
+export function incompatibleToolsForModel(params: {
+    model: AiModelDto;
+    tools: ToolsConfig;
+    externalWebSearch: boolean;
+    eligibleKeys?: readonly ReconcilableToolKey[];
+}): ReconcilableToolKey[] {
+    const { model, tools, externalWebSearch, eligibleKeys } = params;
+    const supportsChat = effectiveCapability(model, "chat");
+    const supportsTools = effectiveCapability(model, "tools");
+    const canExternalSearch = externalWebSearch && supportsChat;
+    const canNativeSearch = effectiveCapability(model, "nativeWebSearch");
+    const canSearch = canExternalSearch || canNativeSearch;
+    const eligible = new Set<ReconcilableToolKey>(
+        eligibleKeys ?? ["documents", "apps", "images", "webSearch"],
+    );
+    const incompatible: ReconcilableToolKey[] = [];
+
+    if (!supportsTools) {
+        for (const key of functionToolKeys) {
+            if (tools[key] && eligible.has(key)) incompatible.push(key);
+        }
+    }
+    if (tools.webSearch && !canSearch && eligible.has("webSearch")) {
+        incompatible.push("webSearch");
+    }
+
+    // Gemini native search cannot share a request with custom function tools when external search is absent.
+    if (
+        !canExternalSearch &&
+        canNativeSearch &&
+        model.nativeWebSearchMode === "gemini_native"
+    ) {
+        const remainingFnTools = functionToolKeys.filter(
+            (key) => Boolean(tools[key]) && !incompatible.includes(key),
+        );
+        const webSearchStillActive =
+            Boolean(tools.webSearch) && !incompatible.includes("webSearch");
+        if (webSearchStillActive && remainingFnTools.length > 0) {
+            if (eligible.has("webSearch")) {
+                incompatible.push("webSearch");
+            } else if (remainingFnTools.every((key) => eligible.has(key))) {
+                incompatible.push(...remainingFnTools);
+            }
+        }
+    }
+
+    return incompatible;
+}
+
 export interface ModelMatchResult<T extends AiModelDto = AiModelDto> {
     compatible: boolean;
     missing: ModelPurpose[];
@@ -218,7 +279,7 @@ export function matchModelsForRequirements<T extends AiModelDto>(params: {
         }
         // Gemini native search and custom function tools require separate channels.
         if (purpose === "nativeWebSearch") {
-            if (externalWebSearch && effectiveCapability(model, "tools")) {
+            if (externalWebSearch && effectiveCapability(model, "chat")) {
                 return true;
             }
             if (!effectiveCapability(model, "nativeWebSearch")) return false;

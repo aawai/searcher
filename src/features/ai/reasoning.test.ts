@@ -1,6 +1,7 @@
 import { test } from "vitest";
 import { assertEquals, assertThrows } from "@std/assert";
 import type { AiGenerationDefaultsDto } from "@shared/contracts.ts";
+import { incompatibleToolsForModel } from "@shared/ai/capability.ts";
 import type { ReasoningCapability } from "./model-capabilities.ts";
 import {
     buildProviderGenerationParams,
@@ -413,4 +414,134 @@ test("Reasoning: resolveModelSwitchGenerationConfig resolves config cleanly on m
             expected,
         );
     }
+});
+
+test("Reasoning: resolveModelSwitchGenerationConfig drops reasoningEffort when effective capability is false", () => {
+    const failedReasoningModel = makeModelDto({
+        id: "m-ds",
+        modelId: "deepseek-v4.1-flash",
+        displayName: "DeepSeek-V4.1-Flash",
+        supportsReasoning: true,
+        reasoningEfforts: ["low", "high"],
+        defaultReasoningEffort: "high",
+        capabilityStates: {
+            chat: { declared: true, effective: true, automatic: true, status: "passed" },
+            reasoning: { declared: true, effective: false, automatic: false, status: "failed" },
+            vision: { declared: false, effective: false, automatic: false, status: "unverified" },
+            tools: { declared: true, effective: true, automatic: true, status: "unverified" },
+            nativeWebSearch: { declared: false, effective: false, automatic: false, status: "unverified" },
+            imageGeneration: { declared: false, effective: false, automatic: false, status: "unverified" },
+            imageEditing: { declared: false, effective: false, automatic: false, status: "unverified" },
+        },
+    });
+    const resolved = resolveModelSwitchGenerationConfig({
+        currentConfig: { reasoningEffort: "high", temperature: 0.3 },
+        targetModel: failedReasoningModel,
+        userDefaults: {
+            default: { reasoningEffort: "low", temperature: 0.7 },
+            models: { "deepseek-v4.1-flash": { reasoningEffort: "high" } },
+        },
+    });
+    assertEquals(resolved.reasoningEffort, undefined);
+    assertEquals(resolved.temperature, 0.3);
+});
+
+test("incompatibleToolsForModel matches DeepSeek, no-tools, external search, and Gemini conflict rules", () => {
+    const deepseek = makeModelDto({
+        id: "m-ds",
+        modelId: "deepseek-v4.1-flash",
+        supportsTools: true,
+        nativeWebSearchMode: "disabled",
+    });
+    assertEquals(
+        incompatibleToolsForModel({
+            model: deepseek,
+            tools: { documents: true, apps: true, webSearch: true },
+            externalWebSearch: false,
+        }),
+        ["webSearch"],
+    );
+    assertEquals(
+        incompatibleToolsForModel({
+            model: deepseek,
+            tools: { documents: true, webSearch: true },
+            externalWebSearch: true,
+        }),
+        [],
+    );
+
+    const plainText = makeModelDto({
+        id: "m-plain",
+        modelId: "plain-chat",
+        supportsTools: false,
+        nativeWebSearchMode: "disabled",
+    });
+    assertEquals(
+        incompatibleToolsForModel({
+            model: plainText,
+            tools: { documents: true, apps: true, images: true, webSearch: true },
+            externalWebSearch: true,
+        }),
+        ["documents", "apps", "images"],
+    );
+    assertEquals(
+        incompatibleToolsForModel({
+            model: plainText,
+            tools: { documents: true, apps: true, images: true, webSearch: true },
+            externalWebSearch: false,
+        }),
+        ["documents", "apps", "images", "webSearch"],
+    );
+    assertEquals(
+        incompatibleToolsForModel({
+            model: plainText,
+            tools: { documents: true, apps: true, webSearch: true },
+            externalWebSearch: false,
+            eligibleKeys: ["webSearch"],
+        }),
+        ["webSearch"],
+    );
+
+    const gemini = makeModelDto({
+        id: "m-gem",
+        modelId: "gemini-2.5-pro",
+        supportsTools: true,
+        nativeWebSearchMode: "gemini_native",
+    });
+    assertEquals(
+        incompatibleToolsForModel({
+            model: gemini,
+            tools: { documents: true, webSearch: true },
+            externalWebSearch: false,
+        }),
+        ["webSearch"],
+    );
+    // When only function tools are eligible (webSearch is explicit), drop all remaining function tools.
+    assertEquals(
+        incompatibleToolsForModel({
+            model: gemini,
+            tools: { documents: true, apps: true, webSearch: true },
+            externalWebSearch: false,
+            eligibleKeys: ["documents", "apps"],
+        }),
+        ["documents", "apps"],
+    );
+    // When one function tool is explicit, do not partially drop the other inherited function tool.
+    assertEquals(
+        incompatibleToolsForModel({
+            model: gemini,
+            tools: { documents: true, apps: true, webSearch: true },
+            externalWebSearch: false,
+            eligibleKeys: ["documents"],
+        }),
+        [],
+    );
+    assertEquals(
+        incompatibleToolsForModel({
+            model: gemini,
+            tools: { documents: true, webSearch: true },
+            externalWebSearch: true,
+        }),
+        [],
+    );
 });
