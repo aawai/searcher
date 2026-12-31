@@ -154,7 +154,14 @@ test("找回问题保留未解决的历史错误，重新读取对话才清除�
         expect(f.session.feedback.messages.read).toBeTruthy();
         f.read.mockRejectedValueOnce(new TypeError("offline"));
         await actFlush(() => f.session.refreshHistory());
+        await actFlush(() => {
+            f.session.editor.onDraftChange("  ");
+            f.session.editor.draft.attachments(1);
+            f.session.feedback.channel.send("发送中断");
+        });
         await actFlush(() => f.session.recoverQuestion("queued-question"));
+        expect(f.session.editor.draft.current).toMatchObject({ text: "  \nqueued-question", attachments: true });
+        expect(f.session.feedback.messages.send).toBeUndefined();
         expect(f.session.feedback.messages).toMatchObject({
             read: expect.any(String), history: expect.any(String), recovered: expect.any(String),
         });
@@ -163,6 +170,22 @@ test("找回问题保留未解决的历史错误，重新读取对话才清除�
         expect(f.session.feedback.messages.read).toBeUndefined();
         expect(f.session.feedback.messages.history).toBeTruthy();
         expect(f.session.feedback.messages.recovered).toBeTruthy();
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+    }));
+
+test("恢复文字不会清除未核对的发送风险；重新核对不抹去附件提示，换稿后提示失效", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const f = fixture(true);
+        await render(<f.Editor />);
+        await actFlush(() => f.session.delivery.requireReview("资料已变更"));
+        await actFlush(() => f.session.recoverQuestion("queued-question"));
+        expect(f.session.feedback.messages).toMatchObject({ send: "资料已变更", recovered: expect.any(String) });
+        expect(f.session.delivery.disabled).toBe(true);
+        await actFlush(() => f.session.delivery.preview({ previewId: "ok", problems: [] } as unknown as ContextPreview, "queued-question"));
+        expect(f.session.feedback.messages.send).toBeUndefined();
+        expect(f.session.feedback.messages.recovered).toContain("附件");
+        await actFlush(() => f.session.editor.draft.clear());
+        expect(f.session.feedback.messages.recovered).toBeUndefined();
         expect(f.sendImmediate).not.toHaveBeenCalled();
     }));
 

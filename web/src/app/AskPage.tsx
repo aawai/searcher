@@ -573,6 +573,11 @@ function AskWorkspaceContent({
         };
     }, []);
 
+    // A failed sidebar read must not block an otherwise usable conversation.
+    useEffect(() => {
+        if (accountId) sessionRef.current.refreshHistory();
+    }, [accountId, sessionRef]);
+
     // Initial data load (reuses shared aiModels and AppState preferences when available)
     useEffect(() => {
         if (!accountId) return;
@@ -580,11 +585,10 @@ function AskWorkspaceContent({
         setBaseLoading(true);
 
         Promise.all([
-            api<AiProviderDto[]>("/api/ai/providers"),
-            loadHistory(),
+            api<AiProviderDto[]>("/api/ai/providers", { expectedUserId: accountId }),
             loadPreferences(),
         ])
-            .then(([p, , preferences]) => {
+            .then(([p, preferences]) => {
                 if (!alive) return;
                 setProviders(p);
                 const defaults = preferences?.aiGenerationDefaults ?? {};
@@ -602,26 +606,29 @@ function AskWorkspaceContent({
         return () => {
             alive = false;
         };
-    }, [accountId, loadPreferences, loadHistory, baseAttempt]);
+    }, [accountId, loadPreferences, baseAttempt]);
 
     // Another tab can change inherited permissions. The server independently
     // rechecks them on submission, confirmation and every outbound step.
     useEffect(() => {
         if (!accountId || !baseLoaded) return;
-        let current = true;
+        let attempt = 0;
         const reload = () => {
+            const ticket = ++attempt;
             void loadPreferences({ force: true }).then((prefs) => {
-                if (current && prefs) setUserDefaults(prefs.aiGenerationDefaults ?? {});
+                if (ticket !== attempt || !prefs) return;
+                setUserDefaults(prefs.aiGenerationDefaults ?? {});
+                report("preferences", null);
             }, () => {
-                if (current) setModelNotice("无法刷新检索默认值，发送时将重新核对授权。");
+                if (ticket === attempt) report("preferences", "无法刷新，发送时将重新核对授权。");
             });
         };
         window.addEventListener("focus", reload);
         return () => {
-            current = false;
+            attempt++;
             window.removeEventListener("focus", reload);
         };
-    }, [accountId, baseLoaded, loadPreferences]);
+    }, [accountId, baseLoaded, loadPreferences, report]);
 
     // Revocation never implicitly authorizes a new recipient.
     useEffect(() => {
@@ -981,7 +988,8 @@ function AskWorkspaceContent({
             await api(conversationPath(id), { method: "DELETE" });
             updateHistory((items) => items.filter((item) => item.id !== id));
             draft.forget(id);
-            if (conversation?.conversation.id === id) {
+            if (liveChannel.current !== channel) return;
+            if (convRef.current?.conversation.id === id) {
                 generationEpochRef.current += 1;
                 stopStream();
                 setConversation(null);
@@ -1002,11 +1010,10 @@ function AskWorkspaceContent({
         setUndoConversation(null);
         try {
             await api(`${conversationPath(id)}/restore`, json("POST", {}));
-            const [restoredConv] = await Promise.all([
-                api<ConversationFullData>(conversationPath(id)),
-                loadHistory(),
-            ]);
-
+            sessionRef.current.refreshHistory();
+            if (liveChannel.current !== channel) return;
+            const restoredConv = await readConversation(id);
+            if (liveChannel.current !== channel) return;
             report("restore", null);
             setConversation(restoredConv);
         } catch (e) {
@@ -1337,7 +1344,8 @@ function AskWorkspaceContent({
                             view={session.view}
                             navigation={<>
                                 <GenerationStatus key={accountId} owner={accountId} conversationId={session.conversation?.id ?? null}
-                                    state={session.tasks} onRecover={session.recoverQuestion} />
+                                    state={session.tasks} draftIdentity={draft.identity} onRecover={session.recoverQuestion}
+                                    onResearch={can("research", "read") ? session.setResearchId : undefined} />
                                 <SessionNavigation session={session} />
                             </>}
                             mentions={session.editor.mentions}
@@ -1552,6 +1560,7 @@ function AskWorkspaceContent({
             </AlertDialog>
             <StatusBanner
                 open={runtime.status === "failed"}
+                data-ask-notice="runtime" data-ask-scope="account"
                 tone="error"
                 className="ask-page-banner flex items-center justify-between gap-2"
             >
@@ -1560,6 +1569,7 @@ function AskWorkspaceContent({
             </StatusBanner>
             <StatusBanner
                 open={Boolean(baseError) && runtime.status !== "failed"}
+                data-ask-notice="base" data-ask-scope="account"
                 tone="error"
                 className="ask-page-banner flex items-center justify-between gap-2"
             >
@@ -1576,6 +1586,7 @@ function AskWorkspaceContent({
             </StatusBanner>
             <StatusBanner
                 open={Boolean(modelNotice) && !baseError && !notices.send && !choice.error && runtime.status !== "failed"}
+                data-ask-notice="modelNotice" data-ask-scope="visit"
                 tone="info"
                 density="compact"
                 className="ask-page-banner flex items-center justify-between gap-2"
@@ -1593,13 +1604,14 @@ function AskWorkspaceContent({
                 </Button>
             </StatusBanner>
             {(Object.keys(notices) as (keyof typeof notices)[]).map((operation) => {
-                if (operation === "open" || operation === "modelNotice" || operation === "image" || operation === "recovered" || operation === "send") return null;
+                if (operation === "open" || operation === "modelNotice" || operation === "recovered" || operation === "send") return null;
                 if (operation === "read" && !shownConversationId && !session.adoptingImage) return null;
                 const label = operationLabels[operation];
                 const retryRead = operation === "read" && (shownConversationId || session.adoptingImage)
                     ? () => void session.view.refresh({ conversationId: shownConversationId ?? session.adoptingImage })
                     : operation === "history" ? session.refreshHistory : undefined;
-                return <StatusBanner key={operation} data-ask-notice={operation} tone="error" density="compact"
+                return <StatusBanner key={operation} data-ask-notice={operation} data-ask-scope="visit"
+                    tone={operation === "preferences" ? "warning" : "error"} density="compact"
                     className="ask-page-banner flex items-center justify-between gap-2">
                     <span className="min-w-0 [overflow-wrap:anywhere]">{label && label + "："}{notices[operation]}</span>
                     {retryRead && <Button type="button" data-ask-action={operation === "read" ? "retry-read" : "retry-history"}

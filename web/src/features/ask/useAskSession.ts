@@ -30,7 +30,7 @@ import {
 } from "@shared/ai/capability.ts";
 import { isTaskActive, type TaskSnapshot } from "@shared/ai/tasks.ts";
 import type { ImageRequest } from "@shared/ai/image-studio.ts";
-import type { ImageDraft } from "./image-ui.ts";
+import type { StudioDraft } from "./ImageMessage.tsx";
 import { useImageWorkspace } from "./useImageWorkspace.ts";
 import { uncertainOutcome } from "./GenerationStatus.tsx";
 import { sanitizeFailureReason } from "./assistant-message-adapter.ts";
@@ -200,7 +200,7 @@ export function useAskSession(options: Options) {
     const [returningImage, setReturningImage] = useState<{ aiTicket: string }>();
     const [imageSurface, setImageSurface] = useState<"inline" | "generate" | "edit">();
     const [image, setImage] = useState<{
-        id: string; kind: "generate" | "gallery"; prompt?: string; draft?: ImageDraft;
+        id: string; kind: "generate" | "gallery"; prompt?: string; draft?: StudioDraft;
     }>();
     function openImage(kind: "generate" | "gallery", prompt?: string) {
         if (kind === "generate" && view.side) {
@@ -741,7 +741,6 @@ export function useAskSession(options: Options) {
             );
     };
     function imageSubmitted(task: TaskSnapshot, payload: ImageRequest) {
-        report("image", null);
         if (task.conversationId && task.progress === null && !task.attempts.length && !uncertainOutcome(task))
             submissions.current.set(task.taskId, payload);
         tasks.track(task);
@@ -749,8 +748,9 @@ export function useAskSession(options: Options) {
         const target = task.conversationId;
         if (!target) {
             if (!payload.conversationId && isDiscardedImageTask(task))
-                setImage({ id: createRandomId(), kind: "generate", draft: payload });
-            report("image", task.reason ? sanitizeFailureReason(task.reason) : "图片任务未启动。");
+                setImage({ id: createRandomId(), kind: "generate", draft: {
+                    ...payload, recoveryReason: task.reason ? sanitizeFailureReason(task.reason) : "图片任务未启动，已恢复草稿。",
+                } });
             return;
         }
         if (!payload.conversationId && accountId && target === task.taskId)
@@ -823,10 +823,19 @@ export function useAskSession(options: Options) {
     useLayoutEffect(() => {
         if (returningImage && !id) void navigate(routes.ask, { replace: true, state: returningImage });
     }, [returningImage, id]);
+    useLayoutEffect(() => {
+        if (feedback.messages.recovered) report("recovered", null);
+    }, [draft.identity]);
     function recoverQuestion(text: string) {
         const current = inputRef.current;
-        editor.replace(current.trim() && current !== text ? current + "\n" + text : text, editor.getSelection());
-        report("recovered", "已找回提问文字，请重新核对附件与引用。");
+        if (text !== current) {
+            const restored = current + (current && !current.endsWith("\n") ? "\n" : "") + text;
+            // A text recovery must not replace the live attachment or reference selection.
+            editor.onDraftChange(restored);
+            options.replaceDraft(restored);
+        }
+        if (!delivery.reviewRequired) report("send", null);
+        report("recovered", "仅找回提问文字，请重新核对附件与引用。");
     }
     const openDocument = (documentId: string) =>
         navigate(routes.home, { state: { openDocumentId: documentId } });
@@ -933,8 +942,9 @@ export function useAskSession(options: Options) {
         const value = aiHandoff?.takeDraft(location.state);
         if (value?.imageRecovery && returningImage) {
             setReturningImage(undefined);
-            setImage({ id: createRandomId(), kind: "generate", draft: value.imageRecovery.draft });
-            report("image", value.imageRecovery.reason);
+            setImage({ id: createRandomId(), kind: "generate", draft: {
+                ...value.imageRecovery.draft, recoveryReason: value.imageRecovery.reason,
+            } });
         } else if (value) prepare(value);
     }, [routeId, id, accountId, ready, aiHandoff, location.state]);
     useLayoutEffect(() => {
@@ -953,8 +963,9 @@ export function useAskSession(options: Options) {
             };
         }
         if (pending.imageRecovery) {
-            setImage({ id: createRandomId(), kind: "generate", draft: pending.imageRecovery.draft });
-            report("image", pending.imageRecovery.reason);
+            setImage({ id: createRandomId(), kind: "generate", draft: {
+                ...pending.imageRecovery.draft, recoveryReason: pending.imageRecovery.reason,
+            } });
         } else if (pending.image) openImage("generate", pending.draft);
         if (pending.tool)
             choice.changeTools({ ...adaptedTools, [pending.tool]: true }, adaptedTools);

@@ -2,7 +2,7 @@ import { CatalogEvidence, connectionDenial, describeChatSuggestion, fieldLabels,
 import { ModelPricing } from "./ModelPricing.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import type { PurposeDefaults } from "@shared/ai/capability.ts";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ModelAccessNotice } from "./PurposeDefaultsSettings.tsx";
 import { useAiPolicy, useAiScope } from "../ask/ai-access.tsx";
 import { useCommittedRef } from "../../lib/use-committed-ref.ts";
@@ -25,6 +25,7 @@ import {
     Dialog,
     DialogContent,
     DialogDescription,
+    DialogFooter,
     DialogHeader,
     DialogTitle,
 } from "../../components/ui/dialog.tsx";
@@ -78,18 +79,25 @@ interface ReasoningConfigDialogProps {
 
 export function ReasoningConfigDialog(props: ReasoningConfigDialogProps) {
     const scope = useAiScope();
+    const [edition, setEdition] = useState(0);
     if (!props.model || !props.open) return null;
     return (
         <ModelEditor
-            key={`${scope}:${props.model.id}:${props.model.configurationId ?? ""}`}
+            key={JSON.stringify([scope, props.model.id, edition])}
+            reload={() => setEdition((value) => value + 1)}
             {...props}
             model={props.model}
         />
     );
 }
 
+function focusReset(node: HTMLDivElement | null) {
+    node?.focus();
+}
+
 function ModelEditor({
     defaults,
+    reload,
     manageable = true,
     allowPricing = false,
     sharedUsagePending = false,
@@ -101,10 +109,15 @@ function ModelEditor({
     onRefresh,
     onSave,
     onRevert,
-}: ReasoningConfigDialogProps & { model: AiModelDto }) {
+}: ReasoningConfigDialogProps & { model: AiModelDto; reload: () => void }) {
     const { can, authorize } = useAiPolicy();
     const writable = manageable && can("models", "write");
-    const currentManager = useCommittedRef(manageable);
+    const [baseline] = useState(model);
+    const changed = baseline.configurationId !== model.configurationId || baseline.alias !== model.alias ||
+        baseline.missing !== model.missing || baseline.protocol !== model.protocol;
+    const currentManager = useCommittedRef(writable && !changed);
+    const advanced = useRef<HTMLDetailsElement>(null);
+    const [saving, setSaving] = useState(false);
     const [reset, setReset] = useState<ResetField>();
     const [alias, setAlias] = useState(model.alias ?? "");
     const [convert, setConvert] = useState(false);
@@ -120,7 +133,7 @@ function ModelEditor({
     const [manualReasoningEnabled, setManualReasoningEnabled] = useState(initial.enabled);
     const [selectedLevels, setSelectedLevels] = useState(initial.levels);
     const [defaultLevel, setDefaultLevel] = useState<ReasoningEffort | null>(initial.defaultLevel);
-    const initialSearch = model.nativeWebSearchMode ?? "disabled";
+    const initialSearch = baseline.nativeWebSearchMode ?? "disabled";
     const [nativeWebSearchMode, setNativeWebSearchMode] = useState(initialSearch);
     const [original] = useState(() => ({
         supportsText: model.supportsText,
@@ -131,12 +144,12 @@ function ModelEditor({
         imageProtocol: model.imageProtocol ?? (protocol === "gemini" ? "gemini" as const : "openai" as const),
     }));
     const [declarations, setDeclarations] = useState(original);
-    const suggestion = writable ? model.chatSuggestion : undefined;
+    const suggestion = writable && !changed ? model.chatSuggestion : undefined;
     const [testing, setTesting] = useState(false);
     const [error, setError] = useState("");
 
     function handleClose() {
-        if (working || testing) return;
+        if (working || testing || saving) return;
         setError("");
         onClose();
     }
@@ -161,15 +174,24 @@ function ModelEditor({
             (key !== "imageProtocol" || hasImages) && value !== original[key as keyof typeof original],
         ),
     );
-    if (alias.trim() !== (model.alias ?? "")) declarationChanges.alias = alias.trim() || null;
+    if (alias.trim() !== (baseline.alias ?? "")) declarationChanges.alias = alias.trim() || null;
     if (convert) declarationChanges.convertToManual = true;
     const dirty = changedReasoning || Object.keys(declarationChanges).length > 0 ||
         nativeWebSearchMode !== initialSearch;
     const invalid = changedReasoning && manualReasoningEnabled && selectedLevels.length === 0;
 
+    const conflicts = Object.entries(model.fields ?? {}).filter(([, field]) =>
+        field.source === "conflict" || field.conflictingSupportAt !== undefined,
+    ).map(([key]) => fieldLabels[key] ?? key);
+    const blocked = working || testing || saving || changed;
+    const resetPending = !!reset && writable;
+    const levelError = !resetPending && invalid && writable;
+    const problem = changed ? (dirty ? "模型配置已更新。请核对本地更改，放弃后可加载新版。" : "模型配置已更新，请重新加载。")
+        : levelError ? "请在高级能力中至少选择一种推理强度。" : error;
+
     async function submit(revert: boolean) {
-        if (!writable || working || testing || (!revert && (!dirty || invalid))) return;
-        setTesting(true);
+        if (!writable || blocked || (!revert && (!dirty || invalid))) return;
+        setSaving(true);
         setError("");
         try {
             if (!(await authorize("write")) || !currentManager.current) return;
@@ -182,8 +204,9 @@ function ModelEditor({
                 declarationChanges,
             );
             if (err) setError(err);
+            else if (allowPricing) reload();
         } finally {
-            setTesting(false);
+            setSaving(false);
         }
     }
 
@@ -194,7 +217,7 @@ function ModelEditor({
         (!nativeSearchDenial && nativeSearchAvailable && (protocol !== "gemini" || mode === "gemini_native")));
 
     function fillSuggestion() {
-        if (!suggestion || dirty || working || testing || reset) return;
+        if (!suggestion || dirty || blocked || reset) return;
         if (suggestion.vision || suggestion.tools) {
             setDeclarations({
                 ...declarations,
@@ -202,6 +225,7 @@ function ModelEditor({
                 supportsTools: suggestion.tools ?? declarations.supportsTools,
             });
         }
+        if (advanced.current && (suggestion.reasoning || suggestion.nativeWebSearch)) advanced.current.open = true;
         if (suggestion.reasoning) {
             setManualReasoningEnabled(true);
             setSelectedLevels(suggestion.reasoning.levels);
@@ -219,19 +243,20 @@ function ModelEditor({
         >
             <DialogContent
                 aria-label="模型能力设置"
-                className="ai-provider-dialog max-h-[85dvh] overflow-y-auto"
+                className="model-config-dialog"
+                scrollable
+                size="lg"
             >
                 <DialogHeader>
                     <DialogTitle>模型能力设置</DialogTitle>
-                    <DialogDescription>
-                        <span className="break-all">
-                            {model.providerName && `${model.providerName} · `}
-                            {model.displayName !== model.modelId && `${model.displayName} · `}
-                            {model.modelId} · {protocols[protocol]}
-                        </span>
-                    </DialogDescription>
                 </DialogHeader>
-                <div className="model-config-dialog-body grid gap-4">
+                <div className="model-config-dialog-body grid gap-4" onChange={() => setError("")}>
+                    <DialogDescription data-model-identity="">
+                        {model.providerName && <span>{model.providerName} · </span>}
+                        {model.displayName !== model.modelId && <strong>{model.displayName}</strong>}
+                        <span className="block">模型 ID：<bdi>{model.modelId}</bdi></span>
+                    </DialogDescription>
+                    {!!conflicts.length && <StatusBanner>{conflicts.join("、")}的声明有冲突，请核对「识别依据与手动覆盖」。</StatusBanner>}
                     {!manageable ? (
                         <StatusBanner>共享模型仅管理员可配置和验证。</StatusBanner>
                     ) : !writable ? (
@@ -247,12 +272,12 @@ function ModelEditor({
                     {model.missing && <StatusBanner>
                         主目录中未找到此模型，已停止派发。请核对原始 ID 和默认用途。
                         {writable && <label className="flex items-center gap-2">
-                            <Checkbox checked={convert} disabled={working || testing} onCheckedChange={setConvert} />
+                            <Checkbox checked={convert} disabled={blocked} onCheckedChange={setConvert} />
                             转为手动添加，恢复按已保存的用途调用（未验证）
                         </label>}
                     </StatusBanner>}
-                    {writable ? <FormField label="服务商内别名" labelFor="ai-model-alias" hint="仅在此服务商内使用，调用仍发送原始 ID。">
-                        <Input id="ai-model-alias" value={alias} maxLength={100} disabled={working || testing}
+                    {writable ? <FormField label="服务商内别名" labelFor="ai-model-alias" messageId="ai-model-alias-hint" hint="仅在此服务商内使用，调用仍发送原始 ID。">
+                        <Input id="ai-model-alias" aria-describedby="ai-model-alias-hint" value={alias} maxLength={100} disabled={blocked}
                             onInput={(event) => setAlias(event.currentTarget.value)} />
                     </FormField> : alias && <p className="break-all">别名：{alias}</p>}
                     {suggestion && (
@@ -265,7 +290,7 @@ function ModelEditor({
                                 </p>
                             </div>
                             <Button type="button" variant="outline" onClick={fillSuggestion}
-                                disabled={dirty || working || testing || !!reset}>
+                                disabled={dirty || blocked || !!reset}>
                                 填入建议
                             </Button>
                         </div>
@@ -288,16 +313,17 @@ function ModelEditor({
                         ).map(([key, field, label]) => {
                             if (!images && key.startsWith("supportsImage")) return null;
                             const denial = connectionDenial(model.fields?.[field]);
-                            const blocked = !!denial && !declarations[key];
+                            const denied = !!denial && !declarations[key];
                             return (
                                 <div
-                                    className="flex items-center gap-3 min-h-11"
+                                    className="model-capability-row flex flex-wrap items-center gap-x-2"
                                     key={key}
                                 >
                                     <Checkbox
                                         id={"manual-" + key}
                                         checked={!!declarations[key]}
-                                        disabled={!writable || working || testing || blocked}
+                                        disabled={!writable || blocked || denied}
+                                        aria-describedby={denial ? "denial-" + key : undefined}
                                         aria-label={label}
                                         onCheckedChange={(checked) =>
                                             setDeclarations((old) => ({
@@ -313,225 +339,238 @@ function ModelEditor({
                                         {label}
                                     </label>
                                     {denial && (
-                                        <span className="text-sm text-[var(--muted)]">{denial}</span>
+                                        <span id={"denial-" + key} className="text-sm text-[var(--muted)]">{denial}</span>
                                     )}
                                 </div>
                             );
                         })}
                     </div>
-                    {hasImages && protocol === "gemini" && <p>图片协议：Gemini generateContent</p>}
-                    {hasImages && protocol === "openai-compatible" && (
-                        <FormField label="图片协议">
-                            <Select
-                                value={
-                                    declarations.imageProtocol ?? "openai"
-                                }
-                                disabled={!writable || working || testing}
-                                items={[
-                                    {
-                                        value: "openai",
-                                        label: "OpenAI Images",
-                                    },
-                                    { value: "gemini", label: "Gemini" },
-                                ]}
-                                onValueChange={(value) => {
-                                    if (
-                                        value === "openai" ||
-                                        value === "gemini"
-                                    )
-                                        setDeclarations((old) => ({
-                                            ...old,
-                                            imageProtocol: value,
-                                        }));
-                                }}
-                            >
-                                <SelectTrigger aria-label="图片协议">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="openai">
-                                        OpenAI Images
-                                    </SelectItem>
-                                    <SelectItem value="gemini">
-                                        Gemini
-                                    </SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </FormField>
-                    )}
-                    {editableReasoning && <div className="reasoning-toggle-row flex items-center gap-3">
-                        <Checkbox
-                            id="manual-reasoning-toggle"
-                            checked={manualReasoningEnabled}
-                            disabled={!writable || working || testing || (!!reasoningDenial && !manualReasoningEnabled)}
-                            aria-label="开启该模型的推理能力"
-                            onCheckedChange={setManualReasoningEnabled}
-                        />
-                        <label
-                            htmlFor="manual-reasoning-toggle"
-                            className="reasoning-toggle-label font-medium cursor-pointer"
-                        >
-                            开启推理
-                        </label>
-                        {reasoningDenial && (
-                            <span className="text-sm text-[var(--muted)]">{reasoningDenial}</span>
-                        )}
-                    </div>}
-                    {!editableReasoning && initial.enabled && <p>服务商声明支持推理，当前协议不支持手动配置强度。</p>}
-                    {editableReasoning && manualReasoningEnabled && (
-                        <FormFields>
-                            {initial.enabled && !initial.levels.length && !selectedLevels.length && (
-                                <p>服务商未提供强度档位。保持未选时，不发送强度参数。</p>
-                            )}
-                            <FormField
-                                label="支持的强度"
-                                role="group"
-                                aria-label="支持的强度"
-                            >
-                                <div className="reasoning-levels-grid grid gap-x-3 gap-y-1">
-                                    {CANONICAL_REASONING_EFFORTS.map(
-                                        (effort) => (
-                                            <label
-                                                key={effort}
-                                                className="reasoning-level-item flex items-center gap-2 min-h-[var(--control-compact-height)] cursor-pointer"
-                                            >
-                                                <Checkbox
-                                                    aria-label={getReasoningEffortLabel(
-                                                        effort,
-                                                    )}
-                                                    checked={selectedLevels.includes(
-                                                        effort,
-                                                    )}
-                                                    disabled={
-                                                        !writable || working || testing
-                                                    }
-                                                    onCheckedChange={() =>
-                                                        handleToggleLevel(
-                                                            effort,
-                                                        )
-                                                    }
-                                                />
-                                                <span>
-                                                    {getReasoningEffortLabel(
-                                                        effort,
-                                                    )}
-                                                </span>
-                                            </label>
-                                        ),
-                                    )}
-                                </div>
-                            </FormField>
-                            <FormField
-                                label="默认强度"
-                                labelFor="ai-reasoning-default-level"
-                            >
-                                <Select
-                                    items={selectedLevels.map((lvl) => ({
-                                        value: lvl,
-                                        label: getReasoningEffortLabel(lvl),
-                                    }))}
-                                    value={
-                                        selectedLevels.length > 0
-                                            ? defaultLevel
-                                            : null
-                                    }
-                                    disabled={
-                                        !writable || working || testing ||
-                                        selectedLevels.length === 0
-                                    }
-                                    onValueChange={(next) => {
-                                        if (next !== null) {
-                                            setDefaultLevel(
-                                                next as ReasoningEffort,
-                                            );
+                    {!images && <p className="text-[var(--muted)]">当前协议不支持生成或编辑图片。</p>}
+                    <details ref={advanced}>
+                        <summary data-ai-action="advanced-capabilities">高级能力与协议</summary>
+                        <div className="grid min-w-0 gap-4">
+                            <p>连接协议：{protocols[protocol]}</p>
+                            {hasImages && protocol === "gemini" && <p>图片协议：Gemini generateContent</p>}
+                            {hasImages && protocol === "openai-compatible" && (
+                                <FormField label="图片协议">
+                                    <Select
+                                        value={
+                                            declarations.imageProtocol ?? "openai"
                                         }
-                                    }}
-                                >
-                                    <SelectTrigger
-                                        id="ai-reasoning-default-level"
-                                        aria-label="默认强度"
+                                        disabled={!writable || blocked}
+                                        items={[
+                                            {
+                                                value: "openai",
+                                                label: "OpenAI Images",
+                                            },
+                                            { value: "gemini", label: "Gemini" },
+                                        ]}
+                                        onValueChange={(value) => {
+                                            if (
+                                                value === "openai" ||
+                                                value === "gemini"
+                                            )
+                                                setDeclarations((old) => ({
+                                                    ...old,
+                                                    imageProtocol: value,
+                                                }));
+                                        }}
                                     >
-                                        <SelectValue placeholder={selectedLevels.length ? "未指定默认强度" : "未选择强度"} />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {selectedLevels.map((lvl) => (
-                                            <SelectItem
-                                                key={lvl}
-                                                value={lvl}
-                                            >
-                                                {getReasoningEffortLabel(
-                                                    lvl,
-                                                )}
+                                        <SelectTrigger aria-label="图片协议">
+                                            <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                            <SelectItem value="openai">
+                                                OpenAI Images
                                             </SelectItem>
-                                        ))}
-                                    </SelectContent>
-                                </Select>
-                            </FormField>
-                        </FormFields>
-                    )}
-                    {(nativeSearchAvailable || nativeWebSearchMode !== "disabled") && <FormFields>
-                        <FormField
-                            label="原生联网搜索"
-                            labelFor="ai-native-web-search-mode"
-                        >
-                            <div className="native-search-row flex items-center gap-2 [&>:first-child]:flex-auto [&>:first-child]:min-w-0">
-                                <Select
-                                    items={searchModes.map(
-                                        (mode) => ({
-                                            value: mode,
-                                            label: NATIVE_SEARCH_LABELS[
-                                                mode
-                                            ],
-                                        }),
-                                    )}
-                                    value={nativeWebSearchMode}
-                                    disabled={!writable || working || testing || (!!nativeSearchDenial && nativeWebSearchMode === "disabled")}
-                                    onValueChange={(next) => {
-                                        if (next) {
-                                            setNativeWebSearchMode(
-                                                next as NativeWebSearchMode,
-                                            );
-                                        }
-                                    }}
+                                            <SelectItem value="gemini">
+                                                Gemini
+                                            </SelectItem>
+                                        </SelectContent>
+                                    </Select>
+                                </FormField>
+                            )}
+                            {editableReasoning && <div className="reasoning-toggle-row flex items-center gap-3">
+                                <Checkbox
+                                    id="manual-reasoning-toggle"
+                                    checked={manualReasoningEnabled}
+                                    disabled={!writable || blocked || (!!reasoningDenial && !manualReasoningEnabled)}
+                                    aria-label="开启该模型的推理能力"
+                                    aria-describedby={reasoningDenial ? "denial-reasoning" : undefined}
+                                    onCheckedChange={setManualReasoningEnabled}
+                                />
+                                <label
+                                    htmlFor="manual-reasoning-toggle"
+                                    className="reasoning-toggle-label font-medium cursor-pointer"
                                 >
-                                    <SelectTrigger
-                                        id="ai-native-web-search-mode"
-                                        aria-label="原生联网协议"
-                                    >
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        {searchModes.map(
-                                            (mode) => (
-                                                <SelectItem
-                                                    key={mode}
-                                                    value={mode}
-                                                >
-                                                    {
-                                                        NATIVE_SEARCH_LABELS[
-                                                            mode
-                                                        ]
-                                                    }
-                                                </SelectItem>
-                                            ),
-                                        )}
-                                    </SelectContent>
-                                </Select>
-                                {nativeSearchDenial && (
-                                    <span className="text-sm text-[var(--muted)]">{nativeSearchDenial}</span>
+                                    开启推理
+                                </label>
+                                {reasoningDenial && (
+                                    <span id="denial-reasoning" className="text-sm text-[var(--muted)]">{reasoningDenial}</span>
                                 )}
-                            </div>
-                        </FormField>
-                    </FormFields>}
-                    {invalid && writable && <StatusBanner>请至少选择一种推理强度。</StatusBanner>}
+                            </div>}
+                            {!editableReasoning && initial.enabled && <p>服务商声明支持推理，当前协议不支持手动配置强度。</p>}
+                            {editableReasoning && manualReasoningEnabled && (
+                                <FormFields>
+                                    {initial.enabled && !initial.levels.length && !selectedLevels.length && (
+                                        <p>服务商未提供强度档位。保持未选时，不发送强度参数。</p>
+                                    )}
+                                    <FormField
+                                        label="支持的强度"
+                                        role="group"
+                                        aria-label="支持的强度"
+                                        aria-invalid={levelError || undefined}
+                                        aria-describedby={levelError ? "model-save-error" : undefined}
+                                    >
+                                        <div className="reasoning-levels-grid grid gap-x-3 gap-y-1">
+                                            {CANONICAL_REASONING_EFFORTS.map(
+                                                (effort) => (
+                                                    <label
+                                                        key={effort}
+                                                        className="reasoning-level-item flex items-center gap-2 min-h-[var(--control-compact-height)] cursor-pointer"
+                                                    >
+                                                        <Checkbox
+                                                            aria-label={getReasoningEffortLabel(
+                                                                effort,
+                                                            )}
+                                                            checked={selectedLevels.includes(
+                                                                effort,
+                                                            )}
+                                                            disabled={
+                                                                !writable || blocked
+                                                            }
+                                                            onCheckedChange={() =>
+                                                                handleToggleLevel(
+                                                                    effort,
+                                                                )
+                                                            }
+                                                        />
+                                                        <span>
+                                                            {getReasoningEffortLabel(
+                                                                effort,
+                                                            )}
+                                                        </span>
+                                                    </label>
+                                                ),
+                                            )}
+                                        </div>
+                                    </FormField>
+                                    <FormField
+                                        label="默认强度"
+                                        labelFor="ai-reasoning-default-level"
+                                    >
+                                        <Select
+                                            items={selectedLevels.map((lvl) => ({
+                                                value: lvl,
+                                                label: getReasoningEffortLabel(lvl),
+                                            }))}
+                                            value={
+                                                selectedLevels.length > 0
+                                                    ? defaultLevel
+                                                    : null
+                                            }
+                                            disabled={
+                                                !writable || blocked ||
+                                                selectedLevels.length === 0
+                                            }
+                                            onValueChange={(next) => {
+                                                if (next !== null) {
+                                                    setDefaultLevel(
+                                                        next as ReasoningEffort,
+                                                    );
+                                                }
+                                            }}
+                                        >
+                                            <SelectTrigger
+                                                id="ai-reasoning-default-level"
+                                                aria-label="默认强度"
+                                            >
+                                                <SelectValue placeholder={selectedLevels.length ? "未指定默认强度" : "未选择强度"} />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {selectedLevels.map((lvl) => (
+                                                    <SelectItem
+                                                        key={lvl}
+                                                        value={lvl}
+                                                    >
+                                                        {getReasoningEffortLabel(
+                                                            lvl,
+                                                        )}
+                                                    </SelectItem>
+                                                ))}
+                                            </SelectContent>
+                                        </Select>
+                                    </FormField>
+                                </FormFields>
+                            )}
+                            {(nativeSearchAvailable || nativeWebSearchMode !== "disabled") && <FormFields>
+                                <FormField
+                                    label="原生联网搜索"
+                                    labelFor="ai-native-web-search-mode"
+                                >
+                                    <div className="native-search-row flex items-center gap-2 [&>:first-child]:flex-auto [&>:first-child]:min-w-0">
+                                        <Select
+                                            items={searchModes.map(
+                                                (mode) => ({
+                                                    value: mode,
+                                                    label: NATIVE_SEARCH_LABELS[
+                                                        mode
+                                                    ],
+                                                }),
+                                            )}
+                                            value={nativeWebSearchMode}
+                                            disabled={!writable || blocked || (!!nativeSearchDenial && nativeWebSearchMode === "disabled")}
+                                            onValueChange={(next) => {
+                                                if (next) {
+                                                    setNativeWebSearchMode(
+                                                        next as NativeWebSearchMode,
+                                                    );
+                                                }
+                                            }}
+                                        >
+                                            <SelectTrigger
+                                                id="ai-native-web-search-mode"
+                                                aria-label="原生联网协议"
+                                                aria-describedby="native-search-note"
+                                            >
+                                                <SelectValue />
+                                            </SelectTrigger>
+                                            <SelectContent>
+                                                {searchModes.map(
+                                                    (mode) => (
+                                                        <SelectItem
+                                                            key={mode}
+                                                            value={mode}
+                                                        >
+                                                            {
+                                                                NATIVE_SEARCH_LABELS[
+                                                                    mode
+                                                                ]
+                                                            }
+                                                        </SelectItem>
+                                                    ),
+                                                )}
+                                            </SelectContent>
+                                        </Select>
+                                    </div>
+                                    <p id="native-search-note" className="text-[var(--muted)]">
+                                        {nativeSearchDenial ?? "仅配置协议，不会自动开启对话联网。"}
+                                    </p>
+                                </FormField>
+                            </FormFields>}
+                            {!nativeSearchAvailable && nativeWebSearchMode === "disabled" && (
+                                <p>{images ? "原生联网需要流式对话能力。" : "当前协议不支持原生联网。"}</p>
+                            )}
+                        </div>
+                    </details>
                     {dirty && !invalid && writable && !sharedUsagePending && can("models", "send") && (
                         <p className="text-sm">保存更改后即可验证。</p>
                     )}
                     <CapabilityChecks
-                        allowed={manageable && !sharedUsagePending}
+                        allowed={manageable && !sharedUsagePending && !changed}
                         recipient={recipient}
                         model={model}
-                        busy={working || testing || dirty || !!reset}
+                        busy={blocked || dirty || !!reset}
                         onBusy={setTesting}
                         onRefresh={onRefresh}
                     />
@@ -541,9 +580,9 @@ function ModelEditor({
                     </details>}
                     {manageable && allowPricing && <ModelPricing model={model} />}
                     {writable && reset && (
-                        <div className="grid min-w-0 gap-2">
+                        <div className="grid min-w-0 gap-2" tabIndex={-1} ref={focusReset}>
                             <FormField label="恢复范围" labelFor="ai-reset-field">
-                                <Select items={resetItems} value={reset} disabled={working || testing}
+                                <Select items={resetItems} value={reset} disabled={blocked}
                                     onValueChange={(next) => { if (next) setReset(next as ResetField); }}>
                                     <SelectTrigger id="ai-reset-field" aria-label="恢复范围"><SelectValue /></SelectTrigger>
                                     <SelectContent>{resetItems.map(({ value, label }) => (
@@ -556,49 +595,39 @@ function ModelEditor({
                             <p>清除所选手动覆盖，使用最近识别结果。能力变化可能使相关验证过期、默认模型不可用，不会自动改投。</p>
                             {!!affected.length && <p>请核对：{affected.join("、")}</p>}
                             {dirty && <p>继续将丢弃未保存的更改。</p>}
-                            <div className="flex flex-wrap gap-2">
-                                <Button type="button" variant="outline" disabled={working || testing} onClick={() => setReset(undefined)}>暂不恢复</Button>
-                                <Button type="button" disabled={working || testing} onClick={() => void submit(true)}>确认恢复自动</Button>
-                            </div>
                         </div>
                     )}
-                    {error && (
-                        <StatusBanner tone="error">{error}</StatusBanner>
-                    )}
-                    <div className="model-config-actions flex flex-wrap items-center justify-between gap-2 [&>.button--ghost:first-child]:-ms-3">
-                        {writable && !reset && (
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                disabled={working || testing}
-                                onClick={() => setReset("all")}
-                            >
-                                <RotateCcw size="1em" className="icon-sm" />
-                                <span>恢复自动</span>
-                            </Button>
-                        )}
-                        <div className="model-config-action-group flex flex-wrap justify-end gap-2">
-                            <Button
-                                type="button"
-                                variant="outline"
-                                disabled={working || testing}
-                                onClick={handleClose}
-                            >
-                                {writable ? "取消" : "关闭"}
-                            </Button>
-                            {writable && !reset && (
-                                <Button
-                                    type="button"
-                                    variant="default"
-                                    onClick={() => void submit(false)}
-                                    disabled={working || testing || !dirty || invalid}
-                                >
-                                    {working ? "保存中…" : "保存"}
-                                </Button>
-                            )}
-                        </div>
-                    </div>
                 </div>
+                <DialogFooter bordered className="model-config-actions">
+                    {problem && <div role="alert" className="model-config-problem" id="model-save-error">
+                        {problem}
+                        {levelError && !changed && <Button type="button" size="sm" variant="ghost" onClick={() => {
+                            if (!advanced.current) return;
+                            advanced.current.open = true;
+                            advanced.current.querySelector<HTMLElement>(".reasoning-levels-grid [data-slot=checkbox]")?.focus();
+                        }}>选择强度</Button>}
+                    </div>}
+                    {writable && !reset && !changed && (
+                        <Button type="button" variant="ghost" data-ai-action="reset-capabilities"
+                            disabled={blocked} onClick={() => { setError(""); setReset("all"); }}>
+                            <RotateCcw size="1em" className="icon-sm" />恢复自动
+                        </Button>
+                    )}
+                    <Button type="button" variant="outline" disabled={working || testing || saving}
+                        onClick={resetPending && !changed ? () => { setReset(undefined); setError(""); } : handleClose}>
+                        {changed || !writable ? "关闭" : reset ? "暂不恢复" : "取消"}
+                    </Button>
+                    {changed ? (
+                        <Button type="button" variant="default" data-ai-action="reload-capabilities"
+                            disabled={working || testing || saving} onClick={reload}>{dirty ? "放弃更改并加载新版" : "加载新版"}</Button>
+                    ) : writable && (
+                        <Button type="button" variant="default" data-ai-action={reset ? "confirm-reset" : "save-capabilities"}
+                            aria-describedby={problem ? "model-save-error" : undefined}
+                            onClick={() => void submit(!!reset)} disabled={blocked || (!reset && (!dirty || invalid))}>
+                            {saving ? (reset ? "恢复中…" : "保存中…") : reset ? "确认恢复自动" : "保存"}
+                        </Button>
+                    )}
+                </DialogFooter>
             </DialogContent>
         </Dialog>
     );

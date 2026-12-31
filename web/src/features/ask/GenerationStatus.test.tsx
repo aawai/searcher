@@ -9,12 +9,14 @@ const failed = {
     reason: "并发额度为零，已暂停", progress: null,
 };
 const reply = (data: unknown) => Response.json({ status: true, data });
-function Surface({ recover, scope = "origin" }: { recover: (text: string) => void; scope?: string }) {
+function Surface({ recover, scope = "origin", draft, research }: {
+    recover: (text: string) => void; scope?: string; draft?: string; research?: (id: string) => void;
+}) {
     const state = useChatTasks({ accountId: "user", conversationId: scope, epoch: 0,
         onSettled: vi.fn(), onLease: vi.fn() });
     return <>
         <RestrictedGenerations state={state} />
-        <GenerationStatus state={state} owner="user" conversationId={scope} onRecover={recover} />
+        <GenerationStatus state={state} owner="user" conversationId={scope} draftIdentity={draft} onRecover={recover} onResearch={research} />
     </>;
 }
 
@@ -61,6 +63,42 @@ it("restores only the original question on demand and discards late results afte
         } finally { fetch.mockRestore(); }
     });
 });
+it("找回途中同一对话换分支再返回，旧文字不会插入新草稿", () =>
+    withMounted(async ({ render, actFlush, mustQuery }) => {
+        const delayed = Promise.withResolvers<Response>();
+        const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(reply([failed]))
+            .mockReturnValueOnce(delayed.promise).mockResolvedValueOnce(reply({ message: "当前问题" }));
+        const recover = vi.fn();
+        try {
+            await render(<Surface draft="a" recover={recover} />);
+            await actFlush(() => {});
+            const click = () => actFlush(() => mustQuery('[data-ask-action="recover-question"]').click());
+            await click();
+            await render(<Surface draft="b" recover={recover} />);
+            await render(<Surface draft="a" recover={recover} />);
+            await actFlush(() => delayed.resolve(reply({ message: "过期问题" })));
+            await click();
+            expect(recover).toHaveBeenCalledExactlyOnceWith("当前问题");
+        } finally { fetch.mockRestore(); }
+    }));
+
+it("未决研究显示核实与研究详情，不提供聊天找回或重发", () =>
+    withMounted(async ({ render, actFlush, mustQuery, query }) => {
+        const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(reply([
+            { ...failed, kind: "research", status: "unknown", taskId: "research-14" },
+        ]));
+        const research = vi.fn();
+        try {
+            await render(<Surface recover={vi.fn()} research={research} />);
+            await actFlush(() => {});
+            expect(query('[data-ask-action="recover-question"]')).toBeNull();
+            expect(query('[data-ask-action="verify-task"]')).not.toBeNull();
+            await actFlush(() => mustQuery('[data-ask-action="research-details"]').click());
+            expect(research).toHaveBeenCalledExactlyOnceWith("research-14");
+            expect(fetch).toHaveBeenCalledTimes(1);
+        } finally { fetch.mockRestore(); }
+    }));
+
 it("rechecks interrupted generation progress without resubmitting the question", async () => {
     await withMounted(async ({ render, query, mustQuery, actFlush, host }) => {
         const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new Error("offline"))

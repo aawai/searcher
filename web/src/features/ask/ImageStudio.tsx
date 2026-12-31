@@ -24,7 +24,7 @@ import { useAiAccess, useAiScope } from "./ai-access.tsx";
 import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";
 import { useWindowSurface } from "../../components/ui/window-surface.tsx";
 import { subscribeAiCapabilitiesChanged } from "../omnibox/useAiModels.ts";
-import { referenceUrl, type ImageActions, type ImageDraft } from "./image-ui.ts";
+import { referenceUrl, type ImageActions } from "./image-ui.ts";
 import "./image-studio.css";
 
 export { ImageInteractionProvider, ImageMessage } from "./ImageMessage.tsx";
@@ -44,7 +44,7 @@ interface StudioProps {
     autoOpen?: boolean;
     inline?: boolean;
     sideThread?: boolean;
-    command?: { id: string; kind: "generate" | "gallery"; prompt?: string; draft?: ImageDraft };
+    command?: { id: string; kind: "generate" | "gallery"; prompt?: string; draft?: StudioDraft };
     onManageModels?: () => void;
     onSurfaceChange?: (
         surface: "inline" | "generate" | "edit" | undefined,
@@ -453,7 +453,10 @@ function ImageForm({ draft, workspace, scope, canSend, sourceAllowed, invalid, b
                 {!canSend && <p role="alert">当前不能发送此图片请求。请检查图片和空间权限。</p>}
                 {lost?.file && <p role="alert">刷新后本地参考图无法恢复，请重新选择。</p>}
                 {inputError && <p role="alert">{inputError}</p>}
-                {error && <p role="alert">{error}</p>}
+                {error && <p role="alert" data-ask-notice="image">{error}
+                    {error === initial.recoveryReason && <Button type="button" variant="ghost" size="icon" aria-label="关闭图片任务提示"
+                        onClick={() => store.update({ error: undefined })}><X size="1em" /></Button>}
+                </p>}
                 {failed && <p role="alert">{failed} <Button variant="link" onClick={refresh}>刷新</Button></p>}
                 {targets?.length === 0 && <p role="status">没有可用的{edit ? "图片编辑" : "图片生成"}模型。{edit ? "原图会保留，不会改用文生图。" : "请先在 AI 设置中配置。"}</p>}
                 {!!targets?.length && !target && (model || targets.some(item => item.invalidDefault)) &&

@@ -105,12 +105,15 @@ export function ProviderModelsSection({
     const { can, authorize } = useAiPolicy();
     const canSetDefault = can("models", "write");
     const providerModels = sortProviderModels(models, provider.scope);
-    const usableCount = providerModels.reduce((count, model) => {
-        const usable = provider.enabled
+    const names = new Map<string, number>();
+    const available = new Set<string>();
+    for (const model of providerModels) {
+        names.set(model.displayName, (names.get(model.displayName) ?? 0) + 1);
+        if (provider.enabled
             ? effectiveCapability(model, "chat") || effectiveCapability(model, "imageGeneration") || effectiveCapability(model, "imageEditing")
-            : isModelUsable(model);
-        return usable ? count + 1 : count;
-    }, 0);
+            : isModelUsable(model)) available.add(model.id);
+    }
+    const usableCount = available.size;
     const showToolbar = providerModels.length > MODEL_FILTER_THRESHOLD;
     const filteredModels = filterProviderModels(providerModels, filterValue);
     const panelId = `ai-provider-panel-${provider.id}`;
@@ -123,7 +126,9 @@ export function ProviderModelsSection({
         );
         const reasoning = describeReasoning(capability);
         const modelPending = pendingModelIds.has(model.id) || isBatchBusy;
-        const usable = isModelUsable(model);
+        const usable = !providerDisabled && available.has(model.id);
+        const repeated = names.get(model.displayName)! > 1 && model.displayName !== model.modelId;
+        const identity = repeated ? model.displayName + " · " + model.modelId : model.displayName;
         const eligibleDefault = !model.missing && (!model.deprecated || model.isDefault) && usable &&
             effectiveCapability(model, "chat") && model.capabilityStates?.chat.automatic !== false;
         const isDefault = model.isDefault && eligibleDefault;
@@ -131,7 +136,8 @@ export function ProviderModelsSection({
             provider.scope === "user"
                 ? model.enabled && model.visibleToUsers
                 : model.enabled;
-        const hasManualConfig =
+        const fields = Object.values(model.fields ?? {});
+        const hasManualConfig = fields.some((item) => item.source === "manual") ||
             model.reasoningCapabilitySource === "manual" ||
             Boolean(
                 model.nativeWebSearchMode &&
@@ -139,11 +145,18 @@ export function ProviderModelsSection({
             );
 
         const metaParts: string[] = [];
+        const status = modelPending ? "更新中…" : model.missing ? "已下架" : providerDisabled ? "服务商已禁用"
+            : !model.enabled ? "已停用" : !model.visibleToUsers ? (provider.scope === "system" ? "仅管理员" : "未公开")
+            : usable ? "可用" : "不可用";
+        if (model.isDefault && !eligibleDefault) metaParts.push("默认对话已失效");
+        if (hasManualConfig) metaParts.push("手动配置");
+        if (fields.some((item) => item.source === "conflict" || item.conflictingSupportAt !== undefined))
+            metaParts.push("能力声明冲突，请核对识别依据");
         if (model.deprecated) metaParts.push("已弃用");
         if (model.manual) metaParts.push("手动添加");
-        if (model.missing) metaParts.push("已下架，已停止派发。请在能力设置中转为手动模型后再启用");
+        if (model.missing) metaParts.push("已停止派发，请在能力设置中转为手动模型后再启用");
         if (manageable && canSetDefault && model.chatSuggestion) metaParts.push("能力建议待确认");
-        if (model.alias) metaParts.push("别名：" + model.alias);
+        if (model.alias && model.alias !== model.displayName) metaParts.push("别名：" + model.alias);
         const baseSummary = buildModelCapabilitySummary(model);
         if (baseSummary) metaParts.push(baseSummary);
         if (model.suggestedImageGeneration) metaParts.push("生成图片待确认");
@@ -167,11 +180,21 @@ export function ProviderModelsSection({
             (s) => s.declared && s.status === "failed",
         ).length;
         if (failed) metaParts.push(failed + " 项验证失败");
+        if (!model.missing && model.enabled && model.visibleToUsers && !providerDisabled) {
+            if (model.supportsText && model.supportsStreaming && !eligibleDefault)
+                metaParts.push(model.deprecated ? "不可设为新默认" : "对话不可自动选用");
+            if (!usable && (model.supportsText && model.supportsStreaming || model.supportsImageGeneration || model.supportsImageEditing))
+                metaParts.push("请在能力设置中核对验证记录");
+        }
         const controlsDisabled = modelPending || working || providerDisabled;
 
         return (
             <div
                 key={model.id}
+                data-ai-model={model.id}
+                data-ai-model-id={model.modelId}
+                role="group"
+                aria-label={identity}
                 className="ai-model-row relative flex flex-row items-center justify-between gap-3 px-[var(--space-card-padding)] py-2 min-w-0"
                 data-pending={modelPending || undefined}
                 data-inactive={!usable || providerDisabled || undefined}
@@ -181,20 +204,14 @@ export function ProviderModelsSection({
                         <span className="ai-model-name font-medium text-[var(--foreground)] [overflow-wrap:anywhere]">
                             {model.displayName}
                         </span>
-                        {model.displayName !== model.modelId && (
+                        {repeated && (
                             <span className="ai-model-subid font-mono text-[var(--muted)] [overflow-wrap:anywhere]">
                                 {model.modelId}
                             </span>
                         )}
                         {(!manageable || !canSetDefault) && isDefault && (
-                            <Badge variant="secondary">本服务商默认对话</Badge>
+                            <Badge variant="secondary">默认对话</Badge>
                         )}
-                        {manageable &&
-                            provider.scope === "system" &&
-                            model.enabled &&
-                            !model.visibleToUsers && (
-                                <Badge variant="secondary">仅管理员</Badge>
-                            )}
                     </div>
                     {metaParts.length > 0 && (
                         <div
@@ -206,7 +223,8 @@ export function ProviderModelsSection({
                     )}
                 </div>
 
-                <div className="ai-model-actions inline-flex items-center gap-1.5 shrink-0">
+                <div className="ai-model-actions inline-flex items-center gap-2">
+                    <span className="ai-model-status" data-model-status="">{status}</span>
                     {manageable && canSetDefault && !model.missing && model.supportsText && model.supportsStreaming && (
                         <Tooltip>
                             <TooltipTrigger
@@ -216,9 +234,10 @@ export function ProviderModelsSection({
                                         variant="ghost"
                                         size={isDefault ? "sm" : "icon"}
                                         className="ai-model-default-btn"
+                                        data-ai-action="default-model"
                                         data-active={isDefault || undefined}
                                         aria-pressed={isDefault}
-                                        aria-label={`设为本服务商默认对话 ${model.displayName}`}
+                                        aria-label={`设为本服务商默认对话 ${identity}`}
                                         disabled={
                                             !eligibleDefault || controlsDisabled
                                         }
@@ -240,7 +259,7 @@ export function ProviderModelsSection({
                                             }
                                             aria-hidden="true"
                                         />
-                                        {isDefault && <span>本服务商默认对话</span>}
+                                        {isDefault && <span>默认</span>}
                                     </Button>
                                 }
                             />
@@ -259,12 +278,9 @@ export function ProviderModelsSection({
                                         variant="ghost"
                                         size="icon"
                                         className="ai-model-icon-btn"
-                                        data-dim={
-                                            !model.visibleToUsers ||
-                                            undefined
-                                        }
+                                        data-ai-action="visible-model"
                                         aria-pressed={model.visibleToUsers}
-                                        aria-label={`对用户可见 ${model.displayName}`}
+                                        aria-label={`对用户可见 ${identity}`}
                                         disabled={controlsDisabled}
                                         onClick={() =>
                                             onToggleModelVisible(
@@ -309,7 +325,8 @@ export function ProviderModelsSection({
                                     variant="ghost"
                                     size="icon"
                                     className="ai-model-icon-btn ai-model-config-btn"
-                                    aria-label={`能力设置 ${model.displayName}`}
+                                    data-ai-action="configure-model"
+                                    aria-label={`能力设置 ${identity}`}
                                     disabled={modelPending || working}
                                     onClick={() => onOpenModelConfig(model)}
                                 >
@@ -332,7 +349,7 @@ export function ProviderModelsSection({
 
                     {manageable && (
                         <Switch
-                            aria-label={`启用 ${model.displayName}`}
+                            aria-label={`启用 ${identity}`}
                             checked={effectiveEnabled}
                             disabled={controlsDisabled || model.missing}
                             onCheckedChange={(checked) =>
@@ -352,6 +369,7 @@ export function ProviderModelsSection({
             render={
                 <section
                     className="ai-provider-section flex flex-col min-w-0"
+                    data-ai-provider={provider.id}
                     data-disabled={providerDisabled || undefined}
                 />
             }
@@ -422,6 +440,7 @@ export function ProviderModelsSection({
                             <DropdownMenu>
                                 <DropdownMenuTrigger
                                     id={"provider-menu-" + provider.id}
+                                    data-ai-action="provider-menu"
                                     className={buttonVariants({
                                         variant: "ghost",
                                         size: "icon",
@@ -448,6 +467,7 @@ export function ProviderModelsSection({
                                         </DropdownMenuItem>
                                     )}
                                     <DropdownMenuItem
+                                        data-ai-action="edit-provider"
                                         onClick={() => onEditProvider(provider)}
                                     >
                                         <Pencil

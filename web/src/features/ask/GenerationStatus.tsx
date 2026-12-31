@@ -5,6 +5,7 @@ import type { TaskSnapshot } from "@shared/ai/tasks.ts";
 import { StatusBanner } from "../../components/searcher/semantic.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { api } from "../../lib/api.ts";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import type { ChatTaskState } from "./useChatTasks.ts";
 import { sanitizeFailureReason } from "./assistant-message-adapter.ts";
 
@@ -53,6 +54,8 @@ interface StatusProps {
     owner: string | null;
     conversationId: string | null;
     state: ChatTaskState;
+    draftIdentity?: string;
+    onResearch?: (taskId: string) => void;
     onRecover: (text: string) => void;
 }
 
@@ -61,7 +64,8 @@ export function uncertainOutcome(task: TaskSnapshot) {
         attempt.status === "unknown" || attempt.receiptConflict);
 }
 
-export function GenerationStatus({ state, owner, conversationId, onRecover }: StatusProps) {
+export function GenerationStatus({ state, owner, conversationId, draftIdentity, onRecover, onResearch }: StatusProps) {
+    const recover = useCommittedRef(onRecover);
     const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
     const [recovering, setRecovering] = useState(false);
     const [error, setError] = useState("");
@@ -88,7 +92,7 @@ export function GenerationStatus({ state, owner, conversationId, onRecover }: St
         setRecovering(false);
         setError("");
         return () => pending.current?.abort();
-    }, [owner, conversationId, task?.taskId, task?.generation, task?.seq]);
+    }, [owner, conversationId, draftIdentity, task?.taskId, task?.generation, task?.seq]);
     if (!owner) return null;
     const errorBanner = state.error ? (
         <StatusBanner tone="warning" density="compact" className="ask-generation-status">
@@ -135,7 +139,7 @@ export function GenerationStatus({ state, owner, conversationId, onRecover }: St
                             if (request.signal.aborted) return;
                             if (expiresAt !== undefined && expiresAt <= Date.now()) return state.refresh();
                             if (!message) return setError("原问题只有附件，请重新选择附件。");
-                            onRecover(message);
+                            recover.current(message);
                             dismiss();
                         } catch {
                             if (!request.signal.aborted) setError("无法找回原问题，请核对访问权限和有效期。");
@@ -145,6 +149,9 @@ export function GenerationStatus({ state, owner, conversationId, onRecover }: St
                     }}>
                     {recovering ? "正在找回…" : "找回原问题到草稿"}
                 </Button>
+            )}
+            {task.kind === "research" && onResearch && (
+                <Button variant="ghost" size="sm" data-ask-action="research-details" onClick={() => onResearch(taskId)}>研究详情</Button>
             )}
             {error && <span>{error}</span>}
             <Button variant="ghost" size="icon" data-ask-action="dismiss-generation" aria-label="关闭生成提示" onClick={dismiss}>

@@ -73,13 +73,14 @@ export function CapabilityChecks({
     const latest = useCommittedRef(permitted);
     const submissionSignal = useAiSubmission(canCheck ? model.configurationId : undefined);
     const [error, setError] = useState("");
+    const [uncertain, setUncertain] = useState<ModelPurpose>();
     const [selected, setSelected] = useState<ModelPurpose[]>([]);
     const [stopping, setStopping] = useState(false);
     const [running, setRunning] = useState<ModelPurpose>();
     const stop = useRef(false);
     const pending = selected.filter(permitted);
     async function check() {
-        if (!pending.length || busy) return;
+        if (!pending.length || busy || uncertain) return;
         onBusy(true);
         stop.current = false;
         setStopping(false);
@@ -103,6 +104,10 @@ export function CapabilityChecks({
                 if (signal.aborted) break;
                 setSelected((prev) => prev.filter((item) => item !== purpose));
                 notifyAiModelsChanged();
+                if (task.status === "unknown" || task.attempts.some((attempt) => attempt.status === "unknown" || attempt.receiptConflict)) {
+                    setUncertain(purpose);
+                    break;
+                }
                 await onRefresh();
                 if (task.status !== "succeeded") {
                     setError(task.reason ?? "验证未完成，请在任务记录中核对用量。");
@@ -117,9 +122,10 @@ export function CapabilityChecks({
         }
     }
     return (
-        <details open={!!model.capabilityStates}>
-            <summary className="cursor-pointer py-3 font-medium">
+        <details className="model-capability-checks">
+            <summary data-ai-action="capability-checks">
                 {canCheck ? "逐项验证已保存的配置" : "能力验证记录"}
+                {uncertain && <span role="alert"> · {purposeNames[uncertain]}验证结果未知，可能已计费。请在任务记录中核对。</span>}
             </summary>
             {canCheck && !unavailable && (
                 <p className="[overflow-wrap:anywhere]">
@@ -127,6 +133,7 @@ export function CapabilityChecks({
                 </p>
             )}
             {canCheck && unavailable && <p>{unavailable}</p>}
+            {!model.capabilityStates && <p>暂无验证记录。</p>}
             {canCheck && !unavailable && !canCheckImages && (
                 <p>当前权限不允许验证生成或编辑图片。</p>
             )}
@@ -140,7 +147,7 @@ export function CapabilityChecks({
                 return (
                     <div
                         key={purpose}
-                        className="flex gap-3 items-center justify-between min-h-11"
+                        className="flex gap-3 items-center justify-between py-2"
                     >
                         <div>
                             <span className="font-medium">{purposeNames[purpose]}</span>
@@ -153,14 +160,14 @@ export function CapabilityChecks({
                             </div>
                             {state.checkedAt !== undefined && (
                                 <div className="text-xs">
-                                    {new Date(state.checkedAt).toLocaleString()}
+                                    {new Date(state.checkedAt).toLocaleString("zh-CN")}
                                 </div>
                             )}
                             {state.reason && (
                                 <div className="text-xs">{state.reason}</div>
                             )}
                         </div>
-                        {permitted(purpose) && (
+                        {!uncertain && permitted(purpose) && (
                             <label className="flex shrink-0 items-center gap-2">
                                 <Checkbox aria-label={"验证" + purposeNames[purpose]} disabled={busy}
                                     checked={selected.includes(purpose)} onCheckedChange={(checked) => setSelected((prev) =>
@@ -178,7 +185,7 @@ export function CapabilityChecks({
                     setStopping(true);
                     setSelected([running]);
                 }}>{stopping ? "不再验证后续用途" : "停止后续验证"}</Button>
-            </div> : pending.length > 0 && (
+            </div> : !uncertain && pending.length > 0 && (
                 <Button type="button" size="sm" disabled={busy} onClick={() => void check()}>
                     逐项验证（{pending.length}）
                 </Button>

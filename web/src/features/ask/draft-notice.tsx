@@ -90,7 +90,7 @@ export function DraftNotice({
                             {r.revision === d.current?.revision
                                 ? "当前 · "
                                 : ""}
-                            {new Date(r.savedAt).toLocaleString()} ·{" "}
+                            {new Date(r.savedAt).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" })} ·{" "}
                             {preview(r)}
                         </Button>
                     ))}

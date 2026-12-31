@@ -127,7 +127,7 @@ test("重启研究沿用指定网页范围，不因渠道可用扩大联网授�
         if (url.endsWith("/channel")) return okEnvelopeResponse({ search: { name: "搜索", version: "v" } });
         if (!url.endsWith("/research/a")) return okEnvelopeResponse([]);
         return okEnvelopeResponse({
-            request: { plan: "核对", pages: ["https://example.org"], sources: [], web: false },
+            request: { plan: "核对", modelPk: "m", pages: ["https://example.org"], sources: [], web: false },
             task: { status: "succeeded", attempts: [], budget: { maxCalls: 2 } },
             evidence: [], gaps: [], finished: true,
         });
@@ -139,8 +139,110 @@ test("重启研究沿用指定网页范围，不因渠道可用扩大联网授�
             <ResearchPanel onClose={vi.fn()} onOpen={vi.fn()} models={models} sources={[]} spaceId={null}
                 conversation={{ id: "c", userId: "u", title: "核对", historyEnabled: true, createdAt: 1, updatedAt: 1 }} />
         </EscapeLayerProvider>);
+        expect(ctx.mustQuery("[data-research-summary]").textContent).toContain("暂无结论");
+        expect(ctx.document.querySelector('[data-ask-action="research-save"]')).toBeNull();
         await ctx.actFlush(() => Array.from(ctx.document.querySelectorAll("button")).find((b) => b.textContent === "重新研究")!.click());
         expect(ctx.mustQuery('[role="checkbox"]').getAttribute("aria-checked")).toBe("false");
+        expect(ctx.mustQuery<HTMLTextAreaElement>('[data-ask-field="research-pages"]').value).toBe("https://example.org");
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="research-new"]').click());
+        expect(ctx.mustQuery<HTMLTextAreaElement>('[data-ask-field="research-plan"]').value).toBe("");
+        expect(ctx.mustQuery<HTMLTextAreaElement>('[data-ask-field="research-pages"]').value).toBe("");
+        expect(ctx.mustQuery('[role="checkbox"]').getAttribute("aria-checked")).toBe("true");
+    }));
+});
+
+test("研究到期后不露出正文、不重复请求，可返回新研究", async () => {
+    let reads = 0;
+    await withMockFetch(async (input) => {
+        const url = requestPath(input);
+        if (url.endsWith("/research/old")) {
+            reads++;
+            return okEnvelopeResponse({
+                request: { plan: "已过期的计划", pages: [], sources: [], web: false },
+                task: { expiresAt: Date.now() - 1, status: "succeeded", attempts: [] },
+                messageId: "saved", report: "过期的正文", analysis: "过期的摘要", evidence: [], gaps: [],
+            });
+        }
+        return okEnvelopeResponse(url.endsWith("/channel") ? { search: null } : []);
+    }, () => withMounted(async (ctx) => {
+        const { ResearchPanel } = await import("./ResearchPanel.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        await ctx.render(<EscapeLayerProvider>
+            <ResearchPanel initialTaskId="old" onClose={vi.fn()} onOpen={vi.fn()} models={models} sources={[]} spaceId={null}
+                conversation={{ id: "c", userId: "u", title: "核对", historyEnabled: true, createdAt: 1, updatedAt: 1 }} />
+        </EscapeLayerProvider>);
+        expect(ctx.mustQuery('[role="alert"]').textContent).toContain("已保存的报告仍可在对话中查看");
+        expect(ctx.document.body.textContent).not.toContain("过期的");
+        await ctx.actFlush(() => ctx.mustQuery('[aria-label="研究记录"]').click());
+        const option = Array.from(ctx.document.querySelectorAll<HTMLElement>('[role="option"]')).find((el) => el.textContent === "新研究");
+        await ctx.actFlush(() => option!.click());
+        expect(ctx.mustQuery<HTMLTextAreaElement>('[data-ask-field="research-plan"]').value).toBe("");
+        expect(reads).toBe(1);
+    }));
+});
+
+test("旧研究搜索通道发生变更不静默改投，重新勾选后才使用新接收方", async () => {
+    const sent: unknown[] = [];
+    await withMockFetch(async (input, init) => {
+        const url = requestPath(input);
+        if (url.includes("/history/")) return okEnvelopeResponse([{ taskId: "a", plan: "核对报价", createdAt: 1 }]);
+        if (url.endsWith("/channel")) return okEnvelopeResponse({ search: { name: "新渠道", version: "two" } });
+        if (url === "/api/ai/tasks") {
+            sent.push(JSON.parse(String(init?.body)).payload);
+            return okEnvelopeResponse({ taskId: "b" });
+        }
+        if (!url.endsWith("/research/a") && !url.endsWith("/research/b")) return okEnvelopeResponse([]);
+        return okEnvelopeResponse({
+            request: { modelPk: "m", plan: "核对报价", pages: [], sources: [], web: true, search: { name: "旧渠道", version: "one" } },
+            task: { status: "succeeded", attempts: [], budget: { maxCalls: 2, maxDurationMs: 60000 } },
+            evidence: [], gaps: [], finished: true,
+        });
+    }, () => withMounted(async (ctx) => {
+        const { ResearchPanel } = await import("./ResearchPanel.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        await ctx.render(<EscapeLayerProvider>
+            <ResearchPanel onClose={vi.fn()} onOpen={vi.fn()} models={models} sources={[]} spaceId={null}
+                conversation={{ id: "c", userId: "u", title: "核对", historyEnabled: true, createdAt: 1, updatedAt: 1 }} />
+        </EscapeLayerProvider>);
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="research-restart"]').click());
+        const submit = ctx.mustQuery<HTMLButtonElement>('[data-ask-action="research-submit"]');
+        expect(submit.disabled).toBe(true);
+        expect(ctx.mustQuery('[role="alert"]').textContent).toContain("新渠道");
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-field="research-web"]').click());
+        expect(submit.disabled).toBe(false);
+        expect(sent).toEqual([]);
+        await ctx.actFlush(() => submit.click());
+        expect(sent).toEqual([expect.objectContaining({ web: true, search: { name: "新渠道", version: "two" }, pages: [], sources: [] })]);
+    }));
+});
+
+test.each(["pause", "cancel"])("%s 成功后等待读回期间保留上次阶段，不重复派发", async (action) => {
+    const readback = Promise.withResolvers<Response>();
+    const posts: string[] = [];
+    await withMockFetch(async (input, init) => {
+        if (init?.method === "POST") {
+            posts.push(requestPath(input));
+            return okEnvelopeResponse({});
+        }
+        return posts.length ? readback.promise : okEnvelopeResponse({
+            revision: 1, status: "running", step: "整理资料", evidenceCount: 4, paused: false,
+        });
+    }, () => withMounted(async (ctx) => {
+        const { ResearchProgress } = await import("./ResearchPanel.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        await ctx.render(<EscapeLayerProvider><ResearchProgress taskId="a" onDetails={vi.fn()} /></EscapeLayerProvider>);
+        const click = (name: string) => ctx.actFlush(() => ctx.mustQuery('[data-ask-action="research-' + name + '"]').click());
+        await click(action === "pause" ? "pause" : "stop");
+        if (action === "cancel") await click("confirm-stop");
+        const status = ctx.mustQuery('[role="status"]');
+        expect(status.textContent).toContain("整理资料");
+        expect(status.textContent).toContain("4 条证据");
+        await click("pause");
+        expect(posts).toEqual([action === "pause" ? "/api/ai/research/a/control" : "/api/ai/tasks/a/cancel"]);
+        await ctx.actFlush(() => readback.resolve(okEnvelopeResponse({
+            revision: 2, status: action === "pause" ? "running" : "cancel_requested", paused: true, evidenceCount: 4,
+        })));
+        expect(status.textContent).toContain(action === "pause" ? "已暂停" : "正在中止");
     }));
 });
 
@@ -175,6 +277,58 @@ test("会话进度卡可查看详情、按版本暂停和确认中止，不展�
         expect(cancelled).toBe(false);
         await click("中止研究");
         expect(cancelled).toBe(true);
+    }));
+});
+
+test.each(["partial", "unknown", "conflict"])("%s：先读摘要和缺口，本地展开报告与回执，风险不允许重新派发", async (kind) => {
+    const posted: string[] = [];
+    const opened = vi.fn();
+    await withMockFetch(async (input, init) => {
+        const url = requestPath(input);
+        if (init?.method === "POST") {
+            posted.push(url);
+            return okEnvelopeResponse({ messageId: "saved" });
+        }
+        if (url.includes("/history/")) return okEnvelopeResponse([{ taskId: "a", plan: "核对成本", createdAt: 1 }]);
+        return okEnvelopeResponse({
+            taskId: "a", request: { plan: "核对成本", pages: ["https://example.org"], sources: [], web: false },
+            task: { status: kind === "unknown" ? "unknown" : "partial", providerId: "p", modelId: "m",
+                attempts: [{ attemptId: "one", providerId: "p", inputTokens: 987, status: "settled", receiptConflict: kind === "conflict" }],
+                budget: { maxCalls: 2, maxDurationMs: 60000 } },
+            evidence: [{ key: "E1", title: "方案甲", text: "原文摘录", url: "https://example.org" }],
+            analysis: "比较结果 [E1]", disputes: "报价口径不同", gaps: ["缺少运费"], finished: false,
+            report: "# 部分研究报告\n\n仅报告内可见的核对内容 [E1]",
+        });
+    }, () => withMounted(async (ctx) => {
+        const { ResearchPanel } = await import("./ResearchPanel.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        await ctx.render(<EscapeLayerProvider>
+            <ResearchPanel onClose={vi.fn()} onOpen={opened} models={models} sources={[]} spaceId={null}
+                conversation={{ id: "c", userId: "u", title: "核对", historyEnabled: true, createdAt: 1, updatedAt: 1 }} />
+        </EscapeLayerProvider>);
+        const query = (name: string) => '[data-ask-action="research-' + name + '"]';
+        expect(ctx.mustQuery("[data-research-summary]").textContent).toContain("比较结果 [E1]");
+        expect(ctx.mustQuery("[data-research-scope]").textContent).toContain("不搜索全网 · 指定网页 1 · 授权资料 0");
+        expect(ctx.mustQuery("[data-research-evidence]").textContent).toContain("报价口径不同");
+        expect(ctx.mustQuery("[data-research-gaps]").textContent).toContain("缺少运费");
+        const usage = ctx.mustQuery(query("usage")).closest("details")!;
+        expect(usage.open).toBe(false);
+        expect(ctx.document.body.textContent).not.toContain("仅报告内可见");
+        await ctx.actFlush(() => ctx.mustQuery(query("report")).click());
+        expect(ctx.mustQuery("[data-research-report]").textContent).toContain("仅报告内可见的核对内容");
+        await ctx.actFlush(() => ctx.mustQuery(query("usage")).click());
+        expect(usage.open).toBe(true);
+        expect(usage.textContent).toContain("987");
+        expect(posted).toEqual([]);
+        if (kind !== "partial") {
+            expect(ctx.document.querySelector(query("restart"))).toBeNull();
+            expect(ctx.mustQuery('[role="alert"]').textContent).toContain("可能已计费");
+            await ctx.actFlush(() => ctx.mustQuery(query("refresh")).click());
+            expect(posted).toEqual([]);
+        }
+        await ctx.actFlush(() => ctx.mustQuery(query("save")).click());
+        expect(posted).toEqual(["/api/ai/research/a/save"]);
+        expect(opened).toHaveBeenCalledWith("c", "saved");
     }));
 });
 

@@ -348,7 +348,6 @@ export function SearcherThread({
                         <ThreadPrimitive.Messages
                             components={THREAD_MESSAGE_COMPONENTS}
                         />
-                        {research}
                         {isAwaitingMeta && (
                             <div
                                 className="ask-assistant-msg-container mx-auto flex w-full min-w-0 flex-col gap-3"
@@ -382,6 +381,7 @@ export function SearcherThread({
                         </ThreadPrimitive.ScrollToBottom>
                     )}
                     <div className="ask-thread__dock-gradient" />
+                    {research}
                 </>}
                 <div className={empty
                     ? "ask-empty-centered-unit m-auto flex w-full shrink-0 flex-col items-center gap-5"

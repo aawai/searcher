@@ -115,12 +115,23 @@ test.each(["history", "temporary", "switch", "existing", "queued-stop"])("首张
         expect(await page.locator('[data-ask-state="opening"]').count()).toBe(0);
         const { reason } = await receipt();
         expect(reason).toBeTruthy();
-        await page.locator('[data-ask-notice="image"]').filter({ hasText: reason! }).waitFor();
+        const notice = page.locator('[data-ask-notice="image"]').filter({ hasText: reason! });
+        await notice.waitFor();
+        expect(await description.evaluate(el => el.getAttribute("aria-describedby")?.split(" ")
+            .some(id => document.getElementById(id)?.querySelector('[data-ask-notice="image"]')))).toBe(true);
         expect(await page.locator(".ask-generation-status").count()).toBe(0);
         expect(await input(page).isVisible()).toBe(false);
         if (mode === "history") expect(await input(page).inputValue()).toBe("Unsent lighthouse question");
         await checkImageControls(page, false);
         await shot(page, "image-recovered-" + mode);
+        await page.keyboard.press("Escape");
+        await input(page).waitFor();
+        expect(await notice.count()).toBe(0);
+        await action(page, "settings").click();
+        await action(page, "image-create").click();
+        await notice.waitFor();
+        expect(await description.inputValue()).toBe(prompt);
+        await interactionRecord("A-recovered-" + mode, { reason, images, taskId, prompt: await description.inputValue() });
     }
     expect(images).toBe(0);
 });

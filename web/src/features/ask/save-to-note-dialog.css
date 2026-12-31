@@ -1,12 +1,35 @@
-.window-frame__overlays .dialog-panel.ask-save-note-dialog,
-.dialog-panel.ask-save-note-dialog {
+.dialog-panel.ask-save-note-dialog[data-scrollable] {
+    container: save-note / inline-size;
     width: min(calc(100% - var(--space-6)), 680px);
-    gap: var(--space-3);
+    padding: var(--space-3);
+    gap: var(--space-2);
     overflow-wrap: anywhere;
+    font-size: var(--font-body-size);
+
+    & > [data-slot="dialog-header"] {
+        margin: 0;
+    }
+    & > [data-slot="dialog-footer"] {
+        margin: 0;
+        padding-top: var(--space-2);
+        flex-wrap: wrap;
+        align-items: center;
+        & > .button {
+            flex: 0 0 auto;
+            max-width: 100%;
+            white-space: normal;
+        }
+    }
+    & summary {
+        padding-block: var(--space-1);
+        cursor: pointer;
+    }
+    & [data-slot="tabs-tab"]::after {
+        inset-inline: 0;
+    }
 }
-@media (min-width: 940px) {
-    .window-frame__overlays .dialog-panel.ask-save-note-dialog,
-    .dialog-panel.ask-save-note-dialog {
+@container (width >= 940px) {
+    .window-frame__overlays .dialog-panel.ask-save-note-dialog[data-scrollable] {
         left: auto;
         right: var(--space-3);
         width: min(50%, 760px);
@@ -14,16 +37,11 @@
         transform: translateY(-50%);
     }
 }
-@container (width < 940px) {
-    .window-frame__overlays .dialog-panel.ask-save-note-dialog {
-        left: 50%;
-        right: auto;
-        width: calc(100% - var(--space-6));
-        transform: translate(-50%, -50%);
+.ask-save-note-dialog__tabs-list[data-slot="tabs-list"] {
+    width: 100%;
+    & > [data-slot="tabs-tab"] {
+        flex: 1 0 auto;
     }
-}
-.ask-save-note-dialog__tabs-list > [data-slot="tabs-tab"] {
-    flex: 1;
 }
 .ask-save-note-dialog__recent-item {
     align-items: flex-start;
@@ -32,8 +50,6 @@
 }
 .ask-save-note-dialog__success {
     background: var(--success-soft);
-    border: 1px solid
-        color-mix(in srgb, var(--success) 22%, var(--border-subtle));
 }
 .ask-save-note-dialog__error {
     background: var(--danger-soft);
@@ -41,7 +57,9 @@
 .artifact-scroll {
     min-height: 0;
     overflow: auto;
-    flex: 1;
+    overscroll-behavior: contain;
+    scroll-padding-block: var(--space-2);
+    flex: 1 1 auto;
     padding: var(--space-1);
     display: flex;
     flex-direction: column;
@@ -53,21 +71,54 @@
     & .artifact-body {
         flex: 1 0 14rem;
         resize: vertical;
-        line-height: 1.65;
+        line-height: 1.7;
     }
     & pre {
         white-space: pre-wrap;
         overflow-wrap: anywhere;
     }
 }
+.artifact-feedback {
+    flex: 1 0 100%;
+    min-width: 0;
+    max-height: 7rem;
+    overflow: auto;
+    overscroll-behavior: contain;
+    & p {
+        margin: 0;
+    }
+}
+.artifact-conflict {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    background: var(--warning-soft);
+    padding: var(--space-2);
+    border-radius: var(--control-radius);
+    & p {
+        flex: 1 1 14em;
+    }
+    & .button {
+        margin-inline-start: auto;
+    }
+}
 .artifact-diff {
     white-space: pre-wrap;
-    line-height: 1.75;
+    line-height: 1.7;
+    &:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+    }
     & del {
         background: var(--danger-soft);
+        text-decoration: line-through;
     }
     & ins {
         background: var(--success-soft);
+        text-decoration: underline;
+        text-underline-offset: 0.2em;
     }
 }
 .artifact-preview {
@@ -82,6 +133,23 @@
     gap: var(--space-2);
     overflow-wrap: anywhere;
 }
-:is(.artifact-list, .ask-save-note-dialog) button {
-    min-height: 44px;
+@container save-note (width < 380px) {
+    .ask-save-note-dialog [data-slot="dialog-footer"] > .button,
+    .ask-save-note-dialog [data-slot="tabs-tab"] {
+        padding-inline: var(--space-2);
+        white-space: normal;
+    }
+    .ask-save-note-dialog__tabs-list[data-slot="tabs-list"] > [data-slot="tabs-tab"] {
+        flex: 1 1 auto;
+        min-width: 0;
+        padding-inline: var(--space-1);
+    }
+}
+@media (pointer: coarse) {
+    .ask-save-note-dialog summary {
+        padding-block: var(--space-3);
+    }
+    .ask-save-note-dialog__recent-item {
+        --touch-target-size: var(--touch-hit-size);
+    }
 }

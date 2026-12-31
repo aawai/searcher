@@ -13,7 +13,7 @@ export const operationLabels = {
     remove: "删除对话",
     restore: "恢复对话",
     mode: "保留历史",
-    image: "图片任务",
+    preferences: "检索默认值",
     action: "",
 } as const;
 
@@ -43,10 +43,7 @@ export function useAskFeedback(owner: string | null, routeId?: string) {
             action: forOperation("action"),
             read: forOperation("read"),
             history: forOperation("history"),
-            send(message: string | null) {
-                if (!message) report("recovered", null);
-                report("send", message);
-            },
+            send: forOperation("send"),
             modelNotice: forOperation("modelNotice"),
             newDraft: () => setDraft((current) => current + 1),
         };

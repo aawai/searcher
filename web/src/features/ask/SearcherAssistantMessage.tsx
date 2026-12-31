@@ -259,7 +259,7 @@ export const SearcherAssistantMessage = memo(
                             data-stream-caret={streamCaretState}
                         >
                             <AssistantMarkdown text={contentText} readOnly={!!rawMessage && (
-                                actions?.comparisonAnswer === rawMessage.id ||
+                                !!report || actions?.comparisonAnswer === rawMessage.id ||
                                 !!rawMessage.context && "comparison" in rawMessage.context
                             )} />
                         </div>
@@ -489,7 +489,10 @@ export const SearcherAssistantMessage = memo(
 
                 {report ? (
                     <details className="ask-research-report" data-ask-report={report.taskId}>
-                        <summary>{report.title} <span>· {report.evidenceCount} 条依据</span></summary>
+                        <summary className="touch-target" data-hit-axis="y">
+                            {report.title} <span>· {report.evidenceCount} 条依据 · {notice?.status === "partial" ? "查看部分报告" : "查看报告"}</span>
+                        </summary>
+                        <p className="text-[length:var(--font-metadata-size)] text-[var(--muted)]">后续提问默认不发送报告全文。</p>
                         {body}
                     </details>
                 ) : body}

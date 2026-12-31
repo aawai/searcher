@@ -78,12 +78,13 @@ function createWorkspace(): WorkspaceStore {
         modify(patch: Partial<CreativeDraft>) {
             if (!state.draft) return;
             const draft = { ...state.draft, ...patch };
-            update({ draft, binding: draft.file === state.binding?.file ? state.binding : undefined });
+            update({ draft, binding: draft.file === state.binding?.file ? state.binding : undefined,
+                error: patch.model !== undefined && state.error === draft.initial.recoveryReason ? undefined : state.error });
         },
         replace(draft?: CreativeDraft) {
             this.generation++;
             this.selection = undefined;
-            update({ draft, binding: undefined, editing: !!draft, error: undefined });
+            update({ draft, binding: undefined, editing: !!draft, error: draft?.initial.recoveryReason });
         },
     };
 }

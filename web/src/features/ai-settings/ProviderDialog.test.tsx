@@ -3,12 +3,21 @@ import { expect, test, vi } from "vitest";
 import type { AiProviderDto } from "@shared/ai/types.ts";
 import type { ProviderSavePayload } from "./ProviderDialog.tsx";
 import { withMounted, type MountedDomContext } from "../../testing/react.ts";
-import { okEnvelopeResponse, withMockFetch } from "../../testing/helpers.ts";
+import { jsonResponse, okEnvelopeResponse, withMockFetch } from "../../testing/helpers.ts";
 import { createDeferred } from "../../lib/deferred.ts";
 import { setInputValue } from "../ask/test-helpers.ts";
 
 const writable = vi.hoisted(() => vi.fn(() => true));
 vi.mock("../ask/ai-access.tsx", () => ({ useAiPolicy: () => ({ can: writable, authorize: async () => writable() }) }));
+
+function expectBlocked(ctx: MountedDomContext, reason?: string) {
+    const apply = ctx.mustQuery<HTMLButtonElement>('[data-ai-action="apply-models"]');
+    expect(apply.disabled).toBe(true);
+    const description = ctx.mustQuery("#ai-apply-reason").textContent;
+    expect(description).toBeTruthy();
+    if (reason) expect(description).toContain(reason);
+    expect(apply.getAttribute("aria-describedby")).toContain("ai-apply-reason");
+}
 
 const baseUrl = "https://example.test/tenant/v1";
 const preview = {
@@ -66,7 +75,7 @@ test("预览不采纳建议或默认；仅提交用户修改，撤权时保留�
             writable.mockReturnValue(false);
             await render();
             expect(ctx.document.body.textContent).toContain("未提交的选择已保留");
-            expect(ctx.document.body.textContent).not.toContain("添加并应用");
+            expectBlocked(ctx);
             expect(save).toHaveBeenCalledTimes(2);
             writable.mockReturnValue(true);
             await render();
@@ -119,7 +128,9 @@ test("手动添加去重、独立指定用途，重试不重复创建或访问�
     await withMockFetch(fetch, () => withMounted(async (ctx) => {
         const { click, fill, save } = await mount(ctx);
         await click("按 ID 添加");
+        expectBlocked(ctx, "请填写模型 ID");
         await fill("ai-manual-ids", "a\na,b");
+        expectBlocked(ctx, "2 个模型选择用途");
         await click("a 对话");
         await click("b 图片编辑");
         await click("b 设为我的编辑默认");
@@ -149,11 +160,13 @@ test("连接提示保留代理前缀、标出明文传输；预览按服务端�
         const { click, fill } = await mount(ctx);
         await fill("ai-provider-base-url", "http://example.test/tenant/v1/models");
         await fill("ai-api-key", "test-key");
-        expect(ctx.document.body.textContent).toContain("密钥接收地址：http://example.test/tenant/v1（HTTP 明文）");
+        expect(ctx.mustQuery("#ai-api-key-hint").textContent).toBe("密钥接收地址：http://example.test/tenant/v1");
+        expect(ctx.mustQuery('[data-slot="dialog-footer"] [data-ai-risk="http"]').textContent).toContain("密钥可能泄露");
         await ctx.actFlush(() => ctx.mustQuery("summary").click());
         expect(ctx.query('[aria-label="接口协议"]')).not.toBeNull();
         expect(ctx.document.body.textContent).not.toMatch(/扩展目录|发现方式/);
         await click("获取模型");
+        expect(ctx.mustQuery('[data-ai-action="apply-models"]').getAttribute("aria-describedby")).toContain("ai-http-risk");
         expect(ctx.document.body.textContent).toContain("Anthropic Messages");
         for (const label of ["历史连接声明", "明确不支持", "Models.dev", "LiteLLM"])
             expect(ctx.document.body.textContent).toContain(label);
@@ -299,7 +312,7 @@ test("空目录及保存后预览过期可返回重新获取，不提交旧预�
         save.mockResolvedValueOnce({ conflict: "预览已过期，请重新获取" });
         await click("添加并应用");
         expect(ctx.document.body.textContent).toContain("预览已过期");
-        expect(ctx.query('[data-ai-action="apply-models"]')).toBeNull();
+        expectBlocked(ctx, "重新获取目录");
         await click("返回连接设置");
         await click("获取模型");
         await click("添加并应用");
@@ -337,7 +350,7 @@ test("完整目录下架影响在筛选后保留，取消选择撤销确认", ()
         }, false, { action: "review" });
         await click("获取模型");
         await click("old 应用差异");
-        expect(ctx.document.body.textContent).not.toContain("应用选中项");
+        expectBlocked(ctx, "确认更新影响");
         await click("确认更新影响");
         await click("old 应用差异");
         expect(save).not.toHaveBeenCalled();
@@ -345,7 +358,7 @@ test("完整目录下架影响在筛选后保留，取消选择撤销确认", ()
         await ctx.actFlush(() => setInputValue(ctx.mustQuery<HTMLInputElement>('[aria-label="搜索模型名称或 ID"]'), "other", ctx.env.win));
         expect(ctx.document.body.textContent).toContain("old：停止派发");
         expect(ctx.document.body.textContent).toContain("影响默认用途：对话");
-        expect(ctx.document.body.textContent).not.toContain("应用选中项");
+        expectBlocked(ctx);
         await click("确认更新影响");
         await click("应用选中项");
         expect(save.mock.calls[0][0]).toMatchObject({ selected: ["old"], previewId: preview.previewId });
@@ -378,7 +391,7 @@ test("无目录差异时仅批量确认可见且已开对话的建议，取消�
         expect(payload.generationDefault).toBeUndefined();
         expect(payload.editingDefault).toBeUndefined();
         await click("chat-b 确认对话能力建议");
-        expect(ctx.document.body.textContent).not.toContain("应用选中项");
+        expectBlocked(ctx);
     }));
 });
 
@@ -398,6 +411,124 @@ test("批量确认只采纳当前筛选的生成建议，不顺带开启编辑�
         expect(payload.editingDefault).toBeUndefined();
     }));
 });
+
+test("保存中禁止返回和重复派发；冲突后保留旧选择供比对，不沿用确认", () => {
+    let request = 0;
+    const models = [{ ...preview.models[0], changed: true, fields: { chat: { value: false, source: "provider", conflictingSupportAt: 12345 } } }];
+    return withMockFetch(async () => okEnvelopeResponse({ ...preview, models, previewId: `p${++request}` }), () => withMounted(async ctx => {
+        const { click, save } = await mount(ctx, {
+            id: "p", ownerUserId: "owner", scope: "user", baseUrl, name: "服务商".repeat(30), apiKeyMasked: "***",
+            discoveryMode: "auto", enabled: true, createdAt: 0, updatedAt: 0,
+        }, false, { action: "review" });
+        await click("获取模型");
+        expect(ctx.mustQuery('[data-ai-risk="declaration"]').textContent).toContain("声明冲突");
+        expectBlocked(ctx, "选择要应用的模型");
+        await click("raw-id 图片生成");
+        const pending = createDeferred<{ conflict: string }>();
+        save.mockReturnValueOnce(pending.promise);
+        await click("应用选中项");
+        await click("返回重新获取");
+        await click("保存中…");
+        expect(save).toHaveBeenCalledTimes(1);
+        await ctx.actFlush(() => pending.resolve({ conflict: "目录已变更" }));
+        expect(ctx.mustQuery('[data-ai-conflict="provider"]').textContent).toContain("目录已变更");
+        expectBlocked(ctx, "重新获取目录");
+        await click("返回重新获取");
+        await click("获取模型");
+        expect(ctx.mustQuery("[data-ai-previous-selection]").textContent).toContain("raw-id · 开启图片生成");
+        expectBlocked(ctx, "选择要应用的模型");
+        await click("raw-id 应用差异");
+        await click("应用选中项");
+        expect(save.mock.calls[1][0]).toMatchObject({ selected: ["raw-id"], previewId: "p2" });
+        expect(save.mock.calls[1][0].changes).toBeUndefined();
+    }));
+});
+
+test("旧连接修订失效后仅刷新连接，不自动向新地址发送密钥", async () => {
+    const provider: AiProviderDto = {
+        id: "p", ownerUserId: "owner", scope: "user", baseUrl, name: "Proxy", apiKeyMasked: "***",
+        discoveryMode: "auto", enabled: true, createdAt: 0, updatedAt: 1,
+    };
+    const changed = { ...provider, baseUrl: "http://proxy.test/" + "tenant".repeat(90), updatedAt: 2 };
+    const requests: [string, string][] = [];
+    await withMockFetch(async (input, init) => {
+        requests.push([String(input), String(init?.body ?? "")]);
+        if (requests.length === 1) return jsonResponse({ status: false, message: "连接已改变" }, 409);
+        if (requests.length === 2) return okEnvelopeResponse([changed]);
+        return okEnvelopeResponse(preview);
+    }, () => withMounted(async ctx => {
+        const { click } = await mount(ctx, provider, false, { action: "review" });
+        await click("获取模型");
+        await click("刷新连接");
+        expect(requests).toHaveLength(2);
+        expect(requests[1]).toEqual(["/api/ai/providers", ""]);
+        expect(ctx.document.body.textContent).toContain(changed.baseUrl);
+        expect(ctx.mustQuery('[data-ai-risk="http"]').textContent).toContain("HTTP 明文");
+        await click("获取模型");
+        expect(requests[2]).toEqual(["/api/ai/providers/p/preview", JSON.stringify({ expectedUpdatedAt: 2 })]);
+    }));
+});
+
+test("快捷连接主动核对后遇过期，返回仍须重新核对，不直存", () =>
+    withMockFetch(async () => okEnvelopeResponse(preview), () => withMounted(async ctx => {
+        const { click, fill, save } = await mount(ctx, null, false, { quickConnect: true });
+        await fill("ai-api-key", "test-key");
+        await ctx.actFlush(() => ctx.mustQuery("summary").click());
+        await click("预览并筛选模型");
+        await click("raw-id 图片生成");
+        save.mockResolvedValueOnce({ conflict: "预览过期" });
+        await click("添加并应用");
+        await click("返回连接设置");
+        expect(ctx.query('[data-ai-action="save-provider"]')).toBeNull();
+        await click("获取模型");
+        expect(save).toHaveBeenCalledTimes(1);
+        expect(ctx.mustQuery('[aria-label="raw-id 图片生成"]').getAttribute("aria-checked")).toBe("false");
+        expect(ctx.mustQuery("[data-ai-previous-selection]").textContent).toContain("开启图片生成");
+    })));
+
+test("共享付费用途仅对已核对凭据有效，撤权后不能带批准保存", async () => {
+    try {
+        await withMounted(async ctx => {
+            const { click, fill, save, render } = await mount(ctx, {
+                id: "p", ownerUserId: null, scope: "system", baseUrl, name: "Proxy", apiKeyMasked: "***",
+                discoveryMode: "auto", enabled: true, createdAt: 0, updatedAt: 0, sharedUsagePending: true,
+            });
+            const approve = ctx.mustQuery('[data-ai-action="approve-shared-usage"]');
+            await ctx.actFlush(() => approve.click());
+            await fill("ai-api-key", "replacement");
+            expect(approve.getAttribute("aria-checked")).toBe("false");
+            await ctx.actFlush(() => approve.click());
+            writable.mockReturnValue(false);
+            await render();
+            await click("保存");
+            expect(save).not.toHaveBeenCalled();
+            await ctx.actFlush(() => approve.click());
+            await click("保存");
+            expect(save.mock.calls[0][0].approveSharedUsage).toBeUndefined();
+        });
+    } finally {
+        writable.mockReturnValue(true);
+    }
+});
+
+test("保存中切换账户，旧响应不恢复密钥、选择或冲突提示", () =>
+    withMockFetch(async () => okEnvelopeResponse(preview), () => withMounted(async ctx => {
+        const { click, save } = await mount(ctx);
+        const pending = createDeferred<{ conflict: string }>();
+        save.mockReturnValueOnce(pending.promise);
+        await click("获取模型");
+        await click("raw-id 图片生成");
+        await click("添加并应用");
+        expect(save).toHaveBeenCalledTimes(1);
+        const { ProviderDialog } = await import("./ProviderDialog.tsx");
+        await ctx.render(<EscapeLayerProvider><ProviderDialog open expectedUserId="next" editingProvider={null} isAdmin working={false}
+            onSave={save} onClose={() => {}} /></EscapeLayerProvider>);
+        await ctx.actFlush(() => pending.resolve({ conflict: "旧账户目录冲突" }));
+        expect(ctx.mustQuery<HTMLInputElement>("#ai-api-key").value).toBe("");
+        expect(ctx.mustQuery<HTMLInputElement>("#ai-provider-base-url").value).toBe("");
+        expect(ctx.document.body.textContent).not.toMatch(/raw-id|旧账户目录冲突/);
+        expect(ctx.query('[data-ai-action="apply-models"]')).toBeNull();
+    })));
 
 async function chooseOption(ctx: MountedDomContext, name: string, label: string) {
     await ctx.actFlush(() => ctx.mustQuery('[aria-label="' + name + '"]').click());
@@ -458,7 +589,7 @@ test("窄窗核对原值与建议；筛选后只提交选中项，取消选择�
         await ctx.actFlush(() => setInputValue(search, "art-", ctx.env.win));
         await click(id + " 图片生成");
         await click(id + " 设为我的生成默认");
-        expect(ctx.document.body.textContent).not.toContain("应用选中项");
+        expectBlocked(ctx);
         await click("确认替换默认模型");
         await click("确认更新影响");
         await click("应用选中项");
@@ -498,10 +629,10 @@ test("手动列表修正错误保留行编辑，替换不可见默认仍需确�
     await click("art 图片生成");
     await click("art 设为我的生成默认");
     await fill("ai-manual-ids", "bad\tname\t其他\nart");
-    expect(ctx.document.body.textContent).not.toContain("添加并应用");
+    expectBlocked(ctx);
     await fill("ai-manual-ids", "art");
     expect(ctx.document.body.textContent).toContain("原模型不可用");
-    expect(ctx.document.body.textContent).not.toContain("添加并应用");
+    expectBlocked(ctx);
     await click("确认替换默认模型");
     await click("添加并应用");
     expect(save.mock.calls[0][0]).toMatchObject({
@@ -515,7 +646,7 @@ test("表格粘贴不把别名当作 ID，同一 ID 的冲突须解决后再提�
     const batch = "a\tAlias A\t对话\nb\t别名\t生成、编辑";
     await fill("ai-manual-ids", batch + "\nb\t另一名称\t生成");
     expect(ctx.document.body.textContent).toContain("同一 ID 的别名或用途不一致");
-    expect(ctx.document.body.textContent).not.toContain("添加并应用");
+    expectBlocked(ctx);
     await fill("ai-manual-ids", batch);
     await click("添加并应用");
     expect(save.mock.calls[0][0].manualModels).toEqual([

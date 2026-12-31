@@ -56,6 +56,7 @@ interface Props {
 export function MessageEvidence(props: Props) {
     const { context: c } = props;
     const [expanded, setExpanded] = useState(false);
+    const report = props.parts?.find((part) => part.type === "research-report");
     if (!c.citations.length && !c.references.length && !c.retrieved.length &&
         !c.coverage.length && !c.verification && !c.memories.length && !c.historyIds.length &&
         !c.excerptBackground && !props.parts?.some((p) => p.type === "tool-result" ||
@@ -67,10 +68,10 @@ export function MessageEvidence(props: Props) {
             data-ask-evidence={c.verification ?? "manifest"}
         >
             <summary>
-                来源与依据
+                {report ? "研究依据与覆盖范围" : "来源与依据"}
                 {c.citations.length > 0 &&
                     " · " + c.citations.length + " 条引文"}
-                {c.verification && ` · ${verification[c.verification]}`}
+                {c.verification && (!report || c.verification !== "verified") && ` · ${verification[c.verification]}`}
                 {c.coverage.some(
                     (row) =>
                         row.gaps.length ||

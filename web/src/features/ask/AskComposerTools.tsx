@@ -13,6 +13,7 @@ import {
 } from "../../components/ui/select.tsx";
 import type { AskSession } from "./useAskSession.ts";
 import { DraftNotice } from "./draft-notice.tsx";
+import { useOnline } from "../../app/online.ts";
 import { toAttachmentInputs } from "./assistant-runtime.tsx";
 import { useSpaceResource } from "./space-resource.ts";
 import { ContextInspector } from "./ContextInspector.tsx";
@@ -31,13 +32,6 @@ export function SessionImages({ session: s, entry, onReturn }: Props & { entry?:
     useEffect(() => { if (image) clearImage(); }, [image, clearImage]);
     return <>
         <ImageBatchStatus session={s} />
-        {s.feedback.messages.image && (
-            <StatusBanner tone="error" density="compact" data-ask-notice="image" className="ask-scope-status">
-                <span>{s.feedback.messages.image}</span>
-                <Button type="button" variant="ghost" size="icon" aria-label="关闭图片任务提示"
-                    onClick={() => s.feedback.channel.report("image", null)}><X size="1em" /></Button>
-            </StatusBanner>
-        )}
         <ImageStudio
             workspace={s.studio}
             tasks={s.tasks.tasks}
@@ -197,6 +191,15 @@ export function AskComposerTools({ session: s, onReturn, onReview }: Props & { o
     );
 }
 
+function RecoveredNotice({ session: s }: Props) {
+    const online = useOnline();
+    return <div className="ask-scope-status" data-ask-notice="recovered" data-offline={!online || undefined}>
+        <span role="status">{online ? s.feedback.messages.recovered : "仅找回提问文字，请核对附件与引用，联网后再发送。"}</span>
+        <Button type="button" variant="ghost" size="icon" aria-label="关闭找回提示"
+            onClick={() => s.feedback.channel.report("recovered", null)}><X size="1em" /></Button>
+    </div>;
+}
+
 function ChatNotices({ session: s, onReview }: Props & { onReview: () => void }) {
     const { editor, choice } = s;
     const draft = editor.draft;
@@ -216,13 +219,7 @@ function ChatNotices({ session: s, onReview }: Props & { onReview: () => void })
                         data-ask-action="recheck-scope" onClick={onReview}>重新核对</Button>}
                 </StatusBanner>
             )}
-            {s.feedback.messages.recovered && (
-                <div className="ask-scope-status" data-ask-notice="recovered">
-                    <span role="status">{s.feedback.messages.recovered}</span>
-                    <Button type="button" variant="ghost" size="icon" aria-label="关闭找回提示"
-                        onClick={() => s.feedback.channel.report("recovered", null)}><X size="1em" /></Button>
-                </div>
-            )}
+            {s.feedback.messages.recovered && <RecoveredNotice session={s} />}
             {s.capabilityGap && (
                 <div
                     role="status"

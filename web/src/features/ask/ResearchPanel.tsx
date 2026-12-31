@@ -18,6 +18,7 @@ import {
     Dialog,
     DialogClose,
     DialogContent,
+    DialogFooter,
     DialogHeader,
     DialogTitle,
 } from "../../components/ui/dialog.tsx";
@@ -45,6 +46,7 @@ import { createRandomId } from "../../lib/random-id.ts";
 import { api, ApiError, json } from "../../lib/api.ts";
 import { SourcePicker, asSelection } from "./SourcePicker.tsx";
 import { SourceViewer } from "./SourceViewer.tsx";
+import { AssistantMarkdown } from "./AssistantMarkdown.tsx";
 import "./research.css";
 
 import { useAiAccess } from "./ai-access.tsx";
@@ -82,9 +84,8 @@ export function ResearchPanel({ onClose, sourceError, ...props }: Props & {
             <DialogContent size="lg" scrollable className="research-panel">
                 <DialogHeader className="research-line">
                     <DialogTitle>深度研究</DialogTitle>
-                    <DialogClose>关闭</DialogClose>
+                    <DialogClose className="touch-target" data-ask-action="research-close">关闭</DialogClose>
                 </DialogHeader>
-                {sourceError}
                 {props.conversation?.historyEnabled ? (
                     <Workspace
                         key={JSON.stringify([
@@ -94,6 +95,7 @@ export function ResearchPanel({ onClose, sourceError, ...props }: Props & {
                             props.spaceId,
                         ])}
                         {...props}
+                        sourceError={sourceError}
                         conversation={props.conversation}
                     />
                 ) : (
@@ -103,10 +105,10 @@ export function ResearchPanel({ onClose, sourceError, ...props }: Props & {
         </Dialog>
     );
 }
-type Saved = Props & { conversation: AiConversationDto };
+type Saved = Props & { conversation: AiConversationDto; sourceError?: React.ReactNode };
 type History = { taskId: string; createdAt: number; plan: string };
 function historyLabel(h: History) {
-    return h.plan + " · " + new Date(h.createdAt).toLocaleString();
+    return h.plan + " · " + new Date(h.createdAt).toLocaleString("zh-CN");
 }
 function Workspace(props: Saved) {
     const can = useAiAccess();
@@ -136,8 +138,9 @@ function Workspace(props: Saved) {
         return () => ac.abort();
     }, [props.conversation.id, epoch]);
     const current = !canStart && taskId === "" ? history[0]?.taskId : taskId;
+    const orphan = current && !history.some((item) => item.taskId === current) ? current : null;
     return (
-        <div className="research-stack">
+        <div className="research-workspace">
             {error && (
                 <p role="alert">
                     {error}{" "}
@@ -151,26 +154,30 @@ function Workspace(props: Saved) {
                     </Button>
                 </p>
             )}
-            {!!history.length && (
-                <div className="flex flex-col gap-1">
-                    <span className="text-sm font-medium">研究记录</span>
+            {(!!history.length || seed || (orphan && canStart)) && (
+                <div className="research-history">
                     <Select
                         items={[
-                            ...(canStart ? [{ value: "__new__", label: "新研究" }] : []),
+                            ...(canStart && !seed ? [{ value: "__new__", label: "新研究" }] : []),
+                            ...(seed ? [{ value: "__restart__", label: "重新研究" }] : []),
+                            ...(orphan ? [{ value: orphan, label: "当前研究" }] : []),
                             ...history.map((h) => ({
                                 value: h.taskId,
                                 label: historyLabel(h),
                             })),
                         ]}
-                        value={current || "__new__"}
+                        value={current || (seed ? "__restart__" : "__new__")}
                         onValueChange={(value) => {
-                            setTaskId(value === "__new__" ? "" : (value ?? ""));
+                            if (!value || value === "__restart__") return;
+                            setTaskId(value === "__new__" ? "" : value);
                             setSeed(undefined);
                         }}
                     >
                         <SelectTrigger aria-label="研究记录"><SelectValue /></SelectTrigger>
                         <SelectContent>
-                            {canStart && <SelectItem value="__new__">新研究</SelectItem>}
+                            {canStart && !seed && <SelectItem value="__new__">新研究</SelectItem>}
+                            {seed && <SelectItem value="__restart__">重新研究</SelectItem>}
+                            {orphan && <SelectItem value={orphan}>当前研究</SelectItem>}
                             {history.map((h) => (
                                 <SelectItem key={h.taskId} value={h.taskId}>
                                     {historyLabel(h)}
@@ -178,6 +185,7 @@ function Workspace(props: Saved) {
                             ))}
                         </SelectContent>
                     </Select>
+                    {seed && canStart && <Button variant="ghost" data-ask-action="research-new" onClick={() => setSeed(undefined)}>新研究</Button>}
                 </div>
             )}
             {taskId === undefined ? (
@@ -197,6 +205,7 @@ function Workspace(props: Saved) {
                 <p>暂无研究记录。</p>
             ) : (
                 <Plan
+                    key={seed ? "restart" : "blank"}
                     {...props}
                     seed={seed}
                     start={(id) => {
@@ -233,6 +242,7 @@ function Plan({
     sources,
     models,
     toolPreference,
+    sourceError,
     onSubmitted,
     seed,
     start,
@@ -253,7 +263,7 @@ function Plan({
     const model = options.find((m) => m.id === pk);
     const [plan, setPlan] = useState(initial?.plan ?? "");
     const [urls, setUrls] = useState(initial?.pages.join("\n") ?? "");
-    const [webChoice, setWeb] = useState(initial?.web);
+    const [webChoice, setWeb] = useState<boolean>();
     const [selected, setChosen] = useState<SourceSelection[]>(
         () => initial?.sources ?? [],
     );
@@ -265,8 +275,10 @@ function Plan({
     const [channel, setChannel] = useState<ResearchChannel | null>();
     const [channelError, setChannelError] = useState("");
     const offline = toolPreference === "off";
-    const pending = !offline && channel === undefined && webChoice !== false;
-    const web = !offline && (webChoice ?? !!channel);
+    const sameChannel = !!channel && channel.version === initial?.search?.version &&
+        channel.name === initial.search.name;
+    const pending = !offline && channel === undefined && (webChoice ?? initial?.web ?? true);
+    const web = !offline && (webChoice ?? (initial ? !!initial.web && sameChannel : !!channel));
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const key = useRef({ hash: "", id: "" });
@@ -314,6 +326,7 @@ function Plan({
         if (key.current.hash !== hash)
             key.current = { hash, id: createRandomId() };
         try {
+            const signal = submissionSignal();
             const task = await api<TaskSnapshot>(
                 "/api/ai/tasks",
                 {
@@ -323,12 +336,15 @@ function Plan({
                         budget,
                         requestKey: key.current.id,
                     }),
-                    signal: submissionSignal(),
+                    signal,
                 },
             );
-            if (mounted.current) {
+            if (mounted.current && !signal.aborted) {
                 onSubmitted?.(task);
                 start(task.taskId);
+            } else if (mounted.current) {
+                setBusy(false);
+                setError("研究范围已变更，请先核实提交结果。");
             }
         } catch (e) {
             setError(e instanceof Error ? e.message : "无法开始研究");
@@ -358,149 +374,158 @@ function Plan({
         (web && !channel) ||
         invalidLimits;
     return (
-        <fieldset className="research-stack" disabled={busy}>
-            <label>
-                研究计划
-                <Textarea
-                    rows={4}
-                    maxLength={2000}
-                    data-ask-field="research-plan"
-                    placeholder="写下研究问题、要核对的结论和比较维度"
-                    value={plan}
-                    onInput={(e) => setPlan(e.currentTarget.value)}
-                />
-            </label>
-            <p>至少选择一种来源。研究只核验以下范围，不发送对话历史。</p>
-            {canUseSources && (
-                <div>
-                    <strong>资料 · {chosen.length}/12</strong>
-                    <SourcePicker
-                        uniqueVersions
-                        spaceId={spaceId}
-                        value={chosen}
-                        onChange={setChosen}
+        <>
+            <fieldset className="research-stack" disabled={busy}>
+                {sourceError}
+                <label>
+                    研究计划
+                    <Textarea
+                        rows={4}
+                        maxLength={2000}
+                        data-ask-field="research-plan"
+                        placeholder="写下研究问题、要核对的结论和比较维度"
+                        value={plan}
+                        onInput={(e) => setPlan(e.currentTarget.value)}
                     />
-                    {chosen.map((s) => (
-                        <Button
-                            key={`${s.sourceId}:${s.versionId}`}
-                            variant="ghost"
-                            onClick={() =>
-                                setChosen(
-                                    chosen.filter(
-                                        (v) => !sameSource(v, s),
-                                    ),
-                                )
-                            }
-                        >
-                            移除 · {sourceLabel(sources, s)}
-                        </Button>
-                    ))}
-                </div>
-            )}
-            <label>
-                指定网页 · 每行一个 HTTPS 地址
-                <Textarea
-                    rows={3}
-                    placeholder="https://example.org/report"
-                    disabled={offline}
-                    value={offline ? "" : urls}
-                    onInput={(e) => setUrls(e.currentTarget.value)}
-                />
-            </label>
-            <label className="research-check">
-                <Checkbox
-                    disabled={offline}
-                    indeterminate={pending && webChoice === undefined}
-                    checked={web}
-                    onCheckedChange={(next) => setWeb(next)}
-                />
-                允许全网搜索（不限指定站点）
-            </label>
-            {pageError && <p role="alert">{pageError}</p>}
-            <p>
-                {offline && "空间已关闭联网，请选择资料。"}
-                {!!pages.length && "指定网页只允许同源重定向。"}
-                {pending ? channelError ? null : "正在读取全网搜索通道…" : !offline && (web
-                    ? channel
-                        ? "仅研究计划发送给 " +
-                          channel.name +
-                          "，不发送文件或历史。"
-                        : "没有可用的外部搜索通道，请关闭全网搜索。"
-                    : pages.length ? "仅访问指定站点，不搜索全网。" : "不访问网页或搜索全网。")}
-            </p>
-            {pending && channelError && (
-                <p role="alert">
-                    {channelError} <Button onClick={() => setChannelError("")}>重试</Button>
-                    <Button onClick={() => setWeb(false)}>不搜索全网</Button>
-                </p>
-            )}
-            <div className="flex flex-col gap-1">
-                <span className="text-sm font-medium">核验模型</span>
-                <Select
-                    items={options.map((m) => ({
-                        value: m.id,
-                        label: `${m.providerName ?? m.providerId} · ${m.displayName}`,
-                    }))}
-                    value={pk}
-                    onValueChange={(value) => { if (value) setPk(value); }}
-                >
-                    <SelectTrigger aria-label="核验模型"><SelectValue placeholder="选择模型" /></SelectTrigger>
-                    <SelectContent>
-                        {options.map((m) => (
-                            <SelectItem key={m.id} value={m.id}>
-                                {`${m.providerName ?? m.providerId} · ${m.displayName}`}
-                            </SelectItem>
+                </label>
+                <p>至少选择一种来源。研究只核验以下范围，不发送对话历史。</p>
+                {canUseSources && (
+                    <div>
+                        <strong>资料 · {chosen.length}/12</strong>
+                        <SourcePicker
+                            uniqueVersions
+                            spaceId={spaceId}
+                            value={chosen}
+                            onChange={setChosen}
+                        />
+                        {chosen.map((s) => (
+                            <Button
+                                key={`${s.sourceId}:${s.versionId}`}
+                                variant="ghost"
+                                onClick={() =>
+                                    setChosen(
+                                        chosen.filter(
+                                            (v) => !sameSource(v, s),
+                                        ),
+                                    )
+                                }
+                            >
+                                移除 · {sourceLabel(sources, s)}
+                            </Button>
                         ))}
-                    </SelectContent>
-                </Select>
-            </div>
-            <p>
-                核验模型将收到计划和所选资料、网页的标题与摘录。
-                {!pending && <>预计 {estimatedCalls} 次调用（网页 {pages.length}、搜索 {Number(web)}、核验 1），每次重定向另计。</>}
-                暂停计入时长。
-            </p>
-            <details>
-                <summary>调整上限 · 最多 {calls} 次调用，{minutes} 分钟</summary>
-                <div className="research-fields">
-                    <label>
-                        调用上限（1–42）
-                        <Input
-                            type="number"
-                            min={1}
-                            max={42}
-                            value={calls}
-                            onInput={(e) => setCalls(Number(e.currentTarget.value))}
-                        />
-                    </label>
-                    <label>
-                        分钟（1–10）
-                        <Input
-                            type="number"
-                            min={1}
-                            max={10}
-                            value={minutes}
-                            onInput={(e) =>
-                                setMinutes(Number(e.currentTarget.value))
-                            }
-                        />
-                    </label>
+                    </div>
+                )}
+                <label>
+                    指定网页 · 每行一个 HTTPS 地址
+                    <Textarea
+                        rows={3}
+                        placeholder="https://example.org/report"
+                        data-ask-field="research-pages"
+                        aria-invalid={!!pageError}
+                        aria-describedby={pageError ? "research-page-error" : undefined}
+                        disabled={offline}
+                        value={offline ? "" : urls}
+                        onInput={(e) => setUrls(e.currentTarget.value)}
+                    />
+                </label>
+                <label className="research-check">
+                    <Checkbox
+                        disabled={offline}
+                        data-ask-field="research-web"
+                        indeterminate={pending && webChoice === undefined}
+                        checked={web}
+                        onCheckedChange={(next) => setWeb(next)}
+                    />
+                    允许全网搜索（不限指定站点）
+                </label>
+                {pageError && <p role="alert" id="research-page-error">{pageError}</p>}
+                {!offline && initial?.web && webChoice === undefined && !pending && !sameChannel && (
+                    <p role="alert">原搜索通道已变更或不可用，未沿用全网搜索授权。{channel && `如需改用 ${channel.name}，请重新勾选。`}</p>
+                )}
+                <p>
+                    {offline && "空间已关闭联网，请选择资料。"}
+                    {!!pages.length && "指定网页只允许同源重定向。"}
+                    {pending ? channelError ? null : "正在读取全网搜索通道…" : !offline && (web
+                        ? channel
+                            ? "仅研究计划发送给 " +
+                              channel.name +
+                              "，不发送文件或历史。"
+                            : "没有可用的外部搜索通道，请关闭全网搜索。"
+                        : pages.length ? "仅访问指定站点，不搜索全网。" : "不访问网页或搜索全网。")}
+                </p>
+                {pending && channelError && (
+                    <p role="alert">
+                        {channelError} <Button onClick={() => setChannelError("")}>重试</Button>
+                        <Button onClick={() => setWeb(false)}>不搜索全网</Button>
+                    </p>
+                )}
+                <div className="flex flex-col gap-1">
+                    <span className="text-sm font-medium">核验模型</span>
+                    <Select
+                        items={options.map((m) => ({
+                            value: m.id,
+                            label: `${m.providerName ?? m.providerId} · ${m.displayName}`,
+                        }))}
+                        value={pk}
+                        onValueChange={(value) => { if (value) setPk(value); }}
+                    >
+                        <SelectTrigger aria-label="核验模型" data-ask-field="research-model"><SelectValue placeholder="选择模型" /></SelectTrigger>
+                        <SelectContent>
+                            {options.map((m) => (
+                                <SelectItem key={m.id} value={m.id}>
+                                    {`${m.providerName ?? m.providerId} · ${m.displayName}`}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
                 </div>
-            </details>
-            {invalidLimits ? (
-                <p role="alert">请展开调整上限，填写 1–42 次调用和 1–10 分钟的整数。</p>
-            ) : !pending && calls < estimatedCalls && (
-                <p role="status">调用上限低于预计次数，可能只能保留部分证据，无法完成核验。</p>
-            )}
-            {error && <p role="alert">{error}</p>}
-            <Button
-                variant="default"
-                data-ask-action="research-submit"
-                disabled={invalid}
-                onClick={submit}
-            >
-                {busy ? "提交中…" : "开始研究"}
-            </Button>
-        </fieldset>
+                {!model && <p role="alert">核验模型不可用，请选择有效的文字模型。</p>}
+                <p>
+                    {model && <>接收方：{model.providerName ?? model.providerId} · {model.modelId}。 </>}
+                    核验模型将收到计划和所选资料、网页的标题与摘录。
+                    {!pending && <>预计 {estimatedCalls} 次调用（网页 {pages.length}、搜索 {Number(web)}、核验 1），每次重定向另计。</>}
+                    暂停计入时长。
+                </p>
+                <details>
+                    <summary className="touch-target" data-hit-axis="y">调整上限 · 最多 {calls} 次调用，{minutes} 分钟</summary>
+                    <div className="research-fields">
+                        <label>
+                            调用上限（1–42）
+                            <Input
+                                type="number"
+                                min={1}
+                                max={42}
+                                value={calls}
+                                onInput={(e) => setCalls(Number(e.currentTarget.value))}
+                            />
+                        </label>
+                        <label>
+                            分钟（1–10）
+                            <Input
+                                type="number"
+                                min={1}
+                                max={10}
+                                value={minutes}
+                                onInput={(e) =>
+                                    setMinutes(Number(e.currentTarget.value))
+                                }
+                            />
+                        </label>
+                    </div>
+                </details>
+                {invalidLimits ? (
+                    <p role="alert">请展开调整上限，填写 1–42 次调用和 1–10 分钟的整数。</p>
+                ) : !pending && calls < estimatedCalls && (
+                    <p role="status">调用上限低于预计次数，可能只能保留部分证据，无法完成核验。</p>
+                )}
+            </fieldset>
+            <DialogFooter bordered>
+                {error && <p role="alert">{error}</p>}
+                <Button variant="default" data-ask-action="research-submit" disabled={busy || invalid} onClick={submit}>
+                    {busy ? "提交中…" : "开始研究"}
+                </Button>
+            </DialogFooter>
+        </>
     );
 }
 export function StopResearch({ stop, setStop, onConfirm }: {
@@ -519,7 +544,7 @@ export function StopResearch({ stop, setStop, onConfirm }: {
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                     <AlertDialogCancel>取消</AlertDialogCancel>
-                    <AlertDialogAction onClick={onConfirm}>
+                    <AlertDialogAction data-ask-action="research-confirm-stop" onClick={onConfirm}>
                         中止研究
                     </AlertDialogAction>
                 </AlertDialogFooter>
@@ -534,6 +559,7 @@ export function ResearchProgress({ taskId, onDetails }: {
 }) {
     const can = useAiAccess();
     const [snapshot, setSnapshot] = useState<ResearchProgressSnapshot>();
+    const [updating, setUpdating] = useState(false);
     const [busy, setBusy] = useState(false);
     const [stop, setStop] = useState(false);
     const [error, setError] = useState("");
@@ -553,10 +579,12 @@ export function ResearchProgress({ taskId, onDetails }: {
                 const next = await api<ResearchProgressSnapshot>(path + "?view=progress", { signal: ac.signal });
                 if (ac.signal.aborted) return;
                 setSnapshot(next);
+                setUpdating(false);
                 setError("");
                 if (isTaskActive(next.status)) timer = setTimeout(refresh, 2000);
             } catch (e) {
                 if (ac.signal.aborted) return;
+                setUpdating(false);
                 setSnapshot(undefined);
                 setStop(false);
                 setDenied(inaccessible(e));
@@ -570,7 +598,8 @@ export function ResearchProgress({ taskId, onDetails }: {
         };
     }, [path, busy, denied, epoch]);
     async function control(action: "pause" | "cancel") {
-        if (busy || !snapshot) return;
+        if (busy || updating || !snapshot || snapshot.status === "cancel_requested") return;
+        setUpdating(true);
         setBusy(true);
         setControlError("");
         try {
@@ -583,10 +612,14 @@ export function ResearchProgress({ taskId, onDetails }: {
                 });
             }
         } catch (e) {
-            setDenied(inaccessible(e));
+            if (inaccessible(e)) {
+                setDenied(true);
+                setSnapshot(undefined);
+                setStop(false);
+                setUpdating(false);
+            }
             setControlError(e instanceof Error ? e.message : "操作失败");
         } finally {
-            setSnapshot(undefined);
             setBusy(false);
         }
     }
@@ -594,24 +627,28 @@ export function ResearchProgress({ taskId, onDetails }: {
     const canResume = can("research", "send") && (!snapshot?.inSpace || can("spaces", "send")) &&
         (!snapshot?.hasSources || can("knowledge", "send"));
     return (
-        <section className="research-progress" aria-label="深度研究">
-            <span role="status">
+        <section className="research-progress" data-research-progress={taskId} aria-label="深度研究">
+            <span role="status" aria-atomic="true">
                 深度研究 · {snapshot ? (
                     <>{snapshot.status === "cancel_requested" ? status.cancel_requested
-                        : snapshot.paused ? "已暂停" : snapshot.step || status[snapshot.status]}
+                        : snapshot.paused ? "已暂停，仍计时" : snapshot.step || status[snapshot.status]}
                         {" · "}{snapshot.evidenceCount} 条证据</>
-                ) : busy ? "更新中…" : error ? "未取得进度" : "读取进度中…"}
+                ) : error || denied ? "未取得进度" : "读取进度中…"}
             </span>
-            {!denied && <Button variant="ghost" onClick={() => onDetails(taskId)}>详情</Button>}
-            {snapshot && snapshot.status !== "cancel_requested" && <>
-                {(!snapshot.paused || canResume) && (
-                    <Button variant="ghost" disabled={busy} onClick={() => control("pause")}>
-                        {snapshot.paused ? "恢复" : "暂停"}
-                    </Button>
-                )}
-                <Button variant="ghost-danger" disabled={busy} onClick={() => setStop(true)}>中止</Button>
-                <StopResearch stop={stop} setStop={setStop} onConfirm={() => control("cancel")} />
-            </>}
+            {!denied && <div className="research-controls">
+                <Button variant="ghost" data-ask-action="research-details" disabled={updating} onClick={() => onDetails(taskId)}>详情</Button>
+                {snapshot && snapshot.status !== "cancel_requested" && <>
+                    {(!snapshot.paused || canResume) && (
+                        <Button variant="ghost" disabled={updating} onClick={() => control("pause")}
+                            data-ask-action={snapshot.paused ? "research-resume" : "research-pause"}>
+                            {snapshot.paused ? "恢复" : "暂停"}
+                        </Button>
+                    )}
+                    <Button variant="ghost-danger" data-ask-action="research-stop" disabled={updating} onClick={() => setStop(true)}>中止</Button>
+                    <StopResearch stop={stop} setStop={setStop} onConfirm={() => control("cancel")} />
+                </>}
+            </div>}
+            {snapshot?.paused && !canResume && <span>发送权限已变更，暂不能恢复。</span>}
             {(error || controlError) && <span role="alert">{error || controlError}</span>}
             {error && !denied && (
                 <Button variant="ghost" onClick={() => setEpoch((v) => v + 1)}>重试</Button>
@@ -642,11 +679,21 @@ function AuthorizedRun(props: RunProps) {
     }
     return <Run key={generation} {...props} onScope={setScope} />;
 }
+function reportExcerpt(report: string) {
+    if (!report) return "";
+    const heading = "\n## 推断\n";
+    const from = report.lastIndexOf(heading);
+    if (from === -1) return report.trim();
+    const to = report.indexOf("\n## 争议", from);
+    return report.slice(from + heading.length, to < 0 ? undefined : to).trim();
+}
 function Run({
     taskId,
     restart,
     spaceId,
     conversation,
+    sourceError,
+    toolPreference,
     onOpen,
     sources,
     models,
@@ -663,7 +710,20 @@ function Run({
     const [busy, setBusy] = useState(false);
     const [epoch, setEpoch] = useState(0);
     const path = base + "/" + encodeURIComponent(taskId);
+    const revoked = useRef(false);
+    const reportRef = useRef<HTMLElement>(null);
+    const bodyRef = useRef<HTMLDivElement>(null);
+    const [reading, setReading] = useState(false);
+    const [refreshing, setRefreshing] = useState(false);
     const deadline = r?.task.expiresAt;
+    const activeRun = !!r && isTaskActive(r.task.status);
+    useLayoutEffect(() => {
+        if (reading) {
+            reportRef.current?.focus({ preventScroll: true });
+            reportRef.current?.scrollIntoView?.({ block: "start" });
+        }
+        else if (bodyRef.current) bodyRef.current.scrollTop = 0;
+    }, [reading, activeRun]);
     const [denied, setDenied] = useState(false);
     const controlSignal = useAiSubmission(JSON.stringify([
         taskId, can("research", "send"), can("spaces", "send"), can("knowledge", "send"),
@@ -671,6 +731,7 @@ function Run({
     useEffect(() => {
         if (deadline === undefined) return;
         const timer = setTimeout(() => {
+            setDenied(true);
             revoke();
             setError("研究记录已到期。已保存的报告仍可在对话中查看。");
         }, deadline - Date.now());
@@ -686,18 +747,22 @@ function Run({
                     signal: ac.signal,
                 });
                 if (ac.signal.aborted) return;
+                if (revoked.current) return;
                 if (!next.paused || next.revision !== editRevision.current) setEdit(undefined);
                 if (next.task.expiresAt !== undefined && next.task.expiresAt <= Date.now()) {
+                    setDenied(true);
                     revoke();
                     setError("研究记录已到期。已保存的报告仍可在对话中查看。");
                     return;
                 }
+                setRefreshing(false);
                 onScope(next.request.sources);
                 setRecord(next);
                 if (isTaskActive(next.task.status))
                     timer = setTimeout(load, 1200);
             } catch (e) {
                 if (!ac.signal.aborted) {
+                    setRefreshing(false);
                     setRecord(undefined);
                     if (inaccessible(e)) {
                         setDenied(true);
@@ -714,17 +779,21 @@ function Run({
         };
     }, [path, busy, denied, epoch, onScope]);
     function revoke() {
+        revoked.current = true;
         setRecord(undefined);
         setEdit(undefined);
         setAnchor(undefined);
         setStop(false);
     }
     async function act(fn: () => Promise<void>) {
+        if (busy || refreshing || revoked.current) return;
+        setRefreshing(true);
         setBusy(true);
         setError("");
         try {
             await fn();
         } catch (e) {
+            if (revoked.current) return;
             if (inaccessible(e)) {
                 setDenied(true);
                 revoke();
@@ -751,7 +820,7 @@ function Run({
     if (!r) return warning || <p>读取中…</p>;
     const { request: p, task } = r;
     const provider = models.find((model) => model.providerId === task.providerId)?.providerName;
-    const recipient = provider ? provider + " · " + task.modelId : task.modelId;
+    const recipient = (provider || task.providerId) + " · " + task.modelId;
     const canSend =
         can("research", "send") &&
         (!(spaceId || p.spaceId || conversation.spaceId) ||
@@ -760,6 +829,13 @@ function Run({
     const canSave = can("research", "write") && can("artifacts", "write");
     const active = isTaskActive(task.status);
     const attempts = task.attempts.filter((a) => a.status !== "released");
+    const conflict = attempts.some((a) => a.receiptConflict);
+    const uncertain = task.status === "unknown" || conflict || attempts.some((a) => a.status === "unknown");
+    const offline = toolPreference === "off";
+    const blocked = offline && (p.web || !!p.pages.length);
+    const locked = busy || refreshing;
+    const partial = task.status !== "succeeded" || !r.finished || !!r.gaps.length;
+    const summary = !active && r.evidence.length > 0 && (r.analysis?.trim() || reportExcerpt(r.report));
     const control = (paused: boolean, scope?: ResearchScope) =>
         act(async () => {
             await api(
@@ -778,223 +854,242 @@ function Run({
         });
     const step = (task.progress as { step?: string } | null)?.step;
     return (
-        <div className="research-stack">
-            {warning}
-            <strong role="status" data-research-status={task.status}>
-                {active && r.paused ? "已暂停" : status[task.status]} ·{" "}
-                {attempts.filter((a) => a.status !== "prepared").length}/{task.budget.maxCalls} 次（含可能派发） ·{" "}
-                {r.evidence.length} 条证据
-            </strong>
-            <p>{p.plan}</p>
-            <p>
-                {step && `${step} · `}时限 {task.budget.maxDurationMs / 60000} 分钟
-                {active && "，暂停仍计时。关闭面板不会中止研究。"}
-            </p>
-            {task.reason && <p>{task.reason}</p>}
-            <section className="research-usage">
-                <strong>授权范围与用量</strong>
-                <p>
-                    {recipient} ·{" "}
-                    {p.web ? p.search?.name : "不搜索全网"}
-                </p>
-                {p.pages.map((url) => (
-                    <p key={url}>{url}</p>
-                ))}
-                {p.sources.map((s) => (
-                    <p key={`${s.sourceId}:${s.versionId}`}>
-                        {sourceLabel(sources, s)}
-                    </p>
-                ))}
-                {attempts.map((a) => (
-                    <p key={a.attemptId}>
-                        {a.providerId === task.providerId ? "模型调用"
-                            : a.modelId === "web-search" ? "联网搜索"
-                            : a.providerId} · {attemptUsage(a)}
-                    </p>
-                ))}
-            </section>
-            {active && task.status !== "cancel_requested" && (
-                <fieldset className="research-stack" disabled={busy}>
-                    <div className="research-line">
-                        {canSend && !edit && (
-                            <>
-                                <Button onClick={() => control(!r.paused)}>
-                                    {r.paused ? "恢复" : "暂停"}
-                                </Button>
-                                {r.paused && <Button
-                                    onClick={() => {
-                                        editRevision.current = r.revision;
-                                        setEdit({
-                                            plan: p.plan,
-                                            sources: p.sources,
-                                            pages: p.pages,
-                                            web: p.web,
-                                        });
-                                    }}
-                                >
-                                    调整范围
-                                </Button>}
-                            </>
-                        )}
-                        <Button
-                            variant="ghost-danger"
-                            onClick={() => setStop(true)}
-                        >
-                            中止
-                        </Button>
-                    </div>
-                    {canSend && !r.paused && <p>暂停后可以修改计划、收窄范围。已派发的请求无法撤回。</p>}
-                    {canSend && r.paused && edit && (
-                        <>
-                            <label>
-                                修改计划
-                                <Textarea
-                                    value={edit.plan}
-                                    maxLength={2000}
-                                    onInput={(e) =>
+        <>
+            <div className="research-stack" ref={bodyRef}>
+                {sourceError}
+                {p.plan.length > 72 ? (
+                    <details>
+                        <summary className="research-topic touch-target" data-hit-axis="y">{p.plan.slice(0, 72)}…</summary>
+                        <p>{p.plan}</p>
+                    </details>
+                ) : <h3 className="research-topic">{p.plan}</h3>}
+                <strong role="status" data-research-status={task.status}>
+                    {active && task.status !== "cancel_requested"
+                        ? r.paused ? "已暂停" : step || status[task.status]
+                        : status[task.status]} · {r.evidence.length} 条证据
+                </strong>
+                {uncertain && <p role="alert">
+                    {conflict ? "用量回执冲突" : "调用结果未核实"}，可能已计费。请核实状态，不要重复提交。
+                </p>}
+                {task.reason && <p>{task.reason}</p>}
+                {!active && partial && task.status === "succeeded" && <p>部分研究报告，请核对缺口。</p>}
+                {active ? (
+                    <p>时限 {task.budget.maxDurationMs / 60000} 分钟，暂停仍计时。关闭面板不会中止研究。</p>
+                ) : (
+                    <section data-research-summary="">
+                        <h4>结论摘要</h4>
+                        <p>{!r.evidence.length ? "尚无证据，暂无结论。" : summary
+                            ? summary.length > 180 ? summary.slice(0, 180) + "…" : summary
+                            : "尚未完成交叉核验，暂无结论。"}</p>
+                    </section>
+                )}
+                <section data-research-scope="">
+                    <p>核验接收方：{recipient}</p>
+                    <p>{p.web ? "全网搜索 · " + p.search?.name : "不搜索全网"} · 指定网页 {p.pages.length} · 授权资料 {p.sources.length}</p>
+                    {(!!p.pages.length || !!p.sources.length) && (
+                        <details>
+                            <summary className="touch-target" data-hit-axis="y">核对授权范围</summary>
+                            {p.pages.map((url) => <p key={url}>{url}</p>)}
+                            {p.sources.map((source) => (
+                                <p key={source.sourceId + ":" + source.versionId}>{sourceLabel(sources, source)}</p>
+                            ))}
+                        </details>
+                    )}
+                </section>
+                {active && r.paused && !canSend && <p role="alert">发送权限已变更，暂不能恢复。</p>}
+                {active && blocked && <p role="alert">空间已关闭联网，恢复前请移除网页和全网搜索。</p>}
+                {active && canSend && !r.paused && task.status !== "cancel_requested" && (
+                    <p>暂停后可以修改计划、收窄范围。已派发的请求无法撤回。</p>
+                )}
+                {active && task.status !== "cancel_requested" && canSend && r.paused && edit && (
+                    <fieldset className="research-fields-stack" disabled={locked}>
+                        <label>
+                            修改计划
+                            <Textarea
+                                value={edit.plan}
+                                maxLength={2000}
+                                onInput={(e) =>
+                                    setEdit({
+                                        ...edit,
+                                        plan: e.currentTarget.value,
+                                    })
+                                }
+                            />
+                        </label>
+                        {p.sources.map((s) => (
+                            <label
+                                className="research-check"
+                                key={`${s.sourceId}:${s.versionId}`}
+                            >
+                                <Checkbox
+                                    checked={edit.sources.some(
+                                        (x) => sameSource(x, s),
+                                    )}
+                                    onCheckedChange={(next) =>
                                         setEdit({
                                             ...edit,
-                                            plan: e.currentTarget.value,
+                                            sources: next
+                                                ? [...edit.sources, s]
+                                                : edit.sources.filter(
+                                                      (x) => !sameSource(x, s),
+                                                  ),
                                         })
                                     }
                                 />
+                                {sourceLabel(sources, s)}
                             </label>
-                            {p.sources.map((s) => (
-                                <label
-                                    className="research-check"
-                                    key={`${s.sourceId}:${s.versionId}`}
-                                >
-                                    <Checkbox
-                                        checked={edit.sources.some(
-                                            (x) => sameSource(x, s),
-                                        )}
-                                        onCheckedChange={(next) =>
-                                            setEdit({
-                                                ...edit,
-                                                sources: next
-                                                    ? [...edit.sources, s]
-                                                    : edit.sources.filter(
-                                                          (x) => !sameSource(x, s),
-                                                      ),
-                                            })
-                                        }
-                                    />
-                                    {sourceLabel(sources, s)}
-                                </label>
-                            ))}
-                            {p.pages.map((url) => (
-                                <label key={url} className="research-check">
-                                    <Checkbox
-                                        checked={edit.pages.includes(url)}
-                                        onCheckedChange={(next) =>
-                                            setEdit({
-                                                ...edit,
-                                                pages: toggle(
-                                                    edit.pages,
-                                                    url,
-                                                    next,
-                                                ),
-                                            })
-                                        }
-                                    />
-                                    {url}
-                                </label>
-                            ))}
-                            {p.web && (
-                                <label className="research-check">
-                                    <Checkbox
-                                        checked={edit.web}
-                                        onCheckedChange={(next) =>
-                                            setEdit({
-                                                ...edit,
-                                                web: next,
-                                            })
-                                        }
-                                    />
-                                    允许全网搜索 · {p.search?.name}
-                                </label>
+                        ))}
+                        {p.pages.map((url) => (
+                            <label key={url} className="research-check">
+                                <Checkbox
+                                    checked={edit.pages.includes(url)}
+                                    onCheckedChange={(next) =>
+                                        setEdit({
+                                            ...edit,
+                                            pages: toggle(
+                                                edit.pages,
+                                                url,
+                                                next,
+                                            ),
+                                        })
+                                    }
+                                />
+                                {url}
+                            </label>
+                        ))}
+                        {p.web && (
+                            <label className="research-check">
+                                <Checkbox
+                                    checked={edit.web}
+                                    onCheckedChange={(next) =>
+                                        setEdit({
+                                            ...edit,
+                                            web: next,
+                                        })
+                                    }
+                                />
+                                允许全网搜索 · {p.search?.name}
+                            </label>
+                        )}
+                        <p>
+                            至少保留一种来源。继续后仅按以上范围取材，可能重新搜索或核验，不增加预算。
+                            已派发的请求无法撤回。扩大范围需中止后重新研究并授权。
+                        </p>
+                        <div className="research-line">
+                            <Button onClick={() => setEdit(undefined)}>
+                                放弃修改
+                            </Button>
+                            <Button
+                                variant="default"
+                                data-ask-action="research-confirm-scope"
+                                disabled={(offline && (edit.web || !!edit.pages.length)) || !edit.plan.trim() || (!edit.sources.length && !edit.pages.length && !edit.web)}
+                                onClick={() => control(false, edit)}
+                            >
+                                确认范围并继续
+                            </Button>
+                        </div>
+                    </fieldset>
+                )}
+                {(!!r.evidence.length || !active) && <section data-research-evidence="">
+                    <h4>{active ? "已获证据" : "证据与缺口"}</h4>
+                    {r.evidence.map((e) => (
+                        <details key={e.key}>
+                            <summary className="touch-target" data-hit-axis="y">
+                                [{e.key}] {e.title} ·{" "}
+                                {e.anchor
+                                    ? e.anchor.location
+                                    : e.query
+                                      ? "搜索摘要"
+                                      : "网页"}
+                            </summary>
+                            <p>{e.text}</p>
+                            {e.anchor ? (
+                                <Button onClick={() => setAnchor(e.anchor)}>
+                                    查看资料原文
+                                </Button>
+                            ) : (
+                                <a className="touch-target" data-hit-axis="y" href={e.url} rel="noreferrer" target="_blank">
+                                    {e.url}
+                                </a>
                             )}
-                            <p>
-                                至少保留一种来源。继续后仅按以上范围取材，可能重新搜索或核验，不增加预算。
-                                已派发的请求无法撤回。扩大范围需中止后重新研究并授权。
-                            </p>
-                            <div className="research-line">
-                                <Button onClick={() => setEdit(undefined)}>
-                                    放弃修改
-                                </Button>
-                                <Button
-                                    variant="default"
-                                    disabled={!edit.plan.trim() || (!edit.sources.length && !edit.pages.length && !edit.web)}
-                                    onClick={() => control(false, edit)}
-                                >
-                                    确认范围并继续
-                                </Button>
-                            </div>
-                        </>
+                        </details>
+                    ))}
+                    {anchor && (
+                        <SourceViewer
+                            {...anchor}
+                            onClose={() => setAnchor(undefined)}
+                        />
                     )}
-                </fieldset>
-            )}
-            <StopResearch stop={stop} setStop={setStop} onConfirm={() =>
-                act(async () => {
-                    await api("/api/ai/tasks/" + encodeURIComponent(taskId) + "/cancel", { method: "POST" });
-                })
-            } />
-            {r.evidence.map((e) => (
-                <details key={e.key}>
-                    <summary>
-                        [{e.key}] {e.title} ·{" "}
-                        {e.anchor
-                            ? e.anchor.location
-                            : e.query
-                              ? "搜索摘要"
-                              : "网页"}
+                    {!active && <>
+                        <h4>争议</h4>
+                        <p>{r.disputes || "尚未核验，不代表没有分歧。"}</p>
+                        <h4>未覆盖</h4>
+                        <p data-research-gaps="">
+                            {r.gaps.join("\n")}
+                            {!r.finished ? "\n后续步骤未完成" : !r.gaps.length && "范围外资料未检索。"}
+                        </p>
+                    </>}
+                </section>}
+                {!active && reading && (
+                    <section ref={reportRef} tabIndex={-1} data-research-report={taskId} aria-label={partial ? "部分研究报告" : "完整报告"}>
+                        <AssistantMarkdown text={r.report} readOnly />
+                    </section>
+                )}
+                {!active && <details className="research-usage">
+                    <summary className="touch-target" data-hit-axis="y" data-ask-action="research-usage">
+                        用量详情 · {attempts.filter((a) => a.status !== "prepared").length}/{task.budget.maxCalls} 次（含可能派发）
                     </summary>
-                    <p>{e.text}</p>
-                    {e.anchor ? (
-                        <Button onClick={() => setAnchor(e.anchor)}>
-                            查看资料原文
-                        </Button>
-                    ) : (
-                        <a href={e.url} rel="noreferrer" target="_blank">
-                            {e.url}
-                        </a>
-                    )}
-                </details>
-            ))}
-            {anchor && (
-                <SourceViewer
-                    {...anchor}
-                    onClose={() => setAnchor(undefined)}
-                />
-            )}
-            {r.evidence.length > 0 && (
-                <>
-                    <strong>推断</strong>
-                    <p>{r.analysis ?? "尚未完成交叉核验"}</p>
-                    <strong>争议</strong>
-                    <p>{r.disputes ?? "尚未核验"}</p>
-                </>
-            )}
-            {(!!r.gaps.length || (!r.finished && !active)) && (
-                <>
-                    <strong>未覆盖</strong>
-                    <p>
-                        {r.gaps.join("\n")}
-                        {!r.finished && "\n后续步骤未完成"}
-                    </p>
-                </>
-            )}
-            {!active && (
-                <div className="research-line">
-                    {canSend && (
-                        <Button disabled={busy} onClick={() => restart(r)}>
-                            重新研究
+                    <p>时限 {task.budget.maxDurationMs / 60000} 分钟</p>
+                    {attempts.map((a) => (
+                        <p key={a.attemptId}>
+                            {a.receiptConflict ? "回执冲突 · " : a.status === "unknown" ? "结果未知 · " : ""}
+                            {a.providerId === task.providerId ? "模型调用"
+                                : a.modelId === "web-search" ? "联网搜索"
+                                : a.providerId} · {attemptUsage(a)}
+                        </p>
+                    ))}
+                </details>}
+                {!active && canSend && !uncertain && (
+                    <Button disabled={locked} variant="ghost" data-ask-action="research-restart" onClick={() => restart(r)}>
+                        重新研究
+                    </Button>
+                )}
+            </div>
+            {warning}
+            {active && task.status !== "cancel_requested" && (
+                <DialogFooter bordered>
+                    {(!r.paused || canSend) && !edit && (
+                        <Button data-ask-action={r.paused ? "research-resume" : "research-pause"}
+                            disabled={locked || (r.paused && blocked)} onClick={() => control(!r.paused)}>
+                            {r.paused ? "恢复" : "暂停"}
                         </Button>
                     )}
+                    {r.paused && canSend && !edit && <Button disabled={locked} data-ask-action="research-adjust" onClick={() => {
+                        editRevision.current = r.revision;
+                        setEdit({ plan: p.plan, sources: p.sources, pages: p.pages, web: p.web });
+                    }}>调整范围</Button>}
+                    <Button variant="ghost-danger" data-ask-action="research-stop" disabled={locked} onClick={() => setStop(true)}>中止</Button>
+                    <StopResearch stop={stop} setStop={setStop} onConfirm={() =>
+                        act(async () => {
+                            await api("/api/ai/tasks/" + encodeURIComponent(taskId) + "/cancel", { method: "POST" });
+                        })
+                    } />
+                </DialogFooter>
+            )}
+            {!active && (uncertain || r.report || (r.evidence.length > 0 && (r.messageId || canSave))) && (
+                <DialogFooter bordered>
+                    {uncertain && !warning && <Button disabled={locked} data-ask-action="research-refresh" onClick={() => {
+                        setRefreshing(true);
+                        setEpoch((v) => v + 1);
+                    }}>核实状态</Button>}
+                    {!!r.report && <Button data-ask-action="research-report" variant={reading ? "ghost" : "default"}
+                        aria-expanded={reading} onClick={() => setReading(!reading)}>
+                        {reading ? "返回摘要" : partial ? "查看部分报告" : "查看完整报告"}
+                    </Button>}
                     {!!r.evidence.length && (r.messageId || canSave) && (
                         <Button
-                            variant="default"
-                            disabled={busy}
+                            variant={r.report && !reading ? "outline" : "default"}
+                            disabled={locked}
                             data-ask-action="research-save"
                             onClick={() =>
                                 act(async () => {
@@ -1006,20 +1101,16 @@ function Run({
                                                 { method: "POST" },
                                             )
                                         ).messageId;
-                                    if (mounted.current)
+                                    if (mounted.current && !revoked.current)
                                         onOpen(conversation.id, mid);
                                 })
                             }
                         >
-                            {r.messageId
-                                ? "打开报告"
-                                : task.status === "succeeded"
-                                  ? "保存报告到对话"
-                                  : "保存部分报告到对话"}
+                            {busy ? "保存中…" : r.messageId ? "在对话中打开" : partial ? "保存部分报告到对话" : "保存报告到对话"}
                         </Button>
                     )}
-                </div>
+                </DialogFooter>
             )}
-        </div>
+        </>
     );
 }

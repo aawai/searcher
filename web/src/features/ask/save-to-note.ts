@@ -195,7 +195,7 @@ export function formatSaveToNoteError(
             if (error.message.includes("本次提交")) return error.message + "。请先核对已关联的文档。";
             return mode === "create"
                 ? "来源或提交状态已变化，未创建文档。请重新核对。"
-                : "文档或来源已被修改。草稿仍在，请加载新版并比较。";
+                : "文档或来源已被修改，本地编辑已保留。";
         }
         if (error.code === 404) {
             return "文档不存在或已删除，请重选";
@@ -327,7 +327,7 @@ export function useArtifactSave(session: Session | undefined, messageId: string,
         if (session && !session.isCurrent()) throw new ApiError(401, "账户已变更");
         if (!receipt?.receiptId || !receipt.documentId || !Number.isInteger(receipt.version) ||
             (attempt.target.mode !== "create" && receipt.documentId !== attempt.target.documentId))
-            throw new Error("尚未找到上次提交的回执，请稍后核对或用原内容重试。");
+            throw new Error("尚未找到上次提交的回执，请稍后再核对。");
         await forget(attempt);
         return receipt;
     }

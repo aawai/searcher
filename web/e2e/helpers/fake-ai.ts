@@ -14,6 +14,8 @@ export interface FakeAiToolCall {
 }
 
 export interface FakeAiProviderOptions {
+    /** Tenant-specific API root, including the version segment. */
+    apiRoot?: string;
     onChat?: (body: FakeAiChatBody) => void | Promise<void>;
     images?: (request: Request) => Response | Promise<Response>;
     firstWords?: string | ((body: FakeAiChatBody) => string);
@@ -50,6 +52,7 @@ export async function startFakeAiProvider(
     const firstWords = options.firstWords ?? "你好，";
     const lastWords = options.lastWords ?? "世界。";
     const modelId = options.modelId ?? "fake-model";
+    const root = options.apiRoot ?? "/v1";
     const titleReply = options.titleReply ?? "标题";
     const encoder = new TextEncoder();
     let gate = Promise.withResolvers<void>();
@@ -144,7 +147,7 @@ export async function startFakeAiProvider(
     const server = await startHttpServer(
         async (request) => {
             const url = new URL(request.url);
-            if (url.pathname === "/v1/models") {
+            if (url.pathname === root + "/models") {
                 if (options.modelsStatus && options.modelsStatus !== 200) {
                     return new Response("Not Found", { status: options.modelsStatus });
                 }
@@ -163,10 +166,10 @@ export async function startFakeAiProvider(
             }
             if (
                 options.images && request.method === "POST" &&
-                (url.pathname === "/v1/images/generations" || url.pathname === "/v1/images/edits")
+                (url.pathname === root + "/images/generations" || url.pathname === root + "/images/edits")
             ) return options.images(request);
             if (
-                url.pathname !== "/v1/chat/completions" ||
+                url.pathname !== root + "/chat/completions" ||
                 request.method !== "POST"
             ) return new Response("not found", { status: 404 });
 

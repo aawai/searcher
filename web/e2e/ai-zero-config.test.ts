@@ -121,14 +121,13 @@ test("V01/V03/V04/V16: 空会话就地快速连接、推荐默认、手动兜底
                 await dialog(manualPage).locator("#ai-api-key").fill("sk-private-manual");
                 await dialog(manualPage).locator('button[type="submit"]').click();
                 // Real 404 from /models surfaces error banner with inline manual fallback button.
-                await dialog(manualPage).locator('[role="alert"]').waitFor({ state: "visible" });
-                // e2e-copy-ok: inline manual fallback button in quick-connect error banner
-                await dialog(manualPage).locator('[role="alert"] button').filter({ hasText: "填写模型 ID" }).click();
+                const manual = dialog(manualPage).locator('[role="alert"] [data-ai-action="manual-models"]');
+                await manual.waitFor({ state: "visible" });
+                expect(await dialog(manualPage).locator('[role="alert"][data-ai-risk="http"]').isVisible()).toBe(true);
+                await manual.click();
                 await dialog(manualPage).locator("#ai-manual-ids").fill("my-private-v1");
-                // e2e-copy-ok: explicit a11y label for chat purpose checkbox of dynamic manual model ID
-                await dialog(manualPage).locator('[aria-label="my-private-v1 对话"]').click();
-                // e2e-copy-ok: submit button in ProviderModelReview manual mode
-                await dialog(manualPage).locator("button").filter({ hasText: "添加并应用" }).click();
+                await dialog(manualPage).locator('section[aria-label="my-private-v1"] [data-model-choice="chat"]').click();
+                await dialog(manualPage).locator('[data-ai-action="apply-models"]').click();
                 await dialog(manualPage).waitFor({ state: "hidden" });
                 await expect.poll(() => readsAfterSave).toBeGreaterThan(0);
                 const beforeRetry = submissions;

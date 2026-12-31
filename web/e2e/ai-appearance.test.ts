@@ -150,7 +150,7 @@ test.each(cases)("四种风格的浅深色、触控窄窗、减少动效与 Esca
             await dialog(page).waitFor({ state: "hidden" });
             await action(page, "model").click();
             await action(page, "manage-models").click();
-            await page.locator(".ask-model-settings .ai-model-row").first().waitFor();
+            await page.locator("[data-ai-model]").first().waitFor();
             await shot(page, label + "-models");
             await page.keyboard.press("Escape");
             await dialog(page).waitFor({ state: "hidden" });

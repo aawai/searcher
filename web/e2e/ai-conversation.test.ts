@@ -8,6 +8,8 @@ import { startHttpServer } from "../../src/internal/fs/runtime.ts";
 import type { ContextPreview } from "../../src/shared/ai/context.ts";
 import type { SourceSelection } from "../../src/shared/ai/sources.ts";
 import { saveBackground } from "../../src/features/ai/context-references.ts";
+import { redact } from "../../src/features/ai/task-state.ts";
+import { configureResearch, modelRow, providerFooter, setting, visibleAction } from "./helpers/ai-panels.ts";
 import { interactionRecord } from "./helpers/ai-image-interactions.ts";
 import { settlePresentation } from "./helpers/browser.ts";
 import type { Page, Request } from "playwright";
@@ -310,14 +312,41 @@ test("跨端 A→B→A：重连恢复进行中回答，旧客户端的失败续�
             });
             await action(page, "recover-question").click();
             await expect.poll(() => input(page).inputValue()).toBe("draft before offline\nqueued-question");
-            await page.locator('[data-ask-notice="recovered"]').waitFor();
+            const recovered = page.locator('[data-ask-notice="recovered"]');
+            await recovered.waitFor();
             await action(page, "retry-history").waitFor();
             await shot(page, "recovered-with-history-offline");
+            await page.context().setOffline(true);
+            await page.locator('[data-ask-notice="recovered"][data-offline=true]').waitFor();
+            expect(await recovered.getByRole("status").count()).toBe(1);
+            expect(await page.locator('[data-ask-notice="send"]').count()).toBe(0);
+            await shot(page, "recovered-offline");
+            const offline = await recovered.innerText();
+            await page.context().setOffline(false);
+            await expect.poll(() => recovered.getAttribute("data-offline")).toBeNull();
+            expect(await recovered.innerText()).not.toBe(offline);
             await page.unroute("**/api/ai/conversations");
             await action(page, "retry-history").click();
             await action(page, "retry-history").waitFor({ state: "detached" });
             expect(await page.locator('[data-ask-notice="read"],[data-ask-notice="send"]').count()).toBe(0);
             await shot(page, "recovered-draft");
+            const restored = await input(page).inputValue();
+            const clearDraft = async () => {
+                await action(page, "settings").click();
+                await action(page, "clear-draft").click();
+                await action(page, "undo-clear-draft").waitFor();
+                expect(await input(page).inputValue()).toBe("");
+            };
+            await clearDraft();
+            expect(await recovered.count()).toBe(0);
+            await action(page, "undo-clear-draft").press("Enter");
+            await expect.poll(() => input(page).inputValue()).toBe(restored);
+            await clearDraft();
+            await input(page).fill("fresh after clear");
+            await action(page, "undo-clear-draft").waitFor({ state: "detached" });
+            expect(await input(page).inputValue()).toBe("fresh after clear");
+            await interactionRecord("A-offline", { offline, restored, nextDraft: await input(page).inputValue(),
+                streams: fake.chatBodies.filter(b => b.stream).length });
             expect(fake.chatBodies.filter((b) => b.stream)).toHaveLength(1);
             await send(page, "explicit continuation");
             await page
@@ -359,13 +388,11 @@ test("新账户在窄窗核对代理目录：逐项采纳、保存重开，未�
         const { page } = await harness.newPage({ storageState: await harness.sessionOf(owner),
             viewport: { width: 320, height: 844 }, hasTouch: true, reducedMotion: "reduce" });
         const base = "http://127.0.0.1:" + server.port + identitySample.path;
-        const providerAction = (name: string) => page.locator('[data-ai-action="' + name + '"]');
+        const providerAction = (name: string) => setting(page, name);
         const choice = (id: string, field: string) => page.locator(
             'section[aria-label="' + id + '"] [data-model-choice="' + field + '"]',
         );
-        const row = (id: string) => page.locator(".ai-model-row").filter({
-            has: page.getByText(id, { exact: true }),
-        });
+        const row = (id: string) => modelRow(page, id);
         const preferences = () => apiRequest<{ aiGenerationDefaults?: { tools?: unknown } }>(page, "/api/preferences");
         await page.goto(harness.origin + "/settings/ai");
         const defaults = (await preferences()).aiGenerationDefaults?.tools;
@@ -379,44 +406,58 @@ test("新账户在窄窗核对代理目录：逐项采纳、保存重开，未�
         expect(await key.inputValue()).toBe("");
         await key.fill("sk-synthetic-fixture");
         expect(await page.locator("#ai-api-key-hint").textContent()).toContain(base);
-        await page.locator(".ai-provider-form details > summary").click();
+        await dialog(page).locator("details > summary").click();
         expect(await page.locator("#ai-discovery-mode").count()).toBe(0);
         const protocol = page.locator("#ai-provider-protocol");
         for (const size of [{ width: 640, height: 375 }, { width: 320, height: 844 }]) {
             await page.setViewportSize(size);
             await protocol.scrollIntoViewIfNeeded();
-            for (const control of [protocol, page.locator('.ai-provider-form button[type="submit"]')]) {
-                expect(await control.evaluate((el) => {
-                    const box = el.getBoundingClientRect();
-                    return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
-                })).toBe(true);
-            }
+            await visibleAction(protocol);
+            await providerFooter(page, "fetch-models");
             await shot(page, "provider-advanced-" + size.width);
         }
         expect(calls).toEqual([]);
-        await page.locator('.ai-provider-form button[type="submit"]').click();
+        await providerAction("fetch-models").tap();
         await choice(chat, "suggestions").waitFor();
         const directory = { path: identitySample.path + "/models", method: "GET", keySent: true };
         expect(calls).toEqual([directory]);
         expect(await choice(chat, "suggestions").getAttribute("aria-checked")).toBe("false");
         expect(await choice(draw, "imageGeneration").getAttribute("aria-checked")).toBe("false");
         expect(await choice(draw, "imageEditing").getAttribute("aria-checked")).toBe("false");
+        await providerFooter(page, "apply-models");
         await shot(page, "provider-review-320");
-        await choice(chat, "suggestions").click();
-        await choice(draw, "imageGeneration").click();
+        await choice(chat, "suggestions").tap();
+        expect(await choice(chat, "suggestions").getAttribute("aria-checked")).toBe("true");
+        await choice(draw, "imageGeneration").tap();
+        expect(await choice(draw, "imageGeneration").getAttribute("aria-checked")).toBe("true");
         expect(await choice(unknown, "imageGeneration").getAttribute("aria-checked")).toBe("false");
         await providerAction("apply-models").click();
         await row(chat).waitFor();
         await page.reload();
         await page.setViewportSize({ width: 640, height: 375 });
         const config = async (id: string, expected: Record<string, boolean>) => {
-            await row(id).locator(".ai-model-config-btn").click();
+            await row(id).locator('[data-ai-action="configure-model"]').click();
+            const advanced = providerAction("advanced-capabilities");
+            const save = providerAction("save-capabilities");
+            await visibleAction(save);
+            expect(await dialog(page).locator("[data-model-identity]").innerText()).toContain(id);
+            expect(await advanced.evaluate(el => el.parentElement?.hasAttribute("open"))).toBe(false);
+            await advanced.press("Enter");
             for (const [name, enabled] of Object.entries(expected)) {
                 expect(await page.locator("#manual-" + name).getAttribute("aria-checked")).toBe(String(enabled));
             }
             if (id === chat) {
                 expect(await page.locator("#ai-native-web-search-mode").textContent()).toContain("Responses");
+                await page.locator("#ai-native-web-search-mode").scrollIntoViewIfNeeded();
+                await visibleAction(page.locator("#ai-native-web-search-mode"));
+                await visibleAction(save);
                 await shot(page, "provider-astra-short");
+                const end = dialog(page).locator("details > summary").last();
+                await end.focus();
+                await end.press("End");
+                await visibleAction(end);
+                await visibleAction(save);
+                await shot(page, "provider-last-capability");
             }
             await page.keyboard.press("Escape");
             await page.locator("#ai-model-alias").waitFor({ state: "hidden" });
@@ -434,21 +475,23 @@ test("新账户在窄窗核对代理目录：逐项采纳、保存重开，未�
         await harness.app.store.nativeTransaction(db => db.prepare(
             "UPDATE ai_models SET supports_streaming=0, metadata_json=json_set(metadata_json, '$.fields.streaming', json(?)) WHERE model_id=?",
         ).run(JSON.stringify({ value: false, source: "legacy", updatedAt: 0, version: "legacy" }), chat));
-        await page.locator(".ai-provider-menu-btn").click();
+        await providerAction("provider-menu").click();
         await providerAction("check-models").click();
         await providerAction("fetch-models").click();
         await choice(draw, "imageGeneration").waitFor();
         // e2e-copy-ok: unresolved streaming denial must remain visible without expanding the diff.
-        const conflict = page.getByRole("status").filter({ hasText: "流式声明冲突" });
+        const conflict = page.locator('[data-ai-risk="declaration"]').filter({ hasText: "流式声明冲突" });
         await page.setViewportSize({ width: 360, height: 844 });
         await conflict.scrollIntoViewIfNeeded();
         expect(await conflict.evaluate(el => {
             const box = el.getBoundingClientRect();
             return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
         })).toBe(true);
+        await providerFooter(page, "apply-models");
+        expect(await providerAction("apply-models").isDisabled()).toBe(true);
         await shot(page, "provider-streaming-conflict");
         await page.keyboard.press("Escape");
-        await page.locator(".ai-provider-dialog").waitFor({ state: "hidden" });
+        await page.locator("[data-provider-stage]").waitFor({ state: "hidden" });
         expect(calls).toEqual([directory, directory]);
         expect(applications).toEqual([]);
         await config(draw, { supportsImageGeneration: true, supportsImageEditing: false });
@@ -515,7 +558,7 @@ test("原位命令、引用、设置与工具隔离不派发请求，旧对话�
         await action(page, "model").click();
         await action(page, "manage-models").click();
         await page.locator(".ask-model-settings .ai-settings-root").waitFor();
-        const modelFits = () => page.locator(".ask-model-settings .ai-model-row").first().evaluate((row) => {
+        const modelFits = () => page.locator("[data-ai-model]").first().evaluate((row) => {
             const bounds = row.getBoundingClientRect();
             const identity = row.querySelector(".ai-model-identity")!.getBoundingClientRect();
             return identity.width > 100 && Array.from(row.querySelectorAll("button")).every((button) => {
@@ -525,6 +568,9 @@ test("原位命令、引用、设置与工具隔离不派发请求，旧对话�
         });
         await expect.poll(modelFits).toBe(true);
         await shot(page, "320-manage");
+        await page.setViewportSize({ width: 375, height: 744 });
+        await expect.poll(modelFits).toBe(true);
+        await shot(page, "375-manage");
         await page.setViewportSize({ width: 640, height: 375 });
         await page.locator(".ask-model-settings .ai-settings-root").waitFor();
         await expect.poll(modelFits).toBe(true);
@@ -592,7 +638,7 @@ test("原位命令、引用、设置与工具隔离不派发请求，旧对话�
         expect(await chip.textContent()).toContain("note-803.txt");
         await action(page, "model").click();
         await action(page, "manage-models").click();
-        const enabled = page.locator(".ask-model-settings .ai-model-row").getByRole("switch");
+        const enabled = page.locator("[data-ai-model]").getByRole("switch");
         for (const state of [false, true]) {
             const updated = page.waitForResponse((response) =>
                 new URL(response.url()).pathname === "/api/ai/capabilities" && response.ok(),
@@ -703,7 +749,7 @@ test("撤销新建与另一个窗口的可编辑访问互斥", async () => {
     await action(page, "save-document").click();
     const saved = page.waitForResponse((res) => res.request().method() === "POST" &&
         new URL(res.url()).pathname === "/api/ai/artifacts");
-    await dialog(page).locator('button[type="submit"]').click();
+    await action(page, "submit-document").click();
     await action(page, "undo-document").waitFor();
     const id: string = (await (await saved).json()).data.documentId;
     const path = "/api/documents/" + id;
@@ -804,13 +850,13 @@ test("工作台只发送 CRLF 原文选区，回答可写回同一来源并撤�
         await page.locator("[data-answer-id]").filter({ hasText: reply }).first().hover();
         await action(page, "save-answer").click();
         await action(page, "save-document").click();
-        await dialog(page).locator("textarea.artifact-body").fill(edited);
+        await dialog(page).locator("textarea[data-ask-document-body]").fill(edited);
         await action(page, "preview-document").click();
         await dialog(page).locator(".artifact-preview").filter({ hasText: edited }).waitFor();
         await action(page, "append-document").click();
         await dialog(page).getByRole("radio").filter({ hasText: target.displayTitle }).click();
-        await dialog(page).locator(".artifact-diff ins").filter({ hasText: edited }).waitFor();
-        await dialog(page).locator('button[type="submit"]').click();
+        await dialog(page).locator("[data-ask-document-diff] ins").filter({ hasText: edited }).waitFor();
+        await action(page, "submit-document").click();
         await action(page, "undo-document").waitFor();
         const saved = await current();
         expect(saved.version).toBe(target.version + 1);
@@ -841,7 +887,7 @@ test("两个浏览器同时审阅：文档冲突不覆盖，重核对后只追�
     const base = "Line 1";
     const local = "entry-local-728";
     const remote = "entry-peer-914";
-    const accept = (tab: Page) => dialog(tab).locator('button[type="submit"]');
+    const accept = (tab: Page) => action(tab, "submit-document");
     await Promise.all([page.goto(path), peer.page.goto(path)]);
     const target = await apiRequest<DocumentDto>(
         page,
@@ -857,7 +903,7 @@ test("两个浏览器同时审阅：文档冲突不覆盖，重核对后只追�
             .hover();
         await action(tab, "save-answer").click();
         await action(tab, "save-document").click();
-        await dialog(tab).locator("textarea.artifact-body").fill(draft);
+        await dialog(tab).locator("textarea[data-ask-document-body]").fill(draft);
         await action(tab, "preview-document").click();
         await dialog(tab)
             .locator(".artifact-preview")
@@ -866,7 +912,7 @@ test("两个浏览器同时审阅：文档冲突不覆盖，重核对后只追�
         await action(tab, "append-document").click();
         await dialog(tab).getByRole("radio").filter({ hasText: title }).click();
         await dialog(tab)
-            .locator(".artifact-diff ins")
+            .locator("[data-ask-document-diff] ins")
             .filter({ hasText: draft })
             .waitFor();
     };
@@ -881,8 +927,10 @@ test("两个浏览器同时审阅：文档冲突不覆盖，重核对后只追�
             await accept(peer.page).click();
             await action(peer.page, "undo-document").waitFor();
             await accept(page).click();
-            await action(page, "refresh-document").waitFor();
-            expect(await accept(page).isEnabled()).toBe(false);
+            const conflict = dialog(page).locator('[data-ask-document-conflict="' + target.id + '"]');
+            await conflict.getByRole("alert").waitFor();
+            await visibleAction(conflict.locator('[data-ask-action="refresh-document"]'));
+            expect(await accept(page).count()).toBe(0);
             expect((await current()).body).toContain(remote);
             expect((await current()).body).not.toContain(local);
             await shot(page, "document-conflict");
@@ -893,9 +941,13 @@ test("两个浏览器同时审阅：文档冲突不覆盖，重核对后只追�
         async () => {
             const before = await current();
             await action(page, "refresh-document").click();
-            const diff = dialog(page).locator(".artifact-diff");
+            const diff = dialog(page).locator('[data-ask-document-diff="' + target.id + '"]');
             await diff.filter({ hasText: remote }).waitFor();
             expect(await diff.textContent()).toContain(local);
+            expect(await diff.getAttribute("data-ask-document-version")).toBe(String(before.version));
+            expect(await current()).toEqual(before);
+            await visibleAction(accept(page));
+            await shot(page, "document-updated-diff");
             const response = page.waitForResponse(
                 (res) =>
                     res.request().method() === "POST" &&
@@ -1434,8 +1486,11 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
     const claim = "arrival confirmed";
     const material = "Train A77 arrives at 09:30.";
     const gate = Promise.withResolvers<void>();
+    const researchModel = "gpt-4o";
+    await using chat = await startFakeAiProvider(fixture);
     await using fake = await startFakeAiProvider({
-        ...fixture,
+        modelId: researchModel,
+        apiRoot: identitySample.path,
         onChat: () => gate.promise,
         titleReply: JSON.stringify({
             analysis: [{ text: claim, refs: ["S1"] }],
@@ -1444,12 +1499,24 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
         }),
     });
     await using harness = await openE2eHarness();
-    const { user, options } = await setup(
-        harness,
-        fake.origin,
-        "ai_research_choice",
-    );
-    const { page } = await harness.newPage(options);
+    const { user, options } = await setup(harness, chat.origin, "ai_research_choice");
+    // Make the current branch tall enough to scroll away from the newest message.
+    await harness.app.store.nativeTransaction(db => db.prepare("UPDATE ai_messages SET content=? WHERE id=?")
+        .run(readSample.long, user.assistantMessageId));
+    const { page } = await harness.newPage({ ...options, viewport: { width: 640, height: 375 } });
+    const configured = await configureResearch(page, harness.origin, fake.origin + identitySample.path, researchModel);
+    expect(fake.chatBodies).toEqual([]);
+    await page.setViewportSize(viewport);
+    let researchId = "";
+    const controls: { paused: boolean; revision: number; scope?: unknown }[] = [];
+    const dispatches: { payload: { modelPk: string; sources: SourceSelection[]; web: boolean; pages: string[] } }[] = [];
+    const steps: { pause?: unknown; stop?: unknown; report?: unknown; open?: unknown } = {};
+    page.on("request", (req) => {
+        const path = new URL(req.url()).pathname;
+        if (req.method() !== "POST") return;
+        if (path.startsWith("/api/ai/research/") && path.endsWith("/control")) controls.push(req.postDataJSON());
+        if (path === "/api/ai/tasks" && req.postDataJSON().kind === "research") dispatches.push(req.postDataJSON());
+    });
     const space = await new AiSpaceService(harness.app.store).create(user.id, {
         name: "Timetable",
     });
@@ -1483,6 +1550,9 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
         async () => {
             await action(page, "settings").click();
             await action(page, "research").click();
+            const model = page.locator('[data-ask-field="research-model"]');
+            await model.click();
+            await page.getByRole("option").filter({ hasText: identitySample.provider }).click();
             await plan.fill("Train");
             await page
                 .locator('[data-ask-source="' + version + '"]')
@@ -1504,23 +1574,58 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
                     request.postDataJSON().closed) closures.push(request.url());
             });
             try {
+                const created = page.waitForResponse(r => r.request().method() === "POST" &&
+                    new URL(r.url()).pathname === "/api/ai/tasks" && r.request().postDataJSON().kind === "research");
                 await action(page, "research-submit").click();
+                researchId = (await (await created).json()).data.taskId;
+                expect(researchId).toBeTruthy();
                 await expect.poll(() => fake.chatBodies.length).toBe(1);
+                expect(dispatches).toHaveLength(1);
+                expect(dispatches[0].payload).toMatchObject({ modelPk: configured.modelPk,
+                    sources: [{ versionId: version }], web: false, pages: [] });
                 await page.keyboard.press("Escape");
                 await dialog(page).waitFor({ state: "hidden" });
-                await page.locator(".research-progress").waitFor();
-                await action(page, "stop").click();
+                const progress = page.locator('[data-research-progress="' + researchId + '"]');
+                const control = (name: string) => progress.locator('[data-ask-action="research-' + name + '"]');
+                await control("pause").waitFor();
+                const root = page.locator('[data-ask-region="messages"]');
+                await expect.poll(() => root.evaluate(el => el.scrollTop)).toBeGreaterThan(100);
+                await root.hover();
+                await page.mouse.wheel(0, -8000);
+                await expect.poll(() => root.evaluate(el => el.scrollTop)).toBeLessThan(50);
+                steps.pause = await visibleAction(control("pause"));
+                steps.stop = await visibleAction(control("stop"));
+                expect(await action(page, "stop").count()).toBe(0);
+                await shot(page, "research-scrolled");
+                await control("pause").click();
+                await control("resume").waitFor();
+                const progressState = () => apiRequest<{ revision: number; evidenceCount: number; paused: boolean }>(
+                    page, "/api/ai/research/" + researchId + "?view=progress");
+                const paused = await progressState();
+                expect(paused).toMatchObject({ paused: true, evidenceCount: 1 });
+                await shot(page, "research-paused");
+                await control("resume").press("Enter");
+                await control("pause").waitFor();
+                expect(await progressState()).toMatchObject({ paused: false, revision: paused.revision + 1, evidenceCount: 1 });
+                expect(controls).toEqual([{ paused: true, revision: paused.revision - 1 }, { paused: false, revision: paused.revision }]);
+                await control("stop").click();
                 const confirmStop = page.getByRole("alertdialog");
                 await confirmStop.locator('[data-slot="alert-dialog-cancel"]').click();
                 await confirmStop.waitFor({ state: "hidden" });
-                await action(page, "stop").waitFor();
+                await control("stop").waitFor();
                 await action(page, "new").filter({ visible: true }).first().click();
                 await page.waitForURL(harness.origin + "/ask");
+                await progress.waitFor({ state: "hidden" });
                 await page.locator('[data-ask-conversation="' + user.conversationId + '"]').click();
-                await page.locator(".research-progress").waitFor();
+                await page.waitForURL(path);
+                await control("pause").waitFor();
                 expect(closures).toEqual([]);
-                await page.locator(".research-progress").getByRole("button").first().click();
+                expect(await progressState()).toMatchObject({ paused: false, evidenceCount: 1 });
+                await shot(page, "research-returned");
+                await visibleAction(control("details"));
+                await control("details").click();
                 await dialog(page).waitFor();
+                await dialog(page).locator('[data-research-status="running"]').waitFor();
             } finally {
                 gate.resolve();
             }
@@ -1530,10 +1635,25 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
             const sent = JSON.stringify(fake.chatBodies[0].messages);
             expect(sent).toContain(material);
             expect(sent).not.toContain("PRIVATE-X42");
-            const usage = await page.locator(".research-usage").innerText();
-            expect(usage).toContain("Mock Stable Provider");
+            const usage = await dialog(page).locator("[data-research-scope]").innerText();
+            expect(usage).toContain(identitySample.provider);
             expect(usage).not.toContain(user.providerId);
+            expect(await dialog(page).locator("[data-research-summary]").innerText()).toContain(claim);
+            expect(await dialog(page).locator("[data-research-gaps]").innerText()).toBeTruthy();
+            expect(await action(page, "research-usage").evaluate(el => el.parentElement?.hasAttribute("open"))).toBe(false);
+            steps.report = await visibleAction(action(page, "research-report"));
             await shot(page, "research-receipt");
+            await dialog(page).locator("[data-research-evidence] summary").first().click();
+            expect(await dialog(page).locator("[data-research-evidence]").innerText()).toContain(material);
+            await action(page, "research-report").click();
+            const report = dialog(page).locator('[data-research-report="' + researchId + '"]');
+            await report.waitFor();
+            expect(await report.innerText()).toContain(claim);
+            await action(page, "research-usage").click();
+            await action(page, "research-restart").scrollIntoViewIfNeeded();
+            await visibleAction(action(page, "research-restart"));
+            await shot(page, "research-report");
+            steps.open = await visibleAction(action(page, "research-save"));
         },
     );
     await runE2eStep(
@@ -1555,7 +1675,7 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
             expect(message_id).toBe(id);
             expect(content).toContain(claim);
             const open = action(page, "research-save");
-            expect(await open.innerText()).toBe("打开报告");
+            expect(task_id).toBe(researchId);
             await open.click();
             const card = page.locator('[data-ask-report="' + task_id + '"]');
             const body = card.locator('[data-answer-id="' + id + '"]').getByText(claim, { exact: false });
@@ -1570,7 +1690,21 @@ test("本地资料研究只用选定版本，切走不关闭会话，报告自�
             await page.reload();
             await expand();
             expect(await reports()).toEqual(saved);
+            await harness.app.store.nativeTransaction(db => redact(db, researchId));
+            await page.reload();
+            await expand();
+            expect((await page.request.get(harness.origin + "/api/ai/research/" + researchId)).status()).toBe(404);
+            await shot(page, "research-retained");
+            await send(page, "Which track? follow-558");
+            await expect.poll(() => chat.chatBodies.filter(b => b.stream).length).toBe(1);
+            const follow = JSON.stringify(chat.chatBodies.find(b => b.stream)!.messages);
+            expect(follow).toContain("follow-558");
+            expect(follow).not.toContain(claim);
+            expect(follow).not.toContain(material);
             expect(fake.chatBodies).toHaveLength(1);
+            await interactionRecord("D-research", { configured, researchId, controls, steps,
+                modelPk: dispatches[0].payload.modelPk, sources: dispatches[0].payload.sources,
+                researchCalls: fake.chatBodies.length, reportMessage: message_id, afterRedaction: await body.innerText() });
         },
     );
 });
