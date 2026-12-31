@@ -65,6 +65,8 @@ export const suites = {
         "shortcuts-documents-ask",
         "ask-accessibility-retry",
         "ai-conversation",
+        "ai-images",
+        "ai-appearance",
         "ai-zero-config",
         "settings-shortcuts",
         "shortcuts-search",
@@ -72,24 +74,45 @@ export const suites = {
     ],
 } as const;
 
-const documentsShardA = new Set<string>([
-    "documents-tree",
-    "documents-library",
-    "document-vertical-layout",
-    "documents-attachments",
-    "documents-live-editing",
-    "documents-find",
-    "documents-drafts",
-    "documents-links",
-    "document-import",
-]);
+// Keep lock and lifecycle together so each gets a worker from the start.
+const documentShard: Record<typeof suites.documents[number], "a" | "b" | "c"> = {
+    "documents-tree": "a",
+    "document-vertical-layout": "c",
+    "documents-tree-dnd": "c",
+    "documents-library": "c",
+    "documents-editor-lifecycle": "b",
+    "document-vertical-print": "c",
+    "documents-focus": "c",
+    "documents-attachments": "a",
+    "documents-live-editing": "a",
+    "documents-lock": "b",
+    "documents-drafts": "c",
+    "documents-links": "a",
+    "documents-find": "a",
+    "documents-reading": "c",
+    "documents-readonly": "c",
+    "document-search": "b",
+    "document-import": "a",
+};
 
 // Execution partitions, not new affected business domains.
 export const documentPartitions = {
-    "documents-a": suites.documents.filter((name) => documentsShardA.has(name)),
-    "documents-b": suites.documents.filter((name) =>
-        !documentsShardA.has(name)
-    ),
+    "documents-a": suites.documents.filter((name) => documentShard[name] === "a"),
+    "documents-b": suites.documents.filter((name) => documentShard[name] === "b"),
+    "documents-c": suites.documents.filter((name) => documentShard[name] === "c"),
+} as const;
+
+const supplementalShardA = [
+    "ai-conversation",
+    "omnibox-unified",
+    "ai-images",
+    "ask-accessibility-retry",
+    "settings-shortcuts",
+    "markdown-editor-loading",
+];
+const supplementalPartitions = {
+    "supplemental-a": suites.supplemental.filter((name) => supplementalShardA.includes(name)),
+    "supplemental-b": suites.supplemental.filter((name) => !supplementalShardA.includes(name)),
 } as const;
 
 // Keep the long dock and window geometry files on different runners.
@@ -109,21 +132,21 @@ export const workspacePartitions = {
     visual: suites.workspace.filter((name) => visualFiles.includes(name)),
 } as const;
 
-const partitions: Record<string, readonly string[]> = {
+const partitions = {
     ...documentPartitions,
     ...workspacePartitions,
+    ...supplementalPartitions,
 };
 
 export type Suite =
     | keyof typeof suites
-    | keyof typeof documentPartitions
-    | keyof typeof workspacePartitions
+    | keyof typeof partitions
     | "full"
     | "functional"
     | "apps"
     | "layout";
 
-export function isPartition(name: string): boolean {
+export function isPartition(name: string): name is keyof typeof partitions {
     return Object.hasOwn(partitions, name);
 }
 
@@ -145,7 +168,7 @@ export function suiteFiles(suite: Suite): string[] {
     } else if (isPartition(suite)) {
         names = partitions[suite];
     } else {
-        names = suites[suite as keyof typeof suites];
+        names = suites[suite];
     }
     return names.map((name) => `web/e2e/${name}.test.ts`);
 }
@@ -360,6 +383,10 @@ export function expandExecutionShards(selected: readonly Suite[]): Suite[] {
         } else if (suite === "documents") {
             push("documents-a");
             push("documents-b");
+            push("documents-c");
+        } else if (suite === "supplemental") {
+            push("supplemental-a");
+            push("supplemental-b");
         } else {
             push(suite);
         }

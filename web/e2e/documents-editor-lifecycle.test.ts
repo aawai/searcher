@@ -3,10 +3,9 @@ import { test } from "vitest";
 import {
     assert,
     assertEquals,
-    assertRejects,
     assertStringIncludes,
 } from "@std/assert";
-import { errors, type Locator, type Page, type Route } from "playwright";
+import type { Locator, Page, Request, Route } from "playwright";
 import type {
     CreateDocumentInput,
     DocumentDto,
@@ -39,16 +38,23 @@ function fulfill500(route: Route, message: string) {
     });
 }
 
+// Drive the full 1500ms debounce plus headroom, including any intervening
+// frames/timers. Network, IndexedDB and SSE still complete on their own.
+const advanceAutosave = (page: Page) => page.clock.runFor(2_000);
+
 test("B05 browsing preserves original Markdown; adopted versions isolate undo", async () => {
     await using harness = await openE2eHarness({ domOnly: true });
     const body = "## 阅读标题\n\n第一行  \n第二行\n\n\n末段";
     await using session = await openDocumentPage(
         harness,
         "editor_baseline_tester",
-        async ({ note }) => [
-            await note({ title: "无末尾换行", body }),
-            await note({ title: "有末尾换行", body: body + "\n" }),
-        ],
+        async ({ note }, context) => {
+            await context.clock.install();
+            return [
+                await note({ title: "无末尾换行", body }),
+                await note({ title: "有末尾换行", body: body + "\n" }),
+            ];
+        },
     );
     const { page, fixture: [a, b] } = session;
     const writes: string[] = [];
@@ -73,7 +79,7 @@ test("B05 browsing preserves original Markdown; adopted versions isolate undo", 
         assert(result.ok());
     };
     await runE2eStep("Cold open, pooled switches, outline and all modes", async () => {
-        for (const doc of [a, b, a, b]) {
+        for (const [index, doc] of [a, b, a, b].entries()) {
             await panel.locator('[data-document-id="' + doc.id + '"] h4 button').click();
             await page.waitForFunction((title) =>
                 document.querySelector<HTMLInputElement>('[data-notes-field="title"]')?.value === title,
@@ -85,16 +91,18 @@ test("B05 browsing preserves original Markdown; adopted versions isolate undo", 
             const toggle = page.getByRole("button", { name: "大纲", exact: true });
             if (await toggle.getAttribute("aria-pressed") !== "true") await toggle.click();
             await page.locator(".document-outline-item-btn").first().click();
-            await switchDocumentMode(page, "page");
-            await live.locator("h2").click();
+            // Exercise pagination for both endings, then check the direct
+            // rich-to-source path on each revisit.
+            if (index < 2) {
+                await switchDocumentMode(page, "page");
+                await live.locator("h2").click();
+            }
             await switchDocumentMode(page, "source");
             assertEquals(await source.inputValue(), doc.body);
             await switchDocumentMode(page, "continuous");
             await live.locator("h2").waitFor();
         }
-        // Observe beyond the 1500ms autosave debounce, not just a render tick.
-        await page.waitForTimeout(1800);
-        assertEquals(writes, []);
+        await advanceAutosave(page);
         const drafts = await page.evaluate(() => {
             const { promise, resolve, reject } = Promise.withResolvers<string[]>();
             const db = indexedDB.open("searcher-client");
@@ -116,6 +124,7 @@ test("B05 browsing preserves original Markdown; adopted versions isolate undo", 
             assertEquals(current.updatedAt, doc.updatedAt);
             assertEquals(current.version, doc.version);
         }
+        assertEquals(writes, []);
     });
     await runE2eStep("Block menu returns keyboard focus and undo restores original bytes", async () => {
         const heading = live.locator("h2");
@@ -127,6 +136,7 @@ test("B05 browsing preserves original Markdown; adopted versions isolate undo", 
         assertEquals(await live.locator("p + h2").count(), 1);
         await page.keyboard.press("Control+z");
         assertEquals(await live.locator("p + h2").count(), 0);
+        await advanceAutosave(page);
         await saved.waitFor();
     });
     await runE2eStep("Pasting into the rich editor creates a single undoable edit", async () => {
@@ -143,6 +153,7 @@ test("B05 browsing preserves original Markdown; adopted versions isolate undo", 
         assertStringIncludes(await live.innerText(), "粘贴正文");
         await live.press("Control+z");
         assert(!(await live.innerText()).includes("粘贴正文"));
+        await advanceAutosave(page);
         await saved.waitFor();
     });
     await runE2eStep("Remote change resets rich and source undo and redo", async () => {
@@ -151,22 +162,24 @@ test("B05 browsing preserves original Markdown; adopted versions isolate undo", 
             const input = mode === "source" ? source : live;
             const local = "本地输入" + mode;
             await input.fill(local);
+            await advanceAutosave(page);
             await waitForDocument(page, b.id, (doc) => doc.body.includes(local));
             await saved.waitFor();
             const replacement = "远端正文" + mode;
+            const count = writes.length;
             await remote(b.id, replacement);
             await page.waitForFunction((value) => {
                 const ta = document.querySelector<HTMLTextAreaElement>('[data-notes-field="source"]');
                 return (ta?.value ?? document.querySelector(".document-editor-container .ProseMirror")?.textContent) === value;
             }, replacement);
             const before = await read(b.id);
-            const count = writes.length;
-            await input.press("Control+z");
-            await input.press("Control+Shift+z");
-            await page.waitForTimeout(1800);
-            assertEquals(writes.length, count);
-            assertEquals((await read(b.id)).version, before.version);
             const value = () => mode === "source" ? source.inputValue() : live.textContent();
+            await input.press("Control+z");
+            assertEquals(await value(), replacement);
+            await input.press("Control+Shift+z");
+            await advanceAutosave(page);
+            assertEquals((await read(b.id)).version, before.version);
+            assertEquals(writes.length, count);
             assertEquals(await value(), replacement);
             await input.press("Control+End");
             const cdp = await page.context().newCDPSession(page);
@@ -183,10 +196,12 @@ test("B05 browsing preserves original Markdown; adopted versions isolate undo", 
             assertEquals(await value(), replacement + "新");
             await input.press("Control+z");
             assertEquals(await value(), replacement);
+            await advanceAutosave(page);
             await saved.waitFor();
         }
         await source.press("Control+End");
         await source.press("Enter");
+        await advanceAutosave(page);
         await waitForDocument(page, b.id, (doc) => doc.body === "远端正文source\n");
     });
 });
@@ -201,6 +216,7 @@ test("production documents editor lifecycle contracts", async () => {
         harness,
         "documents_editor_lifecycle_tester",
         async ({ notebook }, context) => {
+            await context.clock.install();
             const [res, folder] = await Promise.all([
                 context.request.patch(`${origin}/api/preferences`, {
                     headers: { Origin: origin },
@@ -235,11 +251,11 @@ test("production documents editor lifecycle contracts", async () => {
         scope.getByRole("button", { name, exact: true });
     const menuItem = (name: string) =>
         page.getByRole("menuitem", { name, exact: true });
+    const isDocCreate = (request: Request) =>
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === "/api/documents";
     const waitForDocCreate = () =>
-        page.waitForResponse((res) =>
-            res.request().method() === "POST" &&
-            new URL(res.url()).pathname === "/api/documents" && res.ok()
-        );
+        page.waitForResponse((res) => isDocCreate(res.request()) && res.ok());
     const expectTooltip = async (locator: Locator, expected: string) => {
         await locator.hover();
         await page.getByRole("tooltip", { name: expected }).waitFor();
@@ -331,27 +347,28 @@ test("production documents editor lifecycle contracts", async () => {
     await runE2eStep(
         "New note composition waits for IME commit before creating",
         async () => {
-            await reopenDocuments();
+            await openNoteRows(page);
             await panel.locator(
                 '[data-notes-sidebar] [data-notes-action="create"]',
             ).click();
+            let creates = 0;
+            const trackCreate = (request: Request) => {
+                if (isDocCreate(request)) creates++;
+            };
+            page.on("request", trackCreate);
             await titleBox.dispatchEvent("compositionstart", { data: "" });
             await titleBox.fill("组合输入");
-            await assertRejects(
-                () =>
-                    page.waitForRequest(
-                        (req) =>
-                            req.method() === "POST" &&
-                            new URL(req.url()).pathname === "/api/documents",
-                        { timeout: 2000 },
-                    ),
-                errors.TimeoutError,
-            );
+            await advanceAutosave(page);
+            await saveStatus("dirty").waitFor();
+            assertEquals(creates, 0);
             const created = waitForDocCreate();
             await titleBox.dispatchEvent("compositionend", {
                 data: "组合输入",
             });
+            await advanceAutosave(page);
             const result = (await (await created).json()).data as DocumentDto;
+            page.off("request", trackCreate);
+            assertEquals(creates, 1);
             assertEquals(result.title, "组合输入");
         },
     );
@@ -359,7 +376,7 @@ test("production documents editor lifecycle contracts", async () => {
     await runE2eStep(
         "Failed first creation retains content and guards switching notes",
         async () => {
-            await reopenDocuments();
+            await openNoteRows(page);
             await panel.locator(
                 '[data-notes-sidebar] [data-notes-action="create"]',
             ).click();

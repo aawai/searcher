@@ -1,4 +1,5 @@
 import { runE2eStep } from "./helpers/step.ts";
+import { settlePresentation } from "./helpers/browser.ts";
 import { test } from "vitest";
 import { assert, assertEquals } from "@std/assert";
 import { eq } from "drizzle-orm";
@@ -163,6 +164,8 @@ test("workspace dock contracts", async () => {
             await runE2eStep(
                 "first login displays six system items, no pinned apps, independent from home apps, and informative AI no-model entry",
                 async () => {
+                    const chunk = "**/assets/WorkspaceDockDnd-*.js";
+                    const releaseDnd = Promise.withResolvers<void>();
                     let libraryOnlyId = "";
                     await using s = await openAuthenticatedPage(harness, {
                         username: "dock_fresh_user_1",
@@ -177,6 +180,10 @@ test("workspace dock contracts", async () => {
                                 },
                             );
                             libraryOnlyId = libraryOnly.id;
+                            await context.route(chunk, async (route) => {
+                                await releaseDnd.promise;
+                                await route.continue();
+                            });
                         },
                     });
                     const { page, context } = s;
@@ -214,11 +221,23 @@ test("workspace dock contracts", async () => {
 
                     // Same fresh unconfigured user verifies AI no-model entry reachability.
                     const aiButton = dockItem(page, "ai");
-                    await aiButton.waitFor({ state: "visible" });
-                    await aiButton.click();
+                    // The first click must survive the lazy DnD upgrade mid-press.
+                    await aiButton.hover();
+                    await page.mouse.down();
+                    try {
+                        const loaded = page.waitForResponse(chunk);
+                        releaseDnd.resolve();
+                        await (await loaded).finished();
+                        await settlePresentation(page, dock);
+                    } finally {
+                        await page.mouse.up();
+                    }
                     await page.waitForURL((url) =>
                         url.pathname.startsWith("/ask")
                     );
+                    await aiButton.and(
+                        page.locator('[aria-roledescription="sortable"]'),
+                    ).waitFor();
                     // e2e-copy-ok: localized feedback/confirm dialog contract assertion
                     await page.getByRole("heading", { level: 2, name: "暂无可用对话模型" })
                         .waitFor();

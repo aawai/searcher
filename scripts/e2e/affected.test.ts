@@ -129,11 +129,13 @@ test("affected: explicit changed E2E files select containing suites", () => {
     assertEquals(selectAffected(["web/e2e/new-test.test.ts"]).suites, ["full"]);
 });
 
-test("affected: document partitions still select the complete documents domain", () => {
-    for (const suite of ["documents-a", "documents-b"] as const) {
-        const selection = selectAffected(suiteFiles(suite));
-        assertEquals(selection.suites, ["documents"]);
-        assertEquals(selection.files, suiteFiles("documents"));
+test("affected: changes in any partition select the complete owning domain", () => {
+    for (const domain of ["documents", "supplemental"] as const) {
+        for (const shard of expandExecutionShards([domain])) {
+            const selection = selectAffected(suiteFiles(shard));
+            assertEquals(selection.suites, [domain]);
+            assertEquals(selection.files, suiteFiles(domain));
+        }
     }
 });
 
@@ -200,15 +202,18 @@ test("affected: git intake includes committed, staged, unstaged, renamed, delete
     }
 });
 
-test("expandExecutionShards: expands workspace, documents, full and deduplicates", () => {
+test("expandExecutionShards: expands partitioned domains and deduplicates full", () => {
     assertEquals(expandExecutionShards([]), []);
     assertEquals(expandExecutionShards(["routing"]), ["routing"]);
-    assertEquals(expandExecutionShards(["workspace", "documents", "routing"]), [
+    assertEquals(expandExecutionShards(["workspace", "documents", "supplemental", "routing"]), [
         "workspace-a",
         "workspace-b",
         "visual",
         "documents-a",
         "documents-b",
+        "documents-c",
+        "supplemental-a",
+        "supplemental-b",
         "routing",
     ]);
     const full = expandExecutionShards(["routing", "full"]);
