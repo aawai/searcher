@@ -1256,7 +1256,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                             selected={selectedModelId}
                             onChange={onSelectModel}
                             source={session?.source}
-                            automatic={session?.automatic}
+                            automatic={session && session.automatic && session.choice.value.modelPk === null}
                             disabled={session?.choice.saving}
                             onAutomatic={session && (() => void session.choice.change({ ...session.choice.value, modelPk: null }))}
                             onManage={session?.manageModels}

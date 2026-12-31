@@ -365,7 +365,9 @@ export function useAskSession(options: Options) {
     const choice = options.choice;
     const spacePurpose = purposes.find((key) => scoped?.[key] !== undefined);
     const userPurpose = purposes.find((key) => defaults?.[key] !== undefined);
-    const source = !automatic
+    const source = options.lockedProviderId
+        ? choice.value.modelPk === undefined ? "沿用上次模型" : "自动 · 原服务商"
+        : !automatic
         ? choice.value.modelPk === undefined ? "沿用上次模型" : "固定在此对话"
         : spacePurpose ? "自动 · 空间专项"
           : userPurpose ? "自动 · 个人专项"

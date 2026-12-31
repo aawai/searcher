@@ -492,7 +492,7 @@ test("原位命令、引用、设置与工具隔离不派发请求，旧对话�
         await field.fill("/生图 station-427");
         await commands.waitFor();
         await field.press("Enter");
-        const prompt = page.locator(".image-studio-card textarea");
+        const prompt = page.getByRole("textbox", { name: "图片描述" });
         expect(await prompt.inputValue()).toBe("station-427");
         await action(page, "manage-image-models").click();
         await page.locator(".ask-model-settings .ai-settings-root").waitFor();
@@ -748,7 +748,7 @@ test("四种风格的浅深色、触控窄窗、减少动效与 Escape 焦点回
                     await action(page, "settings").click();
                     if (narrow) await assertTouchSlot(action(page, "image-create"));
                     await action(page, "image-create").click();
-                    await page.locator(".image-studio-card textarea")
+                    await page.getByRole("textbox", { name: "图片描述" })
                         .fill("valley watercolor");
                     expect(
                         await action(page, "image-submit").isDisabled(),
@@ -826,7 +826,7 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
     );
     if (!changed.ok()) throw Error(await changed.text());
     const path = harness.origin + "/ask/" + user.conversationId;
-    const description = page.locator(".image-studio-card textarea");
+    const description = page.getByRole("textbox", { name: "图片描述" });
     const chooseModel = async () => {
         await page.locator('.image-studio-card [data-ask-field="image-model"]').click();
         await page.locator('[role="option"]').filter({ hasText: model }).click();
@@ -1024,7 +1024,7 @@ test("首页普通检索不请求 AI，显式选择图片模板只转交画面�
             await action(page, "template-apply").click();
             await action(page, "apply-workbench").click();
             await page.waitForURL(/\/ask(?:\?|$)/);
-            const text = page.locator(".image-studio-card textarea");
+            const text = page.getByRole("textbox", { name: "图片描述" });
             expect(await text.inputValue()).toBe(edited);
             expect(
                 await page.evaluate(() => JSON.stringify(history.state)),
