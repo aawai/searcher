@@ -29,22 +29,30 @@ export function useSpaces(
     onChange?: (event: AiChange) => void,
 ) {
     const [epoch, setEpoch] = useState(0);
-    const refresh = useCallback(() => setEpoch((value) => value + 1), []);
+    const [catalogEpoch, setCatalogEpoch] = useState(0);
+    const refresh = useCallback(() => {
+        setCatalogEpoch((n) => n + 1);
+        setEpoch((n) => n + 1);
+    }, []);
     useAiEvents(userId, (event) => {
-        if (event.kind !== "task") refresh();
+        // Switching branches updates conversation lists, not space membership
+        // or model defaults. A reset or a policy change still drops both.
+        if (event.kind === "conversation") setEpoch((n) => n + 1);
+        else if (event.kind !== "task") refresh();
         onChange?.(event);
     });
     const { data, error, loading, unavailable } = useSpaceResource<SpaceSummary[]>(
         userId ? "/api/ai/spaces" : null,
-        epoch,
+        catalogEpoch,
         userId ?? "",
+        epoch, // Refresh counts without dropping authorized space metadata.
     );
     return {
-        spaces: data ?? [], error, loading, refresh, epoch, userId,
+        spaces: data ?? [], error, loading, refresh, epoch, catalogEpoch, userId,
         ...(unavailable && { unavailable }),
     };
 }
-export type SpaceState = ReturnType<typeof useSpaces>;
+export type SpaceState = Omit<ReturnType<typeof useSpaces>, "catalogEpoch">;
 interface NavigatorProps {
     state: SpaceState;
     activeId: string | null;

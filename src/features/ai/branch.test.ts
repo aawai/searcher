@@ -1,4 +1,4 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { collectChatStream, withAiService, TEST_USER, SECOND_USER, ADMIN_USER } from './test-helpers.ts';
 import { projectMessage, projectTitle } from '@shared/ai/projection.ts';
 
@@ -67,8 +67,23 @@ test('窗口 A→B→A 不能被旧流覆盖；旧结果仍位于提交时的父
         const cid=first.conversationId;
         const other=(await collectChatStream(service.streamChat(user,{message:'另一个对话'}))).meta!;
         const start=await service.getConversation(user,cid);
+        const preview = {
+            conversationId: cid, message: '沿原问题提问', parentMessageId: first.userMessageId,
+            expectedActiveLeafMessageId: first.messageId, expectedBranchRevision: 1, expectedRevision: 0,
+        };
+        await service.chat.preview(user, preview);
+        for (const owner of [SECOND_USER, ADMIN_USER])
+            await expect(service.chat.preview(owner.id, preview)).rejects.toMatchObject({statusCode:404});
+        await expect(service.chat.preview(user, {...preview, parentMessageId:other.messageId})).rejects.toMatchObject({statusCode:404});
+        for (const changed of [
+            {expectedActiveLeafMessageId:null}, {expectedBranchRevision:2}, {expectedRevision:1},
+            {expectedBranchRevision:undefined}, {expectedRevision:undefined}, {expectedActiveLeafMessageId:undefined},
+            {context:{references:[{type:'conversation' as const,id:cid}]}},
+            {context:{mode:'strict' as const}},
+        ]) await expect(service.chat.preview(user, {...preview,...changed})).rejects.toMatchObject({statusCode:409});
         const stream=service.streamChat(user,{conversationId:cid,message:'在途请求',expectedBranchRevision:1,expectedActiveLeafMessageId:first.messageId});
         const meta=(await stream.next()).value!.data as typeof first;
+        await expect(service.chat.preview(user, {...preview,parentMessageId:meta.messageId})).rejects.toMatchObject({statusCode:409});
         const window = await service.getConversation(user, cid, {limit:1});
         expect(window.messages.find(m => m.id === meta.userMessageId)).toMatchObject({content:'在途请求'});
         expect(window.messages.find(m => m.id === meta.messageId)).toMatchObject({status:'streaming'});
@@ -77,6 +92,7 @@ test('窗口 A→B→A 不能被旧流覆盖；旧结果仍位于提交时的父
         await service.updateConversation(user,cid,{activeLeafMessageId:first.messageId,expectedBranchRevision:2});
         const result=await collectChatStream(stream);
         expect(result.done).toMatchObject({advanced:false,branchRevision:3,activeLeafMessageId:first.messageId});
+        await expect(service.chat.preview(user, preview)).rejects.toMatchObject({statusCode:409});
         const current=await service.getConversation(user,cid);
         expect(start.conversation.branchRevision).toBe(1);
         expect(current.messages.find(m=>m.id===meta.userMessageId)?.parentMessageId).toBe(first.messageId);
@@ -87,18 +103,48 @@ test('窗口 A→B→A 不能被旧流覆盖；旧结果仍位于提交时的父
     });
 });
 
+test('预演解析接收方期间另一窗口先行切换，不返回旧预演，也不覆盖新分支', async () => {
+    await withAiService({mock}, async ({service}) => {
+        const {conversationId, messageId, userMessageId} = (await collectChatStream(
+            service.streamChat(user, {message:'准备分支'}),
+        )).meta!;
+        const defaults = await service.providers.loadUserAiDefaults(user);
+        const lookup = vi.spyOn(service.providers, 'loadUserAiDefaults').mockImplementationOnce(async () => {
+            await service.updateConversation(user, conversationId, {
+                activeLeafMessageId:null, expectedBranchRevision:1,
+            });
+            return defaults;
+        });
+        try {
+            await expect(service.chat.preview(user, {
+                conversationId, message:'确认目标', parentMessageId:userMessageId, expectedRevision:0,
+                expectedActiveLeafMessageId:messageId, expectedBranchRevision:1,
+            })).rejects.toMatchObject({statusCode:409});
+            expect((await service.getConversation(user,conversationId)).conversation)
+                .toMatchObject({activeLeafMessageId:null, branchRevision:2});
+        } finally {
+            lookup.mockRestore();
+        }
+    });
+});
 test('切出时不关闭有持久任务的会话，终态后才允许关闭', async () => {
     await withAiService({mock}, async ({service, store}) => {
-        const { conversationId } = (await collectChatStream(service.streamChat(user,{message:'准备研究'}))).meta!;
+        const { conversationId, messageId, userMessageId } = (await collectChatStream(service.streamChat(user,{message:'准备研究'}))).meta!;
+        const preview = {
+            conversationId, message:'续写', parentMessageId:userMessageId, expectedActiveLeafMessageId:messageId,
+            expectedBranchRevision:1, expectedRevision:0,
+        };
         for (const [kind, status] of [['research','queued'],['image-generation','running'],['chat','cancel_requested']]) {
             await store.nativeTransaction(db => db.prepare(
                 `INSERT INTO ai_tasks(id,user_id,key_hash,kind,payload_json,provider_id,model_id,conversation_id,budget_json,confirmed,status,created_at,updated_at)
                  VALUES(?,?,?,?,'{}','p','m',?,'{}',1,?,1,1)`,
             ).run(kind, user, kind, kind, conversationId, status));
+            await expect(service.chat.preview(user, preview)).rejects.toMatchObject({ statusCode:409 });
             expect(await service.updateConversation(user, conversationId, {closed:true, favorite:true}))
                 .toMatchObject({closedAt:null, favoriteAt:expect.any(Number)});
             await store.nativeTransaction(db => db.prepare("UPDATE ai_tasks SET status='cancelled' WHERE id=?").run(kind));
         }
+        await service.chat.preview(user, preview);
         expect((await service.updateConversation(user, conversationId, {closed:true})).closedAt).not.toBeNull();
     });
 });
@@ -119,6 +165,22 @@ test('普通转临时需要确认和修订、同事务清长期关系；保存�
     });
 });
 
+test('目标预演不能延长临时会话租约，过期后不再返回清单', async () => {
+    let now = Date.now();
+    await withAiService({mock, now:() => now}, async ({service}) => {
+        const first = (await collectChatStream(service.streamChat(user, {
+            message:'临时消息', historyEnabled:false,
+        }))).meta!;
+        const request = {
+            conversationId:first.conversationId, parentMessageId:first.userMessageId,
+            expectedRevision:0, expectedBranchRevision:1, expectedActiveLeafMessageId:first.messageId,
+            historyEnabled:false, message:'临时续写',
+        };
+        await expect(service.chat.preview(user, request)).resolves.toMatchObject({problems:[]});
+        now = first.temporaryLease!.expiresAt;
+        await expect(service.chat.preview(user, request)).rejects.toMatchObject({statusCode:404});
+    });
+});
 test('旁支和取消不抢活动叶；可丢弃完整旁支但不删除原消息',async()=>{
     await withAiService({mock},async({service})=>{
         const first=(await collectChatStream(service.streamChat(user,{message:'主问题'}))).meta!;
@@ -126,6 +188,10 @@ test('旁支和取消不抢活动叶；可丢弃完整旁支但不删除原消�
         const sideThreadId=crypto.randomUUID();
         const side=await collectChatStream(service.streamChat(user,{conversationId,sideThreadId,parentMessageId:first.messageId,message:'换个角度',expectedBranchRevision:1}));
         expect(side.done).toMatchObject({advanced:false,activeLeafMessageId:first.messageId});
+        const request = { conversationId, parentMessageId:side.meta!.messageId, message:'续写',
+            expectedRevision:0, expectedBranchRevision:1, expectedActiveLeafMessageId:first.messageId };
+        await expect(service.chat.preview(user, request)).rejects.toMatchObject({statusCode:409});
+        await expect(service.chat.preview(user, {...request, sideThreadId})).resolves.toMatchObject({problems:[]});
         const abort=new AbortController();
         const stream=service.streamChat(user,{conversationId,message:'取消'},abort.signal);
         await stream.next(); abort.abort(); await collectChatStream(stream);

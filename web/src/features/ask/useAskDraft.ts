@@ -19,6 +19,7 @@ interface Scope {
     conversationId: string | null;
     spaceId: string | null;
     availableSpaces?: ReadonlyMap<string, string>;
+    resourceEpoch?: number;
     temporary: boolean;
     onNewDraft: () => void;
     inputRef: React.MutableRefObject<string>;
@@ -92,6 +93,7 @@ export function useAskDraft(scope: Scope) {
     const session = useOptionalAppState()?.authSession;
     const [selection, setSelection] = useState<ContextSelection>({});
     const [labels, setLabels] = useState<Map<string, string>>(new Map());
+    const [entries, setEntries] = useState<ContextEntry[]>([]);
     const [referenceError, setReferenceError] = useState("");
     const [checking, setChecking] = useState(false);
     const missingBackground = useRef(false);
@@ -103,6 +105,7 @@ export function useAskDraft(scope: Scope) {
         pending.current = null;
         current.current = value;
         setSelection(value);
+        setEntries([]);
         setChecking(Boolean(value.references?.length || value.sources?.length || value.excerptMessageIds?.length));
         setReferenceError("");
     }, []);
@@ -162,12 +165,14 @@ export function useAskDraft(scope: Scope) {
             (!selection.references?.length && !selection.sources?.length && !selection.excerptMessageIds?.length)
         )
             return;
+        setEntries([]);
         const documents = selection.references?.filter((r) => r.type === "document");
         const ctl = new AbortController();
         const invalidate = () => {
             if (ctl.signal.aborted) return;
             ctl.abort();
             setLabels(new Map());
+            setEntries([]);
             setChecking(false);
             setReferenceError("文档已更改或不可用，请移除引用或重新选择。");
         };
@@ -213,6 +218,7 @@ export function useAskDraft(scope: Scope) {
                         entry.version === ref.version &&
                         entry.start === ref.start && entry.end === ref.end
                     ))) return invalidate();
+                setEntries(entries);
                 setLabels(new Map(entries.map((r) => [r.id, r.title])));
                 setReferenceError("");
                 const refs = selection.references;
@@ -242,7 +248,7 @@ export function useAskDraft(scope: Scope) {
             stopUpdates?.();
             stopLocks?.();
         };
-    }, [accountId, conversationId, spaceId, selection, update, session]);
+    }, [accountId, conversationId, spaceId, selection, update, session, scope.resourceEpoch]);
     const mentions: MentionedNoteItem[] = (selection.references ?? []).flatMap(
         (ref) =>
             ref.type === "document"
@@ -303,6 +309,7 @@ export function useAskDraft(scope: Scope) {
         missingBackground: missingBackground.current,
         dismissBackground: () => update(current.current, true),
         referenceError,
+        entries,
         update,
         replace,
         onDraftChange,

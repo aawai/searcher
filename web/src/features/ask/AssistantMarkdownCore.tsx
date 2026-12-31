@@ -51,10 +51,12 @@ function ScrollableCodePre({
     className,
     lang,
     code,
+    readOnly,
 }: {
     className?: string;
     lang: string;
     code: string;
+    readOnly?: boolean;
 }) {
     const wrapRef = useRef<HTMLDivElement>(null);
     const preRef = useHorizontalOverflowFade(wrapRef);
@@ -70,11 +72,15 @@ function ScrollableCodePre({
                 role="region"
                 aria-label="代码块"
             >
-                <HighlightedCode
-                    className={className}
-                    lang={lang}
-                    code={code}
-                />
+                {readOnly ? (
+                    <code className={className}>{code}</code>
+                ) : (
+                    <HighlightedCode
+                        className={className}
+                        lang={lang}
+                        code={code}
+                    />
+                )}
             </pre>
         </div>
     );
@@ -332,12 +338,42 @@ function SvgCodeBlock({
 
 const REMARK_PLUGINS = [remarkGfm];
 const REHYPE_PLUGINS = [rehypeSanitize];
+
+type MarkdownTree = Parameters<ReturnType<typeof rehypeSanitize>>[0];
+
+// Replace resource nodes before React can mount or preload them, including nested linked images.
+function rehypeReadOnlyResources() {
+    function rewrite(parent: Pick<MarkdownTree, "children">) {
+        for (const [index, node] of parent.children.entries()) {
+            if (node.type !== "element") continue;
+            if (node.tagName === "img" || node.tagName === "source") {
+                const alt = node.properties.alt;
+                parent.children[index] = {
+                    type: "text",
+                    value: node.tagName === "source" ? "" :
+                        typeof alt === "string" && alt.trim() ? alt : "图片未加载",
+                };
+                continue;
+            }
+            if (node.tagName === "picture") {
+                node.tagName = "span";
+                node.properties = {};
+            }
+            rewrite(node);
+        }
+    }
+    return (tree: MarkdownTree) => rewrite(tree);
+}
+
+const READ_ONLY_PLUGINS = [rehypeSanitize, rehypeReadOnlyResources];
 const InPreContext = createContext(false);
 
 function CodeBlock({
     className,
     children,
+    readOnly,
 }: {
+    readOnly?: boolean;
     className?: string;
     children?: React.ReactNode;
 }) {
@@ -349,15 +385,15 @@ function CodeBlock({
     const rawText = String(children ?? "");
     const rawCode = rawText.replace(/\n$/, "");
     const svgPreview = useMemo(
-        () => prepareSvgPreview(lang, rawCode),
-        [lang, rawCode],
+        () => readOnly ? null : prepareSvgPreview(lang, rawCode),
+        [lang, rawCode, readOnly],
     );
 
     if (!inPre && !match && !rawText.includes("\n")) {
         return <code className="ask-inline-code">{children}</code>;
     }
 
-    if (svgPreview.ok) {
+    if (svgPreview?.ok) {
         return (
             <SvgCodeBlock
                 lang={lang}
@@ -414,6 +450,7 @@ function CodeBlock({
                 className={className}
                 lang={lang}
                 code={rawText}
+                readOnly={readOnly}
             />
         </div>
     );
@@ -453,21 +490,38 @@ const MARKDOWN_COMPONENTS: Components = {
     a: MarkdownLink,
 };
 
+const READ_ONLY_COMPONENTS: Components = {
+    ...MARKDOWN_COMPONENTS,
+    code: ({ className, children }) => (
+        <CodeBlock className={className} readOnly>{children}</CodeBlock>
+    ),
+    a: ({ href, children }) => href?.trim()
+        ? <MarkdownLink href={href}>{children}</MarkdownLink>
+        : <>{children}</>,
+};
+
 const MarkdownBlock = memo(function MarkdownBlock({
     content,
+    readOnly,
 }: {
     content: string;
+    readOnly?: boolean;
 }) {
     return (
         <ReactMarkdown
             remarkPlugins={REMARK_PLUGINS}
-            rehypePlugins={REHYPE_PLUGINS}
-            components={MARKDOWN_COMPONENTS}
+            rehypePlugins={readOnly ? READ_ONLY_PLUGINS : REHYPE_PLUGINS}
+            components={readOnly ? READ_ONLY_COMPONENTS : MARKDOWN_COMPONENTS}
         >
             {content}
         </ReactMarkdown>
     );
 });
+
+interface AssistantMarkdownProps {
+    text: string;
+    readOnly?: boolean;
+}
 
 interface SelectionSnapshot {
     start: number;
@@ -477,7 +531,7 @@ interface SelectionSnapshot {
 
 /** React replaces the text node's value while streaming. Chromium collapses its live range on that mutation. */
 export class AssistantMarkdown extends PureComponent<
-    { text: string },
+    AssistantMarkdownProps,
     object,
     SelectionSnapshot | null
 > {
@@ -504,7 +558,7 @@ export class AssistantMarkdown extends PureComponent<
             : null;
     }
     componentDidUpdate(
-        _props: Readonly<{ text: string }>,
+        _props: Readonly<AssistantMarkdownProps>,
         _state: object,
         previous: SelectionSnapshot | null,
     ) {
@@ -549,9 +603,14 @@ export class AssistantMarkdown extends PureComponent<
             <div
                 ref={this.#root}
                 className="ask-assistant-body markdown min-w-0"
+                data-ask-read-only={this.props.readOnly || undefined}
             >
                 {splitMarkdownBlocks(this.props.text).map((block, index) => (
-                    <MarkdownBlock key={index} content={block} />
+                    <MarkdownBlock
+                        key={index}
+                        content={block}
+                        readOnly={this.props.readOnly}
+                    />
                 ))}
             </div>
         );

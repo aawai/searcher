@@ -1,4 +1,4 @@
-import { requireSharedApproval, requireStage, rollout } from "./rollout.ts";
+import { rollout } from "./rollout.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { SESSION_REVOKED } from "../auth/service.ts";
 import type {
@@ -19,7 +19,7 @@ import {
 import type { ChatStreamRequest, MessageContentPart } from "./types.ts";
 
 import { checkTaskAnswer, createConversation } from "./chat-persistence.ts";
-import { checkChatReferences } from "./chat-plan.ts";
+import { checkChatReferences, guardChatStages } from "./chat-plan.ts";
 import { chatRoute } from "./provider-service.ts";
 import { assertVisible } from "./task-state.ts";
 import { projectMessage } from "@shared/ai/projection.ts";
@@ -219,24 +219,8 @@ export class ChatTaskExecutor implements TaskExecutor {
     ) {
         const plan = this.#plans.get(input.payload as object);
         if (!plan) throw new AiServiceError("对话授权已过期", 409);
-        if (phase !== "result") {
-            const { userId } = input;
-            const { request, manifest } = plan;
-            const inSpace = plan.spaceId || manifest.memories.length || manifest.historyIds.length;
-            const hasSources = manifest.references.some((r) => r.type === "source");
-            const extendedChat = request.sideThreadId || request.context?.background ||
-                manifest.excerptMessageIds?.length ||
-                manifest.summary || manifest.references.some(
-                    (r) => r.type === "message" || r.type === "conversation",
-                );
-            if (inSpace) requireStage(userId, "spaces", "send");
-            if (request.tools?.images) requireStage(userId, "images", "send");
-            if (hasSources) requireStage(userId, "knowledge", "send");
-            if (extendedChat || (phase !== "submit" && !this.#live.has(input.taskId)))
-                requireStage(userId, "chat", "send");
-            if (inSpace || hasSources || extendedChat || request.tools?.images || plan.evidence.batches.length)
-                requireSharedApproval(db, plan.target.provider.id);
-        }
+        if (phase !== "result")
+            guardChatStages(db, input.userId, plan, phase !== "submit" && !this.#live.has(input.taskId));
         plan.guard(db, phase === "submit" || phase === "claim");
         if (phase === "claim" && plan.request.automaticModel) {
             // A restarted worker has no in-memory plan. Bind recovery to the same

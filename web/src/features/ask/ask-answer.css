@@ -33,6 +33,23 @@
     overflow-wrap: anywhere;
 }
 
+.ask-assistant-body[data-ask-read-only] {
+    user-select: text;
+    -webkit-user-select: text;
+    > :first-child {
+        margin-block-start: 0;
+    }
+    .ask-codeblock__header {
+        user-select: none;
+        padding-block: var(--space-2);
+        flex-wrap: wrap;
+    }
+    .ask-codeblock__lang {
+        white-space: normal;
+        max-width: 100%;
+    }
+}
+
 .ask-table-wrap {
     --overflow-fade-bg: var(--surface-l3);
 }

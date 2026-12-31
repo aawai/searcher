@@ -293,6 +293,7 @@ export function useAskSession(options: Options) {
         branchId,
         spaceId,
         availableSpaces: spaces.loading || spaces.error ? undefined : names,
+        resourceEpoch: spaces.catalogEpoch,
         temporary: !historyEnabled,
         inputRef,
         replaceDraft: options.replaceDraft,
@@ -352,7 +353,7 @@ export function useAskSession(options: Options) {
         accountId && spaceId && automatic
             ? "/api/ai/model-defaults?spaceId=" + encodeURIComponent(spaceId)
             : null,
-        spaces.epoch,
+        spaces.catalogEpoch,
         accountId ?? "",
     );
     const [draftVision, setVision] = useState(false);
@@ -709,6 +710,8 @@ export function useAskSession(options: Options) {
         onError: feedback.channel.send,
         sendImmediate: options.sendImmediate,
         capture: draft.capture,
+        getDraftVersion: draft.getVersion,
+        resourceEpoch: spaces.catalogEpoch,
         expectsAttachments: () => !!draft.current?.attachments,
     });
     useLayoutEffect(() => {

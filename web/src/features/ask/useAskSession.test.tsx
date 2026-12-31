@@ -654,12 +654,14 @@ test("review identifies a changed scope separately from a network failure", asyn
         const f = fixture();
         await render(<f.Editor />);
         await actFlush(() => f.session.editor.update({ reading: "analyze" }));
-        f.session.delivery.preview({ previewId: "approved" } as ContextPreview, "question");
+        f.session.delivery.preview({ previewId: "approved", problems: [] } as unknown as ContextPreview, "question");
         f.read.mockResolvedValueOnce({ problems: [], previewId: "changed" });
         await actFlush(async () => {
             await f.session.delivery.send("question");
         });
-        expect(f.session.feedback.messages.send).toBe("发送范围已变化，请重新核对。");
+        expect(f.session.feedback.messages.send).toBe("发送范围已变化。");
+        expect(f.session.delivery.disabled).toBe(true);
+        await actFlush(() => f.session.delivery.preview({ previewId: "changed", problems: [] } as unknown as ContextPreview, "question"));
         f.read.mockRejectedValueOnce(new Error("internal network detail"));
         await actFlush(async () => {
             await f.session.delivery.send("question");
@@ -737,7 +739,7 @@ test("改问后普通文档聊天既不预检也不复用原问题的 previewId"
         const f = fixture(true);
         await render(<f.Editor />);
         await actFlush(() => f.session.editor.update({ references: [{ type: "document", id: "doc", version: 2 }] }));
-        f.session.delivery.preview({ previewId: "stale" } as ContextPreview, "旧问题");
+        f.session.delivery.preview({ previewId: "stale", problems: [] } as unknown as ContextPreview, "旧问题");
         f.read.mockClear();
         await actFlush(async () => { expect(await f.session.delivery.send("新问题")).toBe(true); });
         expect(f.read).not.toHaveBeenCalled();
@@ -746,35 +748,102 @@ test("改问后普通文档聊天既不预检也不复用原问题的 previewId"
         }));
     }));
 
-test.each([false, true])("浏览版本不写库，发送前切换分支；冲突=%s", (conflict) =>
+test.each(["直接发送", "已核对", "预演失败", "并发切换", "已切换冲突", "清单变化", "改问", "换候选", "换账户"])(
+    "非活动分支锁定预演、复核与实际发送：%s", (scenario) =>
     withMounted(async ({ render, actFlush }) => {
         const alternate = makeAiMessage({ ...answer, id: "alternate" });
-        const f = fixture(true, undefined, false, undefined, answer, [message, answer, alternate]);
+        const messages = [message, answer, alternate];
+        const f = fixture(true, undefined, false, undefined, answer, messages);
         await render(<f.Editor />);
-        await actFlush(() => f.session.view.readLeaf("alternate"));
+        await actFlush(() => f.session.view.readComparison("alternate"));
         await actFlush(() => f.session.editor.onDraftChange("继续"));
         expect(f.read).not.toHaveBeenCalled();
         expect(f.session.delivery.disabled).toBe(false);
-        if (conflict) {
+        const before = f.session.conversation!;
+        const switched = { ...before, activeLeafMessageId: "alternate", branchRevision: 1 };
+        const plan = { problems: [], previewId: "planned", recipient: "北岸" };
+        const preflight = Promise.withResolvers<unknown>();
+        const actual = Promise.withResolvers<unknown>();
+        if (scenario === "已核对") f.session.delivery.preview(plan as unknown as ContextPreview, "继续");
+        else f.read.mockReturnValueOnce(preflight.promise);
+        if (scenario === "并发切换") {
             f.read.mockRejectedValueOnce(new network.ApiError(409, "分支已更新"))
-                .mockResolvedValueOnce({ conversation: { ...f.session.conversation, branchRevision: 3 }, messages: [message, answer, alternate] });
+                .mockResolvedValueOnce({ conversation: { ...before, branchRevision: 3 }, messages });
         } else {
-            f.read.mockResolvedValueOnce({ ...f.session.conversation, activeLeafMessageId: "alternate", branchRevision: 1 });
+            f.read.mockResolvedValueOnce(switched).mockReturnValueOnce(actual.promise)
+                .mockResolvedValue({ conversation: switched, messages });
         }
-        await actFlush(async () => { expect(await f.session.delivery.send("继续")).toBe(!conflict); });
-        expect(f.read).toHaveBeenNthCalledWith(1, "/api/ai/conversations/c-1", expect.objectContaining({
-            method: "PATCH", body: JSON.stringify({ activeLeafMessageId: "alternate", expectedBranchRevision: 0 }),
-        }));
-        if (conflict) {
-            expect(f.read).toHaveBeenCalledTimes(2);
+        let result!: Promise<boolean>;
+        await actFlush(() => { result = f.session.delivery.send("继续"); });
+        if (scenario !== "已核对") {
+            expect(f.read).toHaveBeenCalledTimes(1);
+            expect(f.read.mock.calls[0][0]).toBe("/api/ai/context/preview");
+            expect(JSON.parse(String(f.read.mock.calls[0][1]?.body))).toMatchObject({
+                parentMessageId: "alternate", expectedActiveLeafMessageId: "answer", message: "继续",
+            });
+            if (scenario === "改问") await actFlush(() => f.session.editor.onDraftChange("重写的问题"));
+            if (scenario === "换候选") await actFlush(() => f.session.view.back());
+            if (scenario === "换账户") {
+                await render(<f.Editor key="other" owner="other" />);
+                await actFlush(() => f.session.editor.onDraftChange("新问题"));
+            }
+            await actFlush(() => preflight.resolve(scenario === "预演失败" ? { problems: ["资料已失效"] } : plan));
+            if (["预演失败", "改问", "换候选", "换账户"].includes(scenario)) {
+                expect(await result).toBe(false);
+                expect(f.read.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(false);
+                expect(f.sendImmediate).not.toHaveBeenCalled();
+                if (scenario === "预演失败") expect(f.session.feedback.messages.send).toContain("资料已失效");
+                if (scenario === "改问") expect(f.session.editor.draft.current?.text).toBe("重写的问题");
+                if (scenario === "换账户") expect(f.session.editor.draft.current?.text).toBe("新问题");
+                return;
+            }
+        }
+        expect(f.read.mock.calls.filter(([, init]) => init?.method === "PATCH")).toEqual([[
+            "/api/ai/conversations/c-1", expect.objectContaining({
+                body: JSON.stringify({ activeLeafMessageId: "alternate", expectedBranchRevision: 0 }),
+            }),
+        ]]);
+        if (scenario !== "并发切换") {
+            // Force a real React commit of the PATCH receipt while the second preview is pending.
+            expect(f.session.conversation).toMatchObject(switched);
+            expect(f.read.mock.lastCall?.[0]).toBe("/api/ai/context/preview");
+            expect(JSON.parse(String(f.read.mock.lastCall?.[1]?.body))).toMatchObject({
+                expectedActiveLeafMessageId: "alternate", expectedBranchRevision: 1,
+            });
+            await actFlush(async () => {
+                if (scenario === "已切换冲突") actual.reject(new network.ApiError(409, "资料已更新"));
+                else actual.resolve(scenario === "清单变化" ? { ...plan, recipient: "海岬" } : plan);
+                await result;
+            });
+        }
+        if (["并发切换", "已切换冲突", "清单变化"].includes(scenario)) {
+            expect(await result).toBe(false);
             expect(f.sendImmediate).not.toHaveBeenCalled();
+            expect(f.session.delivery.disabled).toBe(true);
             expect(f.session.editor.draft.current?.text).toBe("继续");
-            expect(f.session.view.notice).toContain("分支已更新");
+            expect(f.session.feedback.messages.send).toContain(scenario === "并发切换" ? "分支已更新" : "已切换分支，未发送");
+            if (scenario === "清单变化") expect(f.session.feedback.messages.send).toContain("接收方");
         } else {
-            expect(f.sendImmediate).toHaveBeenCalledWith("继续", undefined, expect.objectContaining({
-                request: expect.objectContaining({ parentMessageId: "alternate", expectedActiveLeafMessageId: "alternate", expectedBranchRevision: 1 }),
+            expect(await result).toBe(true);
+            expect(f.sendImmediate).toHaveBeenCalledExactlyOnceWith("继续", undefined, expect.objectContaining({
+                request: expect.objectContaining({ parentMessageId: "alternate", expectedActiveLeafMessageId: "alternate",
+                    expectedBranchRevision: 1, previewId: "planned" }),
             }));
         }
+    }));
+
+test("附件同名同长但内容不同，不复用旧核对结果", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const f = fixture(true);
+        await render(<f.Editor />);
+        await actFlush(() => f.session.setVision(true));
+        const changed = [{ ...imageInputs[0], data: "data:image/png;base64,Yg==" }];
+        f.session.delivery.preview({ previewId: "old", problems: [] } as unknown as ContextPreview,
+            f.session.delivery.build("读图", imageInputs));
+        await actFlush(async () => { expect(await f.session.delivery.send("读图", changed)).toBe(true); });
+        expect(f.sendImmediate).toHaveBeenCalledWith("读图", changed, expect.objectContaining({
+            request: expect.not.objectContaining({ previewId: expect.anything() }),
+        }));
     }));
 
 test("空间首页直接发送等待空间接收方解析，且只发送一次", () =>
@@ -926,7 +995,7 @@ test("automatic recipients use specialist defaults and invalidate the former pre
         await render(<f.Editor />);
         expect(f.session.supportsVision).toBe(true);
         expect(f.session.model?.id).toBe("model");
-        f.session.delivery.preview({ previewId: "old" } as ContextPreview, "image");
+        f.session.delivery.preview({ previewId: "old", problems: [] } as unknown as ContextPreview, "image");
         await actFlush(() => f.session.setVision(true));
         expect(f.session.model?.id).toBe("special");
         const inputs = [{ id: "img", name: "sample.png", type: "image" as const, mimeType: "image/png", data: "data:image/png;base64,YQ==" }];

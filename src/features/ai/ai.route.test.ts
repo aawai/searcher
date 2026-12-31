@@ -29,6 +29,7 @@ import {
 import { WebAppIconService } from "../webapp-icons/service.ts";
 import { registerAiRoutes } from "./ai.route.ts";
 import { registerTaskRoutes } from "./task.route.ts";
+import { registerContextRoutes } from "./context.route.ts";
 import { registerCapabilityRoutes } from "./capability.route.ts";
 import { registerSpaceRoutes } from "./space.route.ts";
 import { registerSourceRoutes } from "./source.route.ts";
@@ -79,6 +80,7 @@ function buildRouteApp(
     };
     registerAiRoutes(routes, deps, service);
     registerTaskRoutes(routes, deps, service);
+    registerContextRoutes(routes, deps, service);
     registerCapabilityRoutes(routes, deps, service);
     registerSpaceRoutes(routes, deps, service);
     registerSourceRoutes(routes, deps, service);
@@ -2230,6 +2232,40 @@ test("按账户分阶段启用：只读可回看和原路对话，可逆写入�
             expect((await api("PATCH", path, { pinned: true })).status).toBe(
                 403,
             );
+            const { messages } = await service.getConversation(owner, conversation.id);
+            const parentMessageId = messages.find((m) => m.role === "user")!.id;
+            const request = {
+                conversationId: conversation.id,
+                parentMessageId,
+                message: "沿原问题继续",
+                expectedRevision: conversation.revision,
+                expectedActiveLeafMessageId: conversation.activeLeafMessageId,
+                expectedBranchRevision: conversation.branchRevision,
+            };
+            const switchTo = (activeLeafMessageId: string | null) =>
+                api("PATCH", path, {
+                    activeLeafMessageId,
+                    expectedBranchRevision: request.expectedBranchRevision,
+                });
+            expect((await switchTo(null)).status).toBe(403);
+            expect((await switchTo(parentMessageId)).status).toBe(403);
+            expect((await api("POST", "context/preview", request)).status).toBe(403);
+            vi.stubEnv("AI_ROLLOUT", "chat=write");
+            const proposed = await api("POST", "context/preview", request);
+            expect(proposed.status).toBe(200);
+            const withBackground = { ...request, context: { background: "需聊天发送权限" } };
+            expect((await api("POST", "context/preview", withBackground)).status).toBe(403);
+            vi.stubEnv("AI_ROLLOUT", "chat=read");
+            expect((await switchTo(parentMessageId)).status).toBe(403);
+            vi.stubEnv("AI_ROLLOUT", "chat=write");
+            expect((await switchTo(parentMessageId)).status).toBe(200);
+            const actual = await api("POST", "context/preview", {
+                ...request,
+                expectedActiveLeafMessageId: parentMessageId,
+                expectedBranchRevision: conversation.branchRevision + 1,
+            });
+            expect((await actual.json()).data).toEqual((await proposed.json()).data);
+            vi.stubEnv("AI_ROLLOUT", "*=read,spaces=write,knowledge=read");
             expect(
                 (await api("PATCH", path, { title: "仍可重命名" })).status,
             ).toBe(200);

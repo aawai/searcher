@@ -27,6 +27,7 @@ export interface SendChatRequestOptions {
     inheritedTools?: ChatStreamRequest["inheritedTools"];
     onMeta?: (meta: StreamMeta) => void;
     onComplete?:()=>void;
+    onScopeRejected?: (message: string) => void;
     editMessageId?: string;
     regenerateMessageId?: string;
     parentMessageId?: string;
@@ -940,6 +941,9 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 if (!response.ok || !response.body) {
                     if (stopRequested) return true;
                     const payload = await response.json().catch(() => null);
+                    if (isCurrent() && sendOptions?.request?.previewId && [403, 404, 409].includes(response.status)) {
+                        sendOptions.onScopeRejected?.(payload?.message ?? "发送范围已变化，请重新核对。");
+                    }
                     throw new Error(
                         response.status === 401
                             ? "登录已过期，请重新登录。"

@@ -258,7 +258,10 @@ export const SearcherAssistantMessage = memo(
                             data-arriving={bodyArriving ? "true" : undefined}
                             data-stream-caret={streamCaretState}
                         >
-                            <AssistantMarkdown text={contentText} />
+                            <AssistantMarkdown text={contentText} readOnly={!!rawMessage && (
+                                actions?.comparisonAnswer === rawMessage.id ||
+                                !!rawMessage.context && "comparison" in rawMessage.context
+                            )} />
                         </div>
                     )}
                 </div>

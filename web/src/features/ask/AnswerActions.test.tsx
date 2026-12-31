@@ -21,7 +21,7 @@ test.each(["interrupted", "failed", "complete", "report", "image"] as const)("�
             parts: kind === "image" ? [{ type: "image-deleted" }] : kind === "report"
                 ? [{ type: "research-report", taskId: "research", title: "研究", evidenceCount: 2 }] : [],
         });
-        const session = { messages: [message], historyEnabled: true, spaceId: null, spaces: { epoch: 1 },
+        const session = { messages: [message], view: {}, historyEnabled: true, spaceId: null, spaces: { epoch: 1 },
             conversation: { id: message.conversationId } } as unknown as AskSession;
         await render(<PageHostProvider host={{
             location: { pathname: "/", hash: "", search: "", state: null, key: "test" },

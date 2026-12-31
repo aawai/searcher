@@ -16,7 +16,7 @@ export interface FakeAiToolCall {
 export interface FakeAiProviderOptions {
     onChat?: (body: FakeAiChatBody) => void | Promise<void>;
     images?: (request: Request) => Response | Promise<Response>;
-    firstWords?: string;
+    firstWords?: string | ((body: FakeAiChatBody) => string);
     lastWords?: string;
     modelId?: string;
     /** Optional list of models served from `/v1/models` (defaults to `[modelId]`). */
@@ -102,13 +102,17 @@ export async function startFakeAiProvider(
     }
 
     function answerRound(
+        body: FakeAiChatBody,
         signal: AbortSignal,
         delivered: () => void,
     ): ReadableStream<Uint8Array> {
         return new ReadableStream({
             start(controller) {
                 controller.enqueue(
-                    frame(chunk({ role: "assistant", content: firstWords })),
+                    frame(chunk({
+                        role: "assistant",
+                        content: typeof firstWords === "function" ? firstWords(body) : firstWords,
+                    })),
                 );
                 void (async () => {
                     const aborted = new Promise<void>((resolve) =>
@@ -194,7 +198,7 @@ export async function startFakeAiProvider(
             return new Response(
                 needsTools
                     ? toolRound(delivered)
-                    : answerRound(request.signal, delivered),
+                    : answerRound(body, request.signal, delivered),
                 { headers: { "content-type": "text/event-stream" } },
             );
         },

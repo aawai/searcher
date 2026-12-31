@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type {
+    ContextEntry,
     ContextReference,
     ContextSelection,
     ContextPreview,
@@ -143,7 +144,7 @@ export function HistoryChoices({
                             />
                             <span>
                                 {hit.title} · {hit.spaceName || "独立对话"} ·{" "}
-                                {new Date(hit.createdAt).toLocaleString()}
+                                {new Date(hit.createdAt).toLocaleString("zh-CN")}
                                 {current ? " · 当前对话" : ""}
                                 {hit.messageId && (
                                     <small>
@@ -185,9 +186,9 @@ export function HistoryChoices({
         </div>
     );
 }
-export function matchEntry(r: ContextReference, preview?: ContextPreview) {
+export function matchEntry(r: ContextReference, preview?: { references: ContextEntry[] }) {
     return preview?.references.find(
-        (e) =>
+        (e) => e === r || (
             e.id === r.id &&
             e.type === r.type &&
             (r.policy ?? "once") === (e.policy ?? "once") &&
@@ -197,13 +198,13 @@ export function matchEntry(r: ContextReference, preview?: ContextPreview) {
                 r.version === undefined ||
                 r.version === (e.selectedVersion ?? e.version)) &&
             r.start === e.start &&
-            r.end === e.end,
+            r.end === e.end),
     );
 }
-export function referenceLabel(r: ContextReference, preview?: ContextPreview) {
+export function referenceLabel(r: ContextReference, preview?: { references: ContextEntry[] }) {
     const entry = matchEntry(r, preview);
     const version = entry?.version ?? r.version;
-    return `${kinds[r.type]} · ${entry?.title ?? r.id}${version !== undefined ? " v" + version : r.versionId ? " · " + r.versionId : ""}${r.start !== undefined && r.end !== undefined ? ` · 字符 ${r.start + 1}–${r.end}` : ""}${r.policy === "follow" ? " · 跟随更新" : r.policy === "snapshot" ? " · 固定版本" : ""}`;
+    return `${kinds[r.type]} · ${entry?.title ?? "待核对"}${version !== undefined ? " v" + version : r.versionId && !entry ? " · 版本待核对" : ""}${r.start !== undefined && r.end !== undefined ? ` · 字符 ${r.start + 1}–${r.end}` : ""}${r.policy === "follow" ? " · 跟随更新" : r.policy === "snapshot" ? " · 固定版本" : ""}`;
 }
 export function CarryChoices({
     items,

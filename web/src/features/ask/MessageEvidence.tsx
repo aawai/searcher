@@ -107,12 +107,14 @@ export function ContextManifest({
     context: c,
     parts,
     webRequested,
+    showProblems = true,
     onOpenMessage,
     onOpenDocument,
     onReanalyze,
 }: Omit<Props, "context" | "onReanalyze"> & {
     context: MessageContext | ContextPreview;
     webRequested?: boolean;
+    showProblems?: boolean;
     onReanalyze?: Props["onReanalyze"];
 }) {
     const can = useAiAccess();
@@ -170,7 +172,7 @@ export function ContextManifest({
                     )}
                     <strong>已排除</strong>
                     <span>{preview.excluded.join("、") || "无额外排除项"}</span>
-                    {preview.problems.length > 0 && (
+                    {showProblems && preview.problems.length > 0 && (
                         <p role="alert">
                             {preview.problems.join("；")}
                         </p>

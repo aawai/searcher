@@ -859,7 +859,7 @@ for (const existing of [false, true]) {
                     tasks,
                     signalEpoch, onError: () => {},
                     sendImmediate: stream.sendChatRequest, capture: () => () => {},
-                    expectsAttachments: () => false, restricted: () => null, draftIdentity: "draft",
+                    expectsAttachments: () => false, restricted: () => null, draftIdentity: "draft", getDraftVersion: () => null, resourceEpoch: 0,
                 });
                 return null;
             }
@@ -1124,7 +1124,7 @@ test("只读即时对话命名后继续使用手选模型和关闭联网的覆�
                 view: { side: undefined, leaf: null, accept: async () => undefined, refresh: async () => {}, follow: () => {} },
                 tasks, signalEpoch, onError: () => {},
                 sendImmediate: stream.sendChatRequest, capture: () => () => {},
-                expectsAttachments: () => false, restricted: () => null, draftIdentity: "draft",
+                expectsAttachments: () => false, restricted: () => null, draftIdentity: "draft", getDraftVersion: () => null, resourceEpoch: 0,
             });
             return null;
         }

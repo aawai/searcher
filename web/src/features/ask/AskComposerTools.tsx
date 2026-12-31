@@ -89,7 +89,7 @@ export function SessionToolActions({ session: s, select, text }: Props & {
                 </>
             )}
             <Button type="button" variant="ghost" data-ask-action="context" onClick={() => select("context")}>
-                <ScanText size="1em" /> 高级上下文
+                <ScanText size="1em" /> 发送范围
             </Button>
             <DraftNotice draft={s.editor.draft} mode="action" onClear={() => select(null)} />
         </div>
@@ -98,9 +98,10 @@ export function SessionToolActions({ session: s, select, text }: Props & {
 
 // Dialog ownership must outlive the menu that launched it. Keep comparison retry keys
 // scoped to the conversation, including when the user closes and reopens the panel.
-export function SessionToolPanel({ session: s, active, close, text }: Props & {
+export function SessionToolPanel({ session: s, active, close, text, returnFocus }: Props & {
     active: SessionTool | null;
-    close: () => void;
+    close: (toComposer?: boolean) => void;
+    returnFocus: RefObject<HTMLTextAreaElement | null>;
     text: string;
 }) {
     const { conversation, spaceId } = s;
@@ -111,7 +112,7 @@ export function SessionToolPanel({ session: s, active, close, text }: Props & {
     }
     const materials = useSpaceResource<SourceVersion[]>(
         conversation?.historyEnabled && (research || active === "compare") ? "/api/ai/sources" : null,
-        s.spaces.epoch,
+        s.spaces.catalogEpoch,
         s.owner ?? "",
     );
     const sources = useMemo(() => materials.data?.filter(
@@ -138,7 +139,8 @@ export function SessionToolPanel({ session: s, active, close, text }: Props & {
                     <ComparisonPanel open={active === "compare"} onClose={close}
                         conversation={conversation} messages={s.messages} models={s.models}
                         sources={sources} sourceError={retry} onSubmitted={s.tasks.track}
-                        onContinue={(id) => { close(); void s.view.readLeaf(id); }} />
+                        readingLeaf={s.view.leaf} returnFocus={returnFocus}
+                        onContinue={(id) => { close(true); void s.view.readComparison(id); }} />
                 </>
             )}
         </>
@@ -168,10 +170,16 @@ export function SessionContext({ session: s, open, onOpenChange, fallbackFocus }
             conversation={s.conversation}
             messages={s.messages}
             request={request}
+            model={s.model} entries={editor.entries} referenceError={editor.referenceError}
+            scopeError={d.reviewRequired ? s.feedback.messages.send : undefined}
             epoch={s.spaces.epoch}
+            onReviewRequired={d.requireReview}
             onPreview={(preview) => d.preview(preview, request)}
             onChange={editor.update}
-            onRefresh={() => void view.refresh()}
+            onRefresh={() => {
+                if (editor.referenceError) editor.update({ ...editor.selection });
+                void view.refresh();
+            }}
             onOpenMessage={s.open}
             onOpenDocument={s.openDocument}
             onCarry={s.carry}
@@ -180,16 +188,16 @@ export function SessionContext({ session: s, open, onOpenChange, fallbackFocus }
     );
 }
 
-export function AskComposerTools({ session: s, onReturn }: Props & { onReturn: () => void }) {
+export function AskComposerTools({ session: s, onReturn, onReview }: Props & { onReturn: () => void; onReview: () => void }) {
     return (
         <div className="ask-composer-tools">
             <SessionImages session={s} onReturn={onReturn} />
-            {!s.studio.editing && <ChatNotices session={s} />}
+            {!s.studio.editing && <ChatNotices session={s} onReview={onReview} />}
         </div>
     );
 }
 
-function ChatNotices({ session: s }: Props) {
+function ChatNotices({ session: s, onReview }: Props & { onReview: () => void }) {
     const { editor, choice } = s;
     const draft = editor.draft;
     const showDraft =
@@ -203,7 +211,9 @@ function ChatNotices({ session: s }: Props) {
         <>
             {s.feedback.messages.send && !s.guard && (
                 <StatusBanner tone="error" density="compact" data-ask-notice="send" className="ask-scope-status">
-                    {s.feedback.messages.send}
+                    <span>{s.feedback.messages.send}</span>
+                    {s.delivery.reviewRequired && <Button type="button" variant="ghost" size="sm"
+                        data-ask-action="recheck-scope" onClick={onReview}>重新核对</Button>}
                 </StatusBanner>
             )}
             {s.feedback.messages.recovered && (
@@ -307,9 +317,11 @@ function ChatNotices({ session: s }: Props) {
                         <Button
                             variant="ghost"
                             size="sm"
-                            onClick={() =>
-                                editor.update({ ...editor.selection })
-                            }
+                            data-ask-action="recheck-references"
+                            onClick={() => {
+                                editor.update({ ...editor.selection });
+                                onReview();
+                            }}
                         >
                             重新核对
                         </Button>
@@ -348,6 +360,7 @@ export function SessionNavigation({ session: s }: Props) {
         !side &&
         !sides.length &&
         !space &&
+        !view.reviewing &&
         !view.notice &&
         !showBottom &&
         !view.loading &&
@@ -356,6 +369,12 @@ export function SessionNavigation({ session: s }: Props) {
         return null;
     return (
         <div className="ask-session-navigation">
+            {view.reviewing && <>
+                <span data-ask-reading-leaf={view.leaf} role="status">{s.can("chat", "write")
+                    ? "已选此回答，发送时切换分支" + (conversation?.summaryThroughId ? "并清除阶段摘要" : "")
+                    : "正在阅读其他分支，仅可在原分支发送"}</span>
+                <Button size="sm" variant="ghost" data-ask-action="return-branch" onClick={view.back}>返回原分支</Button>
+            </> }
             {space && (
                 <Button
                     variant="ghost"

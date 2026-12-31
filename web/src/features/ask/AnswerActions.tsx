@@ -41,6 +41,7 @@ import { imageCells } from "./image-batch.ts";
 
 interface Actions {
     history: boolean;
+    comparisonAnswer?: string;
     epoch: number;
     spaceId: string | null;
     select: (
@@ -250,6 +251,7 @@ export function AnswerActions({
         setDocumentOpen(undefined);
         setDocumentDrafts((drafts) => drafts.length ? [] : drafts);
     }, [scope, conversation?.id]);
+    const comparisonAnswer = session.view.comparisonAnswer;
     const actions = useMemo<Actions>(() => {
         const flag = async (
             message: AiMessageDto,
@@ -279,6 +281,7 @@ export function AnswerActions({
         };
         return {
             history: historyEnabled,
+            comparisonAnswer,
             spaceId,
             epoch,
             flag,
@@ -361,7 +364,7 @@ export function AnswerActions({
                 }
             },
         };
-    }, [scope, epoch, spaceId, historyEnabled]);
+    }, [scope, epoch, spaceId, historyEnabled, comparisonAnswer]);
     const close = () => setSave(undefined);
     const selected = currentSave(session, scope, save);
     const source = menu && session.messages.find((m) => m.id === menu.message.id);

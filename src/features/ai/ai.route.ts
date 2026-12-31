@@ -392,6 +392,7 @@ export function registerAiRoutes(
                     requireStage(userId, "spaces", "write");
                 if (
                     [
+                        body.activeLeafMessageId,
                         body.pinned,
                         body.interaction,
                         body.archived,

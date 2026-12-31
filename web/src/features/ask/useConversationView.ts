@@ -80,6 +80,7 @@ export function useConversationView({
     const conv = data?.conversation;
     const id = conv?.id;
     const [view, setView] = useState<Cursor>();
+    const [comparisonAnswer, setComparisonAnswer] = useState<string>();
     const [focus, setFocus] = useState<ReadingFocus>();
     // A draft warning belongs to the pinned reading cursor, not the conversation.
     const [notice, setNotice] = useState<string | Cursor>("");
@@ -156,6 +157,7 @@ export function useConversationView({
     }, [data, leaf, side]);
     function reset() {
         accepts.current = null;
+        setComparisonAnswer(undefined);
         cancelNavigation();
         setView(undefined);
         setFocus(undefined);
@@ -478,7 +480,7 @@ export function useConversationView({
         );
         return true;
     }
-    async function accept() {
+    async function accept(onRejected?: (reason: string) => void) {
         if (!conv || !leaf || side || isStreaming) return;
         const write = Symbol();
         (accepts.current ??= new Set()).add(write);
@@ -494,7 +496,14 @@ export function useConversationView({
                     expectedUserId: conv.userId,
                 },
             );
-            if (!accepts.current?.has(write) || !applyBranch(row)) return;
+            if (!accepts.current?.has(write)) return;
+            if (!applyBranch(row)) {
+                if (intent === navigation.current && live.current?.conversation.id === conv.id) {
+                    onRejected?.("分支已再次更新，草稿已保留。请重新核对。");
+                    void refresh({ replaceWindow: true });
+                }
+                return;
+            }
             if (intent !== navigation.current) {
                 // A confirmed switch turns the temporary return into a reading
                 // selection, including any window still being fetched for it.
@@ -518,8 +527,13 @@ export function useConversationView({
             if (error instanceof ApiError && error.code === 409) {
                 await refresh();
                 if (!stillCurrent()) return;
-                setNotice("分支已更新，草稿已保留。请核对后再发送。");
-            } else onError(errorMessage(error));
+                const reason = "分支已更新，草稿已保留。请核对后再发送。";
+                if (onRejected) onRejected(reason);
+                else setNotice(reason);
+            } else {
+                (onRejected ?? onError)(errorMessage(error));
+                if (onRejected) void refresh({ replaceWindow: true });
+            }
         } finally {
             if (accepts.current?.delete(write) && !accepts.current.size) {
                 const activeId = live.current?.conversation.activeLeafMessageId;
@@ -579,6 +593,11 @@ export function useConversationView({
         full,
         reset,
         readLeaf,
+        comparisonAnswer,
+        readComparison(messageId: string) {
+            setComparisonAnswer(messageId);
+            return readLeaf(messageId);
+        },
         refresh,
         locate,
         follow,

@@ -711,7 +711,7 @@ export const SearcherComposer = memo(function SearcherComposer({
             ref={setComposerContainerRef}
             className="ask-composer-container mx-auto w-full"
         >
-            {session && <AskComposerTools session={session} onReturn={returnToText} />}
+            {session && <AskComposerTools session={session} onReturn={returnToText} onReview={() => setPanel("context")} />}
             <ComposerPrimitive.Root
                 hidden={editingImage}
                 inert={editingImage}
@@ -1370,9 +1370,9 @@ export const SearcherComposer = memo(function SearcherComposer({
                 </div>
             </ComposerPrimitive.Root>
             {session && <SessionToolPanel key={session.conversation?.id ?? "new"} session={session}
-                active={panel} text={composerText} close={() => {
+                active={panel} text={composerText} returnFocus={textareaRef} close={(toComposer) => {
                     setPanel(null);
-                    toolsTrigger.current?.focus();
+                    if (!toComposer) toolsTrigger.current?.focus();
                 }} />}
             {editor && session && !editingImage && <ComposerCommands editor={editor}
                 onImage={!session.view.side && can("images", "send") ? (prompt) => session.openImage("generate", prompt) : undefined} />}

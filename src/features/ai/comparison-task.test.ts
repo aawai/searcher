@@ -166,15 +166,39 @@ test("并行计量；一条 HTTP 失败保留兄弟分支，审阅与综合需�
                 expect(item.used).toEqual([answer.id]);
                 expect(item.missing).toHaveLength(1);
             }
+            const request = {
+                conversationId: "c", message: "接着说", parentMessageId: answer.id,
+                expectedActiveLeafMessageId: "original", expectedBranchRevision: 0,
+                expectedRevision: 0, providerId: answer.providerId!, modelId: answer.modelId!,
+            };
+            const proposed = await service.chat.preview(owner, request);
+            expect(proposed.problems).toEqual([]);
+            expect(sent).toHaveLength(4);
             const selected = await service.updateConversation(owner, "c", {
                 activeLeafMessageId: answer.id,
                 expectedBranchRevision: 0,
             });
             expect(selected.activeLeafMessageId).toBe(answer.id);
+            const checked = {
+                ...request, expectedBranchRevision: selected.branchRevision,
+                expectedActiveLeafMessageId: selected.activeLeafMessageId,
+            };
+            const actual = await service.chat.preview(owner, checked);
+            expect(actual).toEqual(proposed);
+            const alternative = (await service.listModels(owner)).find((m) => m.providerId !== request.providerId)!;
+            const rerouted = { ...checked, providerId: alternative.providerId, modelId: alternative.modelId };
+            expect((await service.chat.preview(owner, rerouted)).previewId).not.toBe(actual.previewId);
+            await expect(collectChatStream(service.streamChat(owner, {
+                ...rerouted, previewId: actual.previewId,
+            }))).rejects.toMatchObject({ statusCode: 409 });
+            expect(sent).toHaveLength(4);
             await service.conversations.updateMessage(owner, "c", "other", {
                 excluded: true,
                 expectedRevision: 0,
             });
+            await expect(service.chat.preview(owner, checked)).rejects.toMatchObject({ statusCode: 409 });
+            const current = { ...checked, expectedRevision: 1 };
+            const preview = await service.chat.preview(owner, current);
             const plan = await prepareChat(
                 {
                     store,
@@ -183,13 +207,7 @@ test("并行计量；一条 HTTP 失败保留兄弟分支，审阅与综合需�
                     now: Date.now,
                 },
                 owner,
-                {
-                    conversationId: "c",
-                    message: "接着说",
-                    expectedBranchRevision: 1,
-                    providerId: answer.providerId!,
-                    modelId: answer.modelId!,
-                },
+                { ...current, previewId: preview.previewId },
             );
             expect(plan.chain.map((m) => m.id)).toEqual([
                 "old",

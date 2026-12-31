@@ -260,6 +260,52 @@ test("account notifications drop old events, reset on gaps and reconnect, discon
         }
     }));
 
+test("分支事件更新计数但不卸载空间，空间变更则立即失效", () => {
+    const next = Promise.withResolvers<Response>();
+    const policy = Promise.withResolvers<Response>();
+    const space = { id: "s", name: "North", conversationCount: 1 };
+    const fetcher = vi.fn<() => Promise<Response>>()
+        .mockResolvedValueOnce(okEnvelopeResponse([space]))
+        .mockReturnValueOnce(next.promise).mockReturnValueOnce(policy.promise);
+    return withMockFetch(fetcher as unknown as typeof fetch, () => withMounted(async (ctx) => {
+        const { useSpaces } = await import("./SpaceNavigator.tsx");
+        const focus = vi.spyOn(ctx.document, "hasFocus").mockReturnValue(true);
+        class Source {
+            onmessage?: (event: { data: string }) => void;
+            close = vi.fn();
+        }
+        const source = new Source();
+        vi.stubGlobal("EventSource", class { constructor() { return source; } });
+        let state!: ReturnType<typeof useSpaces>;
+        function Harness() {
+            state = useSpaces("one");
+            return null;
+        }
+        try {
+            await ctx.render(<Harness />);
+            await ctx.actFlush(() => flushMicrotasks(10));
+            expect(state.spaces).toEqual([space]);
+            const emit = (kind: string, sequence: number) => ctx.actFlush(() =>
+                source.onmessage?.({ data: JSON.stringify({ sequence, kind, id: "s" }) }));
+            await emit("conversation", 0);
+            expect(state.loading).toBe(false);
+            expect(state.spaces).toEqual([space]);
+            await ctx.actFlush(async () => {
+                next.resolve(okEnvelopeResponse([{ ...space, conversationCount: 2 }]));
+                await flushMicrotasks(10);
+            });
+            expect(state.spaces[0].conversationCount).toBe(2);
+            await emit("space", 1);
+            expect(state.loading).toBe(true);
+            expect(state.spaces).toEqual([]);
+            await ctx.actFlush(() => policy.resolve(okEnvelopeResponse([])));
+        } finally {
+            focus.mockRestore();
+            vi.unstubAllGlobals();
+        }
+    }));
+});
+
 test("unresolved response from the previous account cannot refill a cleared navigator", () => {
     let finish!: (response: Response) => void;
     const pending = new Promise<Response>((resolve) => {
