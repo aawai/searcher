@@ -170,6 +170,7 @@ export function triggerDocumentAssetDownload(
 export async function listDocumentAssets(
     documentId: string,
     kind?: DocumentAssetKind,
+    expectedUserId?: string,
 ): Promise<DocumentAssetDto[]> {
     const key = `${documentId}:${kind ?? "all"}`;
     const seq = (listSeqByKey.get(key) ?? 0) + 1;
@@ -179,6 +180,7 @@ export async function listDocumentAssets(
     const qs = kind ? `?kind=${encodeURIComponent(kind)}` : "";
     const result = await api<DocumentAssetListDto>(
         `/api/documents/${encodeURIComponent(documentId)}/assets${qs}`,
+        { expectedUserId },
     );
     assertCurrentCache(clearGen);
     if (listSeqByKey.get(key) !== seq) return result.items;
@@ -199,6 +201,7 @@ export async function uploadDocumentAsset(
     documentId: string,
     file: File,
     kind?: DocumentAssetKind,
+    options?: { expectedUserId: string; onStaleUpload: (assetId: string) => void },
 ): Promise<DocumentAssetDto> {
     const clearGen = cacheState.clearGen;
     const formData = new FormData();
@@ -206,8 +209,9 @@ export async function uploadDocumentAsset(
     if (kind) formData.append("kind", kind);
     const result = await api<DocumentAssetDto>(
         `/api/documents/${encodeURIComponent(documentId)}/assets`,
-        { method: "POST", body: formData },
+        { method: "POST", body: formData, expectedUserId: options?.expectedUserId },
     );
+    if (clearGen !== cacheState.clearGen) options?.onStaleUpload(result.assetId);
     assertCurrentCache(clearGen);
     setCachedDocumentAsset(result);
     return result;
@@ -216,13 +220,14 @@ export async function uploadDocumentAsset(
 export async function deleteDocumentAsset(
     documentId: string,
     assetId: string,
+    expectedUserId?: string,
 ): Promise<{ retained: boolean }> {
     const clearGen = cacheState.clearGen;
     const result = await api<{ retained: boolean }>(
         `/api/documents/${encodeURIComponent(documentId)}/assets/${
             encodeURIComponent(assetId)
         }`,
-        { method: "DELETE" },
+        { method: "DELETE", expectedUserId },
     );
     assertCurrentCache(clearGen);
     removeCachedDocumentAsset(documentId, assetId);

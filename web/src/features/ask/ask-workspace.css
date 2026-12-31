@@ -78,6 +78,10 @@
     container: history-sidebar / size;
 }
 @container history-sidebar (max-height: 22rem) {
+    /* Let the filters use the first row while open in a landscape drawer. */
+    .ask-sidebar__top:has(.ask-history-filter-trigger[aria-expanded="true"]) > :is(.ask-sidebar__top-row, .ask-sidebar__nav-item) {
+        display: none;
+    }
     .ask-sidebar__top:has(> .ask-sidebar__nav-item) {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
@@ -2452,7 +2456,8 @@
             width: 6px;
             height: 6px;
             border-radius: 1px;
-            background: var(--vivid-fill);
+            /* The solid button fill is too dark on an active dark sidebar row. */
+            background: var(--accent);
             border: 1px solid var(--vivid-ink-border);
             box-shadow: none;
             &::after {
@@ -3013,15 +3018,11 @@
     :is(.ask-thinking-indicator__pulse, .ask-jump-latest__pulse, .ask-sidebar__streaming-dot),
     [data-visual-style="retro"] :is(.ask-thinking-indicator__pulse, .ask-sidebar__streaming-dot) {
         animation: none;
-        opacity: 0.72;
+        opacity: 1;
         box-shadow: none;
     }
     [data-visual-style="vivid"]:not([data-contrast="more"]) :is(.ask-thinking-indicator__pulse, .ask-sidebar__streaming-dot)::after {
         animation: none;
-    }
-    [data-visual-style="vivid"]:not([data-contrast="more"]) .ask-thinking-indicator__pulse,
-    [data-visual-style="vivid"]:not([data-contrast="more"]) .ask-sidebar__item:not(:hover, :focus-within, [data-menu-open="true"]) .ask-sidebar__streaming-dot {
-        opacity: 1;
     }
     .ask-header[data-search-open="true"] .ask-inline-search .ask-inline-search__collapsible,
     .ask-header__title-edit-icon {

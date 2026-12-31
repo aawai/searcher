@@ -34,6 +34,17 @@ test("switching keeps text drafts of history conversations but not attachments",
     );
 });
 
+test("临时首图接管期间，即使编辑器已清空也要确认离开", () => {
+    const pending = { ...NOTHING, adoptingImage: true };
+    const temporary = { ...pending, temporary: true };
+    for (const leave of ["switch", "close"] as const) {
+        assertEquals(needsConfirmation(temporary, leave), true);
+        assertEquals(lossDescriptions(temporary, leave), ["临时对话离开后将清空且无法恢复。"]);
+        assertEquals(needsConfirmation(pending, leave), false);
+    }
+    assertEquals(warnsOnUnload(temporary), true);
+    assertEquals(warnsOnUnload(pending), false);
+});
 test("an unsent image is local even in a saved conversation", () => {
     const loss = { ...NOTHING, imageDraft: true };
     for (const leave of ["switch", "close", "logout"] as const) {

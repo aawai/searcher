@@ -15,8 +15,12 @@ export function imageTask(task: TaskSnapshot) {
     return task.kind === "image-generation" || task.kind === "image-editing";
 }
 
+// Historical checks need positions and task identity, never prompts or assets.
+export type ImageEvidenceCell = (Pick<ImageSlot, "type" | "taskId" | "position"> & { uncertain?: boolean })
+    | Extract<ImageCell, { type: "image-deleted" }>;
+
 interface Checkpoint { count: number; saved: number; failed: number[] }
-function checkpoint(progress: unknown, cells: ImageCell[], id: string) {
+function checkpoint(progress: unknown, cells: ImageEvidenceCell[], id: string) {
     if (!progress || typeof progress !== "object") return;
     const { count, saved, failed } = progress as Checkpoint;
     if (count !== cells.length || count < 1 || count > 4 || !Number.isInteger(saved) || saved < 0 || !Array.isArray(failed)) return;
@@ -33,13 +37,14 @@ function checkpoint(progress: unknown, cells: ImageCell[], id: string) {
 
 // Attempts are ordinal, not slot ids. Only a settled prefix, a matching
 // checkpoint and the same message prefix prove which request is in flight.
-function serial(task: TaskSnapshot, cells: ImageCell[]) {
+function serial(task: TaskSnapshot, cells: ImageEvidenceCell[]) {
     if (!Number.isSafeInteger(task.generation) || !Number.isSafeInteger(task.seq)) return;
     const point = checkpoint(task.progress, cells, task.taskId);
     if (!point) return;
     const { done, count } = point;
     const active = isTaskActive(task.status);
-    if (task.status === "queued" || (task.status === "partial" && point.failed.length === done)) return;
+    // An interrupted batch is partial after any settled attempt, even a failed one.
+    if (task.status === "queued" || (task.status === "partial" && !done)) return;
     for (let i = done; i < count; i++) {
         if (cells[i].type !== (active ? "image-pending" : "image-failed")) return;
     }
@@ -57,6 +62,10 @@ function serial(task: TaskSnapshot, cells: ImageCell[]) {
 }
 
 export function projectImageBatch(id: string, cells: ImageCell[], task?: TaskSnapshot, uncertainMessage = false, now = Date.now()) {
+    return imageBatchEvidence(id, cells, task, uncertainMessage, now);
+}
+
+export function imageBatchEvidence<Cell extends ImageEvidenceCell>(id: string, cells: Cell[], task?: TaskSnapshot, uncertainMessage = false, now = Date.now()) {
     const active = !!task && isTaskActive(task.status);
     const expired = task?.expiresAt !== undefined && task.expiresAt <= now;
     const unknown = uncertainMessage || (!!task && uncertainOutcome(task)) || cells.some(cell => cell.type === "image-failed" && cell.uncertain);

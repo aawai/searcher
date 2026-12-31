@@ -1,6 +1,7 @@
 import type { BrowserContextOptions, Page } from "playwright";
 import { expect, test } from "vitest";
 import { workspacePhotos } from "./helpers/ai-photos.ts";
+import { workspaceInk } from "./helpers/ai-workspace-ink.ts";
 import { identitySample, imageSample, seedReading } from "./helpers/ai-workspace-samples.ts";
 import { AiSpaceService } from "../../src/features/ai/space-service.ts";
 import { AiBlobStore } from "../../src/internal/storage/binary-asset-store.ts";
@@ -273,8 +274,12 @@ test.each(cases)("一键确认横竖双图，多主题下占位、侧栏与按�
             if (narrow) await action(browser, "history").first().tap();
             const sidebar = narrow ? browser.locator("[data-ask-drawer]") : browser;
             const gallery = sidebar.locator('[data-ask-action="image-gallery"]');
-            const dot = sidebar.locator('.ask-sidebar__item.is-active[data-streaming="true"] .ask-sidebar__streaming-dot');
+            const row = sidebar.locator('[data-streaming="true"]:has(> [data-ask-conversation][aria-current="page"])');
+            const dot = row.locator('[role="img"][data-streaming="true"]');
             await dot.waitFor();
+            await settlePresentation(browser, row);
+            expect((await workspaceInk(browser)).activity?.ink, label).toBeGreaterThanOrEqual(3);
+            expect(await row.locator('[role="status"],[aria-live]').count()).toBe(0);
             if (reduced || highContrast) {
                 const status = await dot.evaluate((element) => ({
                     motion: getComputedStyle(element).animationName,

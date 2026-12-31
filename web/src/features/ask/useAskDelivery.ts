@@ -15,7 +15,7 @@ import type { ContextPreview, ContextSelection } from "@shared/ai/context.ts";
 import type { SpaceSummary } from "@shared/ai/spaces.ts";
 import { createRandomId } from "../../lib/random-id.ts";
 import { api, ApiError, json } from "../../lib/api.ts";
-import { matchesInspection, previewFingerprint } from "./context-fingerprint.ts";
+import { matchesDraft, matchesInspection, previewFingerprint } from "./context-fingerprint.ts";
 import { errorMessage } from "../../app/state.tsx";
 import type {
     UseAskStreamResult,
@@ -50,7 +50,7 @@ interface Options {
     isCurrent?: () => boolean;
     guard: string | null;
     historyGuard: string | null;
-    view: Pick<ConversationView, "side" | "leaf" | "accept" | "refresh" | "follow">;
+    view: Pick<ConversationView, "side" | "leaf" | "locatingLeaf" | "navigationCurrent" | "accept" | "refresh" | "follow">;
     tasks: ChatTaskState;
     signalEpoch: React.MutableRefObject<number>;
     onError: (value: string | null) => void;
@@ -95,6 +95,10 @@ function replayContext(previous: AiMessageDto["context"]): ContextSelection {
 
 interface Inspection {
     preview: ContextPreview;
+    request: ChatStreamRequest;
+    provider?: string;
+    model?: string;
+    resourceEpoch: number;
     fingerprint: string;
     attachments?: AttachmentInput[];
 }
@@ -193,20 +197,18 @@ export function useAskDelivery(opts: Options) {
         [],
     );
     useLayoutEffect(() => {
-        preview.current = null;
         scope.current++;
     }, [
         opts.draftIdentity, opts.isCurrent, opts.accountId, opts.historyEnabled,
         opts.systemInstruction, settings, spaceId, space?.revision, context, conversation?.id,
         conversation?.revision, opts.resourceEpoch, model?.providerName,
-        view.side?.id, view.leaf, model?.id, model?.configurationId, model?.providerId,
+        view.side?.id, view.leaf, view.locatingLeaf, model?.id, model?.configurationId, model?.providerId,
         model?.modelId, tasks.active?.taskId, tasks.recovering, canSend,
     ]);
-    // A successful switch changes both fields. In-flight sends check this pair
-    // against the actual PATCH receipt, not against a blanket epoch invalidation.
+    // Keep the last review across external updates, not across different drafts.
     useLayoutEffect(() => {
         preview.current = null;
-    }, [conversation?.activeLeafMessageId, conversation?.branchRevision]);
+    }, [opts.accountId, opts.draftIdentity, view.leaf, view.side?.id]);
     useLayoutEffect(() => {
         if (reviewRequired) {
             setReviewRequired(false);
@@ -218,7 +220,7 @@ export function useAskDelivery(opts: Options) {
         attachments?: AttachmentInput[],
         options?: SendChatRequestOptions,
     ): Promise<boolean> {
-        if (sending.current || session.current.draftIdentity !== opts.draftIdentity)
+        if (sending.current || session.current.view.locatingLeaf || session.current.draftIdentity !== opts.draftIdentity)
             return false;
         if (tasks.active || tasks.recovering) {
             onError(tasks.recovering ? "正在核实上轮进度，请稍后再发送。" : "请先停止生成或等待本轮结束。");
@@ -247,6 +249,17 @@ export function useAskDelivery(opts: Options) {
             onError("当前仅可浏览其他版本，请回到原分支发送。");
             return false;
         }
+        const request = build(text, attachments, options, route);
+        const reviewed = editing ? null : preview.current;
+        const inspected = reviewed && matchesInspection(reviewed, request) &&
+            reviewed.provider === recipient.providerName && reviewed.model === recipient.displayName ? reviewed : undefined;
+        if (reviewed && !inspected) {
+            if (matchesDraft(reviewed.request, request)) {
+                requireReview("对话、接收方或发送范围已变化，请重新核对。");
+                return false;
+            }
+            preview.current = null;
+        }
         sending.current = true;
         opts.holdVision?.(true);
         setBusy(true);
@@ -256,18 +269,17 @@ export function useAskDelivery(opts: Options) {
         const startScope = scope.current;
         const version = opts.getDraftVersion();
         const confirmDraft = editing ? undefined : opts.capture();
-        const request = build(text, attachments, options, route);
-        const inspected = !editing && preview.current && matchesInspection(preview.current, request)
-            ? preview.current.preview : undefined;
-        if (!editing && !inspected) preview.current = null;
+        const refreshInspection = inspected && (inspected.resourceEpoch !== opts.resourceEpoch ||
+            inspected.preview.references?.some(ref => ref.type === "conversation" || ref.type === "message" || ref.policy === "follow") ||
+            !!inspected.preview.historyIds?.length);
         const previewRequired = request.context?.reading === "analyze";
         let switched: AiConversationDto | undefined;
         const current = () => {
             const latest = session.current;
-            return intent === requestId.current && startEpoch === opts.signalEpoch.current &&
+            return intent === requestId.current && view.navigationCurrent() && startEpoch === opts.signalEpoch.current &&
                 latest.draftIdentity === opts.draftIdentity && latest.accountId === opts.accountId &&
                 latest.conversation?.id === conversation?.id && latest.view.leaf === view.leaf &&
-                latest.view.side?.id === view.side?.id;
+                !latest.view.locatingLeaf && latest.view.side?.id === view.side?.id;
         };
         function conflict(reason: string) {
             if (!current()) return;
@@ -292,24 +304,32 @@ export function useAskDelivery(opts: Options) {
                 next.model.providerId !== recipient.providerId || next.model.modelId !== recipient.modelId ||
                 (!editing && (latest.context !== context || opts.getDraftVersion() !== version))
             ) {
-                if (switching) conflict("问题、接收方或发送范围已变化，请重新核对。");
+                if (switching || inspected) conflict("问题、接收方或发送范围已变化，请重新核对。");
                 return false;
             }
             const reason = (editing ? latest.historyGuard : latest.guard) || latest.restricted(request.context);
-            if (reason) onError(reason);
+            if (reason) {
+                if (switching || inspected) conflict(reason);
+                else onError(reason);
+            }
             return !reason;
         };
         let dispatching = false;
         try {
             if (!authorized()) return false;
-            let expected = inspected;
+            let expected = inspected?.preview;
             if (switching) {
-                expected ??= await preflight();
+                // A history search with no matches can acquire one after review; a
+                // followed document can change without a conversation event. Neither
+                // can be inferred from the old manifest before a destructive PATCH.
+                const target = await preflight();
                 if (!authorized()) return false;
-                if (expected.problems.length) {
-                    conflict(expected.problems.join(" "));
+                const change = target.problems.join(" ") || (expected && scopeChange(expected, target));
+                if (change) {
+                    conflict(change);
                     return false;
                 }
+                expected = target;
                 switched = await view.accept(conflict);
                 if (!switched) return false;
                 if (switched.id !== conversation.id || switched.activeLeafMessageId !== view.leaf ||
@@ -324,7 +344,7 @@ export function useAskDelivery(opts: Options) {
                 request.expectedBranchRevision = switched.branchRevision;
                 request.expectedRevision = switched.revision;
             }
-            if (switching || previewRequired) {
+            if (switching || previewRequired || refreshInspection) {
                 const proposed = await preflight();
                 if (!authorized()) return false;
                 const changed = proposed.problems.join(" ") || (expected && scopeChange(expected, proposed));
@@ -334,7 +354,7 @@ export function useAskDelivery(opts: Options) {
                     return false;
                 }
                 request.previewId = proposed.previewId;
-            } else if (inspected) request.previewId = inspected.previewId;
+            } else if (expected) request.previewId = expected.previewId;
             request.requestKey = createRandomId();
             let accepted: StreamMeta | undefined;
             let completed = false;
@@ -354,6 +374,7 @@ export function useAskDelivery(opts: Options) {
                     if (intent !== requestId.current) return;
                     accepted = meta;
                     if (!conversation) opts.onAdopt?.(meta.conversationId);
+                    if (!view.navigationCurrent()) return;
                     preview.current = null;
                     if (meta.assistantMessageId)
                         view.follow(
@@ -362,10 +383,16 @@ export function useAskDelivery(opts: Options) {
                         );
                 },
             });
-            if (rejection && !accepted && intent === requestId.current &&
+            if (!accepted && view.navigationCurrent() && intent === requestId.current &&
                 opts.signalEpoch.current === startEpoch + 1 && session.current.draftIdentity === opts.draftIdentity) {
-                requireReview((switched ? "已切换分支，未发送。" : "") + rejection);
-                void session.current.view.refresh({ replaceWindow: true });
+                if (rejection) {
+                    requireReview((switched ? "已切换分支，未发送。" : "") + rejection);
+                    void session.current.view.refresh({ replaceWindow: true });
+                } else if (!ok && inspected) {
+                    // Restoring a detached file can assign a new attachment ID. Keep the
+                    // stream error, but never silently downgrade the retry to an unreviewed send.
+                    setReviewRequired(true);
+                }
             }
             if (
                 completed &&
@@ -382,9 +409,10 @@ export function useAskDelivery(opts: Options) {
             // Once accepted the question has a server ID; a new retry must be an explicit action.
             return ok || !!accepted;
         } catch (error) {
-            if (!dispatching && (switching || error instanceof ApiError && [403, 404, 409].includes(error.code))) {
+            const stale = switching || error instanceof ApiError && [403, 404, 409].includes(error.code);
+            if (!dispatching && (inspected || stale)) {
                 conflict(errorMessage(error));
-                if (current()) void view.refresh({ replaceWindow: true });
+                if (stale && current()) void view.refresh({ replaceWindow: true });
             } else if (intent === requestId.current) onError(errorMessage(error));
             return false;
         } finally {
@@ -418,14 +446,18 @@ export function useAskDelivery(opts: Options) {
                 requireReview(value.problems.join(" "));
                 return;
             }
-            preview.current = value ? { preview: value, fingerprint: previewFingerprint(request), attachments: request.attachments } : null;
+            preview.current = value ? {
+                preview: value, request, provider: model?.providerName, model: model?.displayName,
+                resourceEpoch: opts.resourceEpoch,
+                fingerprint: previewFingerprint(request), attachments: request.attachments,
+            } : null;
             if (value && reviewRequired) {
                 setReviewRequired(false);
                 onError(null);
             }
         },
-        disabled: busy || reviewRequired || !!opts.guard || !!tasks.active || tasks.recovering || !model,
-        label: tasks.recovering ? "核实进度中" : "发送（Enter）",
+        disabled: busy || view.locatingLeaf || reviewRequired || !!opts.guard || !!tasks.active || tasks.recovering || !model,
+        label: view.locatingLeaf ? "等待选定回答" : tasks.recovering ? "核实进度中" : "发送（Enter）",
     };
 }
 export type AskDelivery = ReturnType<typeof useAskDelivery>;

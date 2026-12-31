@@ -120,11 +120,17 @@ test("联网默认值只适用于新研究，保留手动选择并服从空间�
     }));
 });
 
-test("重启研究沿用指定网页范围，不因渠道可用扩大联网授权", async () => {
+test.each([false, true])("重启研究沿用指定网页范围，切回新研究不保留种子（已提交：%s）", async (submit) => {
     await withMockFetch(async (input) => {
         const url = requestPath(input);
         if (url.includes("/history/")) return okEnvelopeResponse([{ taskId: "a", plan: "核对", createdAt: 1 }]);
         if (url.endsWith("/channel")) return okEnvelopeResponse({ search: { name: "搜索", version: "v" } });
+        if (url.endsWith("/tasks")) return okEnvelopeResponse({ taskId: "b" });
+        if (url.endsWith("/research/b")) return okEnvelopeResponse({
+            request: { plan: "已重新研究", pages: [], sources: [], web: false },
+            task: { status: "succeeded", attempts: [], budget: { maxCalls: 2, maxDurationMs: 300000 } },
+            evidence: [], gaps: [], finished: true,
+        });
         if (!url.endsWith("/research/a")) return okEnvelopeResponse([]);
         return okEnvelopeResponse({
             request: { plan: "核对", modelPk: "m", pages: ["https://example.org"], sources: [], web: false },
@@ -144,7 +150,15 @@ test("重启研究沿用指定网页范围，不因渠道可用扩大联网授�
         await ctx.actFlush(() => Array.from(ctx.document.querySelectorAll("button")).find((b) => b.textContent === "重新研究")!.click());
         expect(ctx.mustQuery('[role="checkbox"]').getAttribute("aria-checked")).toBe("false");
         expect(ctx.mustQuery<HTMLTextAreaElement>('[data-ask-field="research-pages"]').value).toBe("https://example.org");
-        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="research-new"]').click());
+        if (submit) {
+            await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="research-submit"]').click());
+            expect(ctx.mustQuery(".research-topic").textContent).toBe("已重新研究");
+            await ctx.actFlush(() => ctx.mustQuery('[aria-label="研究记录"]').click());
+            const option = Array.from(ctx.document.querySelectorAll<HTMLElement>('[role="option"]')).find(el => el.textContent === "新研究");
+            await ctx.actFlush(() => option!.click());
+        } else {
+            await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="research-new"]').click());
+        }
         expect(ctx.mustQuery<HTMLTextAreaElement>('[data-ask-field="research-plan"]').value).toBe("");
         expect(ctx.mustQuery<HTMLTextAreaElement>('[data-ask-field="research-pages"]').value).toBe("");
         expect(ctx.mustQuery('[role="checkbox"]').getAttribute("aria-checked")).toBe("true");

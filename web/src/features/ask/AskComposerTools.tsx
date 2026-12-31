@@ -34,6 +34,9 @@ export function SessionImages({ session: s, entry, onReturn }: Props & { entry?:
         <ImageBatchStatus session={s} />
         <ImageStudio
             workspace={s.studio}
+            adopting={!!s.adoptingImage}
+            bindingChat={s.bindingChat}
+            messages={s.messages}
             tasks={s.tasks.tasks}
             onVerify={s.tasks.verify}
             revokedImageIds={s.tasks.revokedImageIds}
@@ -65,7 +68,7 @@ export function SessionToolActions({ session: s, select, text }: Props & {
             {(s.can("images", "send") || s.studio.dirty) && (
                 <Button variant="ghost" type="button" data-ask-action="image-create" disabled={!!s.view.side} onClick={() => {
                     select(null);
-                    s.openImage("generate", text);
+                    s.openImage("generate", s.studio.dirty ? undefined : text);
                 }}>{s.view.side ? "返回主线后可生成图片" : s.studio.dirty ? "继续创作" : "生成图片"}</Button>
             )}
             <Button type="button" variant="ghost" data-ask-action="workbench"
@@ -90,22 +93,10 @@ export function SessionToolActions({ session: s, select, text }: Props & {
     );
 }
 
-// Dialog ownership must outlive the menu that launched it. Keep comparison retry keys
-// scoped to the conversation, including when the user closes and reopens the panel.
-export function SessionToolPanel({ session: s, active, close, text, returnFocus }: Props & {
-    active: SessionTool | null;
-    close: (toComposer?: boolean) => void;
-    returnFocus: RefObject<HTMLTextAreaElement | null>;
-    text: string;
-}) {
+function useSessionSources(s: AskSession, open: boolean) {
     const { conversation, spaceId } = s;
-    const research = active === "research" || !!s.researchId;
-    function closeResearch() {
-        s.setResearchId(undefined);
-        close();
-    }
     const materials = useSpaceResource<SourceVersion[]>(
-        conversation?.historyEnabled && (research || active === "compare") ? "/api/ai/sources" : null,
+        conversation?.historyEnabled && open ? "/api/ai/sources" : null,
         s.spaces.catalogEpoch,
         s.owner ?? "",
     );
@@ -115,6 +106,27 @@ export function SessionToolPanel({ session: s, active, close, text, returnFocus 
     const retry = materials.error && (
         <Button type="button" variant="ghost" onClick={materials.refresh}>资料读取失败，重试</Button>
     );
+    return { sources, sourceError: retry };
+}
+
+export function SessionResearch({ session: s, onClose }: Props & { onClose: () => void }) {
+    const materials = useSessionSources(s, true);
+    return <ResearchPanel conversation={s.conversation} spaceId={s.spaceId} models={s.models}
+        initialTaskId={s.researchId} toolPreference={s.space?.toolPreference} onSubmitted={s.tasks.track}
+        {...materials} onClose={onClose}
+        onOpen={(id, message) => { onClose(); s.open(id, message); }} />;
+}
+
+// Dialog ownership must outlive the menu that launched it. Keep comparison retry keys
+// scoped to the conversation, including when the user closes and reopens the panel.
+export function SessionToolPanel({ session: s, active, close, text, returnFocus }: Props & {
+    active: SessionTool | null;
+    close: (toComposer?: boolean) => void;
+    returnFocus: RefObject<HTMLTextAreaElement | null>;
+    text: string;
+}) {
+    const { conversation, spaceId } = s;
+    const materials = useSessionSources(s, active === "compare");
     return (
         <>
             {active === "workbench" && (
@@ -124,15 +136,10 @@ export function SessionToolPanel({ session: s, active, close, text, returnFocus 
             )}
             {conversation?.historyEnabled && (
                 <>
-                    {research && (
-                        <ResearchPanel conversation={conversation} spaceId={spaceId} models={s.models}
-                            initialTaskId={s.researchId} toolPreference={s.space?.toolPreference} onSubmitted={s.tasks.track}
-                            sources={sources} sourceError={retry} onClose={closeResearch}
-                            onOpen={(id, message) => { closeResearch(); s.open(id, message); }} />
-                    )}
+                    {active === "research" && !s.researchId && <SessionResearch session={s} onClose={close} />}
                     <ComparisonPanel open={active === "compare"} onClose={close}
                         conversation={conversation} messages={s.messages} models={s.models}
-                        sources={sources} sourceError={retry} onSubmitted={s.tasks.track}
+                        {...materials} authorizationEpoch={s.spaces.epoch} onSubmitted={s.tasks.track}
                         readingLeaf={s.view.leaf} returnFocus={returnFocus}
                         onContinue={(id) => { close(true); void s.view.readComparison(id); }} />
                 </>
@@ -152,6 +159,7 @@ export function SessionContext({ session: s, open, onOpenChange, fallbackFocus }
         [attachments],
     );
     // The runtime detaches files from the editor while the adapter prepares them.
+    const detached = useAuiState(({ composer }) => !!composer.submission);
     const vision = useAuiState(({ composer }) =>
         (composer.submission?.attachments ?? composer.attachments).some(a => a.type === "image"),
     );
@@ -163,7 +171,7 @@ export function SessionContext({ session: s, open, onOpenChange, fallbackFocus }
             open={open} onOpenChange={onOpenChange} hideWhenEmpty fallbackFocus={fallbackFocus}
             conversation={s.conversation}
             messages={s.messages}
-            request={request}
+            request={request} detached={detached || d.busy}
             model={s.model} entries={editor.entries} referenceError={editor.referenceError}
             scopeError={d.reviewRequired ? s.feedback.messages.send : undefined}
             epoch={s.spaces.epoch}
@@ -358,6 +366,7 @@ export function SessionNavigation({ session: s }: Props) {
         !sides.length &&
         !space &&
         !view.reviewing &&
+        !view.locatingLeaf &&
         !view.notice &&
         !showBottom &&
         !view.loading &&
@@ -366,6 +375,7 @@ export function SessionNavigation({ session: s }: Props) {
         return null;
     return (
         <div className="ask-session-navigation">
+            {view.locatingLeaf && <Button size="sm" variant="ghost" data-ask-action="cancel-leaf" onClick={view.back}>取消选择</Button>}
             {view.reviewing && <>
                 <span data-ask-reading-leaf={view.leaf} role="status">{s.can("chat", "write")
                     ? "已选此回答，发送时切换分支" + (conversation?.summaryThroughId ? "并清除阶段摘要" : "")

@@ -581,6 +581,92 @@ it("按 ID 核实历史图片，合并并行读取，同序号仍返回权威快
     }
 });
 
+it("图片断流后迟到的列表不能恢复停止权限，排队批次仍可停止一次", async () => {
+    const list = Promise.withResolvers<Response>();
+    const queued: TaskSnapshot = { ...image, taskId: "queued", status: "queued" };
+    request.mockReturnValueOnce(list.promise)
+        .mockResolvedValueOnce(reply({ ...queued, seq: 2, status: "cancelled" }))
+        .mockResolvedValueOnce(Response.json({ status: false }, { status: 404 }));
+    observer.focusConversation("c");
+    await tick();
+    observer.track(image);
+    observer.track(queued);
+    streams[0]!.onerror({});
+    list.resolve(reply([image, queued]));
+    await tick();
+    expect(observer.getSnapshot().recoveringImageIds.has("pic")).toBe(true);
+    expect(observer.getSnapshot().tasks).toEqual([queued]);
+    await observer.cancel("pic");
+    await Promise.all([observer.cancel("queued"), observer.cancel("queued")]);
+    await vi.advanceTimersByTimeAsync(1200);
+    await observer.cancel("pic");
+    expect(observer.getSnapshot().revokedImageIds.has("pic")).toBe(true);
+    expect(observer.getSnapshot().controls).toEqual([]);
+    expect(request.mock.calls.map(([url, init]) => [url, init?.method ?? "GET"])).toEqual([
+        ["/api/ai/tasks", "GET"], ["/api/ai/tasks/queued/cancel", "POST"], ["/api/ai/tasks/pic", "GET"],
+    ]);
+});
+
+it("同一图片再次被拒后作废旧核实，其他任务更新不影响核实", async () => {
+    request.mockResolvedValueOnce(reply([image]))
+        .mockResolvedValueOnce(Response.json({ status: false }, { status: 404 }))
+        .mockResolvedValueOnce(Response.json({ status: false }, { status: 404 }));
+    await tick();
+    await expect(observer.verify("pic", "image")).rejects.toMatchObject({ code: 404 });
+    const prior = observer.getSnapshot().revokedImageIds;
+    observer.track(base);
+    expect(observer.getSnapshot().revokedImageIds).toBe(prior);
+    await expect(observer.verify("pic", "image")).rejects.toMatchObject({ code: 404 });
+    expect(observer.getSnapshot().revokedImageIds.revision!("pic")).toBeGreaterThan(prior.revision!("pic"));
+});
+
+it.each(["poll", "refresh", "logout", "manual", "notification", "late404", "check-active"])("控制查询先结束，脱敏停止回执只对原账户有效：%s", async mode => {
+    const control = { taskId: "t", status: "running", redacted: true };
+    const post = Promise.withResolvers<Response>();
+    request.mockResolvedValueOnce(reply([control])).mockReturnValueOnce(post.promise);
+    if (mode === "refresh") request.mockResolvedValueOnce(reply([control]));
+    request.mockResolvedValueOnce(Response.json({ status: false }, { status: 404 }));
+    await tick();
+    const stop = observer.cancel("t");
+    if (mode === "refresh") observer.refresh();
+    if (mode === "check-active") {
+        observer.invalidateTask("t", "manual");
+        await tick();
+    } else await vi.advanceTimersByTimeAsync(10_000);
+    expect(request.mock.calls.at(-1)?.[0]).toBe("/api/ai/tasks/t/control");
+    expect(observer.getSnapshot().controls).toEqual([]);
+    if (mode === "manual" || mode === "notification") {
+        const before = request.mock.calls.length;
+        observer.invalidateTask("t", mode);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(request.mock.calls).toHaveLength(before);
+    }
+    if (mode === "late404") {
+        request.mockResolvedValueOnce(Response.json({ status: false }, { status: 404 }));
+        await expect(observer.verify("t")).rejects.toMatchObject({ code: 404 });
+    }
+    if (mode === "logout") close();
+    post.resolve(reply({ ...control, status: "cancelled" }));
+    await expect(stop).resolves.toBe(mode !== "logout");
+    expect(observer.getSnapshot().tasks).toEqual([]);
+    expect(observer.getSnapshot().cancellingIds.has("t")).toBe(false);
+    expect(settled).not.toHaveBeenCalled();
+});
+
+it("停止丢回执自动核实期间的重复点击不算成功，拒绝错误脱敏状态", async () => {
+    const check = Promise.withResolvers<Response>();
+    request.mockResolvedValueOnce(reply([base])).mockRejectedValueOnce(new Error("offline"))
+        .mockReturnValueOnce(check.promise).mockResolvedValueOnce(reply({ taskId: "t", redacted: true, status: "running" }));
+    await tick();
+    await expect(observer.cancel("t")).rejects.toThrow("未能确认停止");
+    await tick();
+    await expect(observer.cancel("t")).resolves.toBe(false);
+    expect(request.mock.calls.map(([path]) => path)).toEqual(["/api/ai/tasks", "/api/ai/tasks/t/cancel", "/api/ai/tasks/t"]);
+    check.resolve(reply(base));
+    await tick();
+    await expect(observer.cancel("t")).rejects.toThrow("未能确认停止");
+    expect(observer.getSnapshot().cancellingIds.has("t")).toBe(true);
+});
 it("并发停止只提交一次，丢回执后仅在重新授权成功后再次开放", async () => {
     const lost = Promise.withResolvers<Response>();
     request.mockResolvedValueOnce(reply([image])).mockReturnValueOnce(lost.promise)

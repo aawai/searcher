@@ -24,22 +24,27 @@ type Messages = Partial<Record<Operation, string>>;
 export function useAskFeedback(owner: string | null, routeId?: string) {
     const [draft, setDraft] = useState(0);
     const scope = useMemo(() => ({ owner, routeId, draft }), [owner, routeId, draft]);
-    const [state, setState] = useState<{ scope: typeof scope; messages: Messages }>({ scope, messages: {} });
+    const [state, setState] = useState<{ scope: typeof scope; messages: Messages; stopTaskId?: string }>({ scope, messages: {} });
     if (state.scope !== scope) setState({ scope, messages: {} });
     const channel = useMemo(() => {
-        function report(operation: Operation, message: string | null) {
+        function update(operation: Operation, message: string | null, taskId?: string, checking = false) {
             setState((previous) => {
-                if (previous.scope !== scope || previous.messages[operation] === (message || undefined))
-                    return previous;
+                if (previous.scope !== scope) return previous;
+                if (operation === "stop" && (!message || checking) && previous.stopTaskId !== taskId) return previous;
+                const stopTaskId = operation === "stop" ? (message ? taskId : undefined) : previous.stopTaskId;
+                if (previous.messages[operation] === (message || undefined) && stopTaskId === previous.stopTaskId) return previous;
                 const messages = { ...previous.messages };
                 if (message) messages[operation] = message;
                 else delete messages[operation];
-                return { scope, messages };
+                return { scope, messages, stopTaskId };
             });
         }
-        const forOperation = (name: Operation) => (message: string | null) => report(name, message);
+        const report = (name: Exclude<Operation, "stop">, message: string | null) => update(name, message);
+        const forOperation = (name: Exclude<Operation, "stop">) => (message: string | null) => report(name, message);
         return {
             report,
+            stop: (taskId: string, message: string | null) => update("stop", message, taskId),
+            stopCheckFailed: (taskId: string, message: string) => update("stop", message, taskId, true),
             action: forOperation("action"),
             read: forOperation("read"),
             history: forOperation("history"),
@@ -48,7 +53,8 @@ export function useAskFeedback(owner: string | null, routeId?: string) {
             newDraft: () => setDraft((current) => current + 1),
         };
     }, [scope]);
-    return { channel, messages: state.scope === scope ? state.messages : {} };
+    return { channel, messages: state.scope === scope ? state.messages : {},
+        stopTaskId: state.scope === scope ? state.stopTaskId : undefined };
 }
 
 export type AskFeedback = ReturnType<typeof useAskFeedback>;

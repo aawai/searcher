@@ -367,3 +367,45 @@ test("连接明确否定的能力在编辑框中禁用并展示原因", async ()
         expect(text).toContain("可能过期");
     }));
 });
+
+
+test("保存别名后仅重置能力草稿，保留未提交的费率及其原始版本", () => {
+    const manual = { kind: "metered", currency: "CNY", unit: "1M", prices: { input: "1" } };
+    const writes: unknown[] = [];
+    return withMockFetch(async (url, options) => {
+        if (!requestPath(url).endsWith("/pricing")) return okEnvelopeResponse(aiStage("write"));
+        if (options?.method === "PATCH") writes.push(JSON.parse(String(options.body)));
+        return okEnvelopeResponse({ revision: "price-v1", manual, effective: null, automatic: null });
+    }, () => withMounted(async ctx => {
+        const { ReasoningConfigDialog } = await import("./ReasoningConfigDialog.tsx");
+        const pending = createDeferred<null>();
+        const save = vi.fn(() => pending.promise);
+        const render = (alias: string) => ctx.render(<EscapeLayerProvider>
+            <ReasoningConfigDialog open allowPricing model={{ ...model, alias }} working={false}
+                onRefresh={async () => {}} onSave={save} onRevert={vi.fn()} onClose={vi.fn()} />
+        </EscapeLayerProvider>);
+        await render("原名");
+        const prices = Array.from(ctx.document.querySelectorAll("details")).find(el => el.textContent?.includes("模型价格与估算"))!;
+        await ctx.actFlush(() => {
+            prices.open = true;
+            prices.dispatchEvent(new Event("toggle"));
+        });
+        const price = 'input[aria-label="输入单价"]';
+        const fill = (selector: string, value: string) => ctx.actFlush(() => {
+            const input = ctx.mustQuery<HTMLInputElement>(selector);
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await fill(price, "2.01");
+        await fill("#ai-model-alias", "新名");
+        await ctx.actFlush(() => button(ctx.document, "保存")!.click());
+        expect(save).toHaveBeenCalledWith(model.id, undefined, undefined, { alias: "新名" });
+        await render("新名");
+        await ctx.actFlush(() => pending.resolve(null));
+        expect(button(ctx.document, "保存")!.disabled).toBe(true);
+        expect(ctx.mustQuery<HTMLInputElement>(price).value).toBe("2.01");
+        expect(writes).toEqual([]);
+        await ctx.actFlush(() => button(ctx.document, "保存费率")!.click());
+        expect(writes).toEqual([{ revision: "price-v1", manual: { ...manual, prices: { input: "2.01" } } }]);
+    }));
+});

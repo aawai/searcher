@@ -26,6 +26,7 @@ interface Options {
         limits?: DraftLimits,
     ) => void;
     validateReference: (ref: DraftReference) => boolean;
+    requestDraftSwitch?: (proceed: () => void) => void;
     onNewDraft?: () => void;
     captureContext?: () => () => void;
     hasLocalBackground?: () => boolean;
@@ -346,12 +347,15 @@ export function useConversationDraft(options: Options) {
             !e.store.get(record.revision, temporary)
         )
             return;
-        if (orphanedSpace(record)) {
-            makeIndependent(record);
-            return;
-        }
         if (!matches(record, e.scope)) {
-            switchDraft(record.scope.newId);
+            const proceed = () => {
+                if (editor.current !== e || !e.store.active || !e.store.get(record.revision, temporary)) return;
+                if (orphanedSpace(record)) makeIndependent(record);
+                else switchDraft(record.scope.newId);
+            };
+            const request = callbacks.current.requestDraftSwitch;
+            if (request) request(proceed);
+            else proceed();
             return;
         }
         const keepingCurrent = record.revision === e.record?.revision;

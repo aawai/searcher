@@ -614,25 +614,31 @@ test("目标分支只预演真实修订，关面板保留完整清单，关闭�
         calls.push(await new Response(init?.body).json());
         return okEnvelopeResponse({ ...preview, summary: false });
     }, () => withMounted(async (ctx) => {
-        const render = (open: boolean, data = "一") => ctx.render(
+        const render = (open: boolean, data = "一", epoch = 0, spaceRevision?: number, revision = 3, detached = false) => ctx.render(
             <EscapeLayerProvider>
-                <ContextInspector {...common} conversation={conversation} onPreview={publish} open={open}
-                    request={{ ...request, attachments: [{ ...request.attachments[0], data }] }} />
+                <ContextInspector {...common} conversation={{ ...conversation, revision }} onPreview={publish} open={open} epoch={epoch} detached={detached}
+                    request={{ ...request, expectedRevision: revision, context: { expectedSpaceRevision: spaceRevision },
+                        attachments: [{ ...request.attachments[0], data }] }} />
             </EscapeLayerProvider>,
         );
-        await render(true);
+        await render(true, "一", 0, 5);
         await ctx.actFlush(() => {}, 210);
         const overview = ctx.mustQuery('[data-ask-preview="ready"]');
         expect(overview.textContent).toContain("清空原阶段摘要");
         expect(overview.textContent).not.toContain("旧摘要");
         expect(overview.textContent).toContain("同名");
         expect(overview.textContent).toContain("附件");
-        expect(calls).toEqual([request]);
-        await render(false);
+        const planned = { ...request, context: { expectedSpaceRevision: 5 } };
+        expect(calls).toEqual([planned]);
+        await render(false, "一", 0, 5);
+        await render(false, "", 0, 5, 3, true);
+        await render(false, "一", 1);
+        await render(false, "一", 1, 5);
+        await render(false, "一", 2, 5, 4);
         expect(publish.mock.calls).toEqual([[{ ...preview, summary: false }]]);
-        await render(false, "二");
+        await render(false, "二", 2, 5, 4);
         expect(publish).toHaveBeenLastCalledWith(null);
-        expect(calls).toEqual([request]);
+        expect(calls).toEqual([planned]);
     }));
 });
 

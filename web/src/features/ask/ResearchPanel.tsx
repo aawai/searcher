@@ -137,6 +137,10 @@ function Workspace(props: Saved) {
             });
         return () => ac.abort();
     }, [props.conversation.id, epoch]);
+    function selectTask(id: string) {
+        setSeed(undefined);
+        setTaskId(id);
+    }
     const current = !canStart && taskId === "" ? history[0]?.taskId : taskId;
     const orphan = current && !history.some((item) => item.taskId === current) ? current : null;
     return (
@@ -169,8 +173,7 @@ function Workspace(props: Saved) {
                         value={current || (seed ? "__restart__" : "__new__")}
                         onValueChange={(value) => {
                             if (!value || value === "__restart__") return;
-                            setTaskId(value === "__new__" ? "" : value);
-                            setSeed(undefined);
+                            selectTask(value === "__new__" ? "" : value);
                         }}
                     >
                         <SelectTrigger aria-label="研究记录"><SelectValue /></SelectTrigger>
@@ -185,7 +188,7 @@ function Workspace(props: Saved) {
                             ))}
                         </SelectContent>
                     </Select>
-                    {seed && canStart && <Button variant="ghost" data-ask-action="research-new" onClick={() => setSeed(undefined)}>新研究</Button>}
+                    {seed && canStart && <Button variant="ghost" data-ask-action="research-new" onClick={() => selectTask("")}>新研究</Button>}
                 </div>
             )}
             {taskId === undefined ? (
@@ -209,7 +212,7 @@ function Workspace(props: Saved) {
                     {...props}
                     seed={seed}
                     start={(id) => {
-                        setTaskId(id);
+                        selectTask(id);
                         setEpoch((v) => v + 1);
                     }}
                 />

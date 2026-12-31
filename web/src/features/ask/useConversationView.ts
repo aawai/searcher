@@ -47,6 +47,7 @@ interface Options {
     setData: React.Dispatch<React.SetStateAction<ConversationFullData | null>>;
     onError: (text: string | null) => void;
     onRead?: (text: string | null) => void;
+    onMissing?: (id: string) => void;
     routeMessage?: string;
     routeId?: string;
     isStreaming: boolean;
@@ -72,6 +73,7 @@ export function useConversationView({
     setData,
     onError,
     onRead,
+    onMissing,
     routeMessage,
     routeId,
     isStreaming,
@@ -90,8 +92,12 @@ export function useConversationView({
     const leaf = current ? current.leaf : active;
     const side = current?.side;
     const [loading, setLoading] = useState(false);
+    // A failed selection cannot silently authorize sending to the old leaf.
+    const [selection, setSelection] = useState<"locating" | "failed">();
+    const locatingLeaf = selection !== undefined;
     const ticket = useRef(0);
     const navigation = useRef(0);
+    const [renderedIntent, setRenderedIntent] = useState(0);
     // Follow ordinary continuations unless a pending write can still move
     // the active branch independently of this later navigation.
     const accepts = useRef<Set<symbol> | null>(null);
@@ -107,16 +113,22 @@ export function useConversationView({
         anchor?: string;
         full?: boolean;
         selectLeaf?: boolean;
+        resolveSelection?: boolean;
         block?: ScrollLogicalPosition;
         accepted?: ConversationFullData["conversation"];
         path?: Cursor;
         restore?: SideThread;
     }>({});
-    function cancelNavigation() {
-        navigation.current++;
+    // A new reading position supersedes older windows, not a send to the same leaf.
+    function cancelReading() {
         ticket.current++;
         pending.current = {};
         setLoading(false);
+    }
+    function cancelNavigation() {
+        setRenderedIntent(++navigation.current);
+        setSelection(undefined);
+        cancelReading();
     }
     const live = useCommittedRef(data);
     const liveRoute = useCommittedRef(routeId);
@@ -167,13 +179,13 @@ export function useConversationView({
         at.current = undefined;
         resumeTop.current = undefined;
     }
-    useEffect(
-        () => () => {
+    useEffect(() => {
+        setRenderedIntent(navigation.current);
+        return () => {
             ticket.current++;
             navigation.current++;
-        },
-        [],
-    );
+        };
+    }, []);
     function sideOrigin() {
         const position = side?.position ?? visiblePosition();
         return {
@@ -256,6 +268,7 @@ export function useConversationView({
             anchor?: string;
             full?: boolean;
             selectLeaf?: boolean;
+            resolveSelection?: boolean;
             locate?: Cursor;
             block?: ScrollLogicalPosition;
             restore?: SideThread;
@@ -269,7 +282,11 @@ export function useConversationView({
         if (!requested || (routeId && routeId !== requested)) return;
         const seq = ++ticket.current;
         if (options.locate || options.restore) {
-            navigation.current++;
+            // Back and side restoration already invalidated the old target.
+            if (options.selectLeaf || options.resolveSelection)
+                setRenderedIntent(++navigation.current);
+            pending.current.resolveSelection = options.selectLeaf || options.resolveSelection || pending.current.resolveSelection;
+            if (pending.current.resolveSelection) setSelection("locating");
             pending.current.path = options.locate;
             pending.current.restore = options.restore;
             pending.current.block = options.block;
@@ -277,8 +294,9 @@ export function useConversationView({
             pending.current.selectLeaf = options.selectLeaf;
         }
         if (options.full) pending.current.full = true;
-        const { anchor, selectLeaf, restore, block, full: loadFull } = pending.current;
+        const { anchor, selectLeaf, resolveSelection, restore, block, full: loadFull } = pending.current;
         if (loadFull || anchor) setLoading(true);
+        let selected = false;
         try {
             const target = anchor ?? options.anchor ??
                 (options.afterTask || focus?.image ? undefined : (focus?.messageId ?? current?.leaf ?? undefined));
@@ -369,11 +387,17 @@ export function useConversationView({
             }
             if (restore) restoreSide(restore, next);
             else if (anchor) {
-                if (preferred?.leaf === anchor && !next.messages.some((m) => m.id === anchor)) {
+                if (resolveSelection && !next.messages.some((m) => m.id === anchor && !m.unloaded)) {
+                    onError("消息已不可用。");
+                } else if (preferred?.leaf === anchor && !next.messages.some((m) => m.id === anchor)) {
                     setView(undefined);
                     setFocus(undefined);
                     onError("消息已不可用。");
-                } else choose(next, anchor, !selectLeaf, preferred, block);
+                } else {
+                    choose(next, anchor, !selectLeaf, preferred, block);
+                    selected = true;
+                    setSelection(undefined);
+                }
             } else if (options.afterTask) {
                 if (pendingResult) {
                     const result = pendingResult.answerId;
@@ -398,12 +422,14 @@ export function useConversationView({
                 error.code === 404 &&
                 !anchor && !options.anchor
             ) {
+                onMissing?.(requested);
                 setData(null);
                 reset();
             }
             (onRead ?? onError)(errorMessage(error));
         } finally {
             if (ticket.current === seq) {
+                if (resolveSelection && !selected) setSelection("failed");
                 pending.current = {};
                 setLoading(false);
             }
@@ -412,10 +438,17 @@ export function useConversationView({
     function locate(messageId: string, block: ScrollLogicalPosition = "center") {
         followed.current = null;
         if (!data) return;
-        if (data.messages.some((m) => m.id === messageId && !m.unloaded)) {
+        // The branch includes unloaded ancestors. Unknown anchors and jumps
+        // outside it must lock the old target until the new path is known.
+        const ancestor = !locatingLeaf && leaf && branch.at(-1)?.id === leaf
+            ? branch.find((m) => m.id === messageId) : undefined;
+        if (ancestor && !ancestor.unloaded) {
+            cancelReading();
+            setFocus({ messageId, block });
+        } else if (!ancestor && data.messages.some((m) => m.id === messageId && !m.unloaded)) {
             cancelNavigation();
             choose(data, messageId, true, readingCursor(data), block);
-        } else void refresh({ anchor: messageId, locate: readingCursor(data), block });
+        } else void refresh({ anchor: messageId, locate: readingCursor(data), block, resolveSelection: !ancestor });
     }
     useEffect(() => {
         if (id && id === routeId && routeMessage) locate(routeMessage);
@@ -461,6 +494,7 @@ export function useConversationView({
         cancelNavigation();
         followed.current = null;
         setNotice("");
+        if (locatingLeaf) setComparisonAnswer(undefined);
         if (side) returnFromSide(side);
         else {
             const path = id && active ? { conversationId: id, leaf: active, intent: "follow" as const } : undefined;
@@ -481,7 +515,9 @@ export function useConversationView({
         return true;
     }
     async function accept(onRejected?: (reason: string) => void) {
-        if (!conv || !leaf || side || isStreaming) return;
+        if (!conv || !leaf || side || isStreaming || locatingLeaf ||
+            renderedIntent !== navigation.current || live.current?.conversation.id !== conv.id ||
+            (liveRoute.current && liveRoute.current !== conv.id)) return;
         const write = Symbol();
         (accepts.current ??= new Set()).add(write);
         const intent = navigation.current;
@@ -492,6 +528,7 @@ export function useConversationView({
                     ...json("PATCH", {
                         activeLeafMessageId: leaf,
                         expectedBranchRevision: conv.branchRevision ?? 0,
+                        expectedRevision: conv.revision ?? 0,
                     }),
                     expectedUserId: conv.userId,
                 },
@@ -504,6 +541,8 @@ export function useConversationView({
                 }
                 return;
             }
+            if (pending.current.anchor || pending.current.full || pending.current.restore)
+                pending.current.accepted = row;
             if (intent !== navigation.current) {
                 // A confirmed switch turns the temporary return into a reading
                 // selection, including any window still being fetched for it.
@@ -512,8 +551,6 @@ export function useConversationView({
                         ? { ...path, intent: "fixed" } : path;
                 setView(pin);
                 pending.current.path = pin(pending.current.path);
-                if (pending.current.anchor || pending.current.full || pending.current.restore)
-                    pending.current.accepted = row;
                 return;
             }
             setView(undefined);
@@ -577,11 +614,12 @@ export function useConversationView({
             ),
         [data?.messages, branch, focus?.messageId, focus?.image, side?.id],
     );
-    const reviewing = !side && !!current && leaf !== active && !isStreaming;
+    const reviewing = !locatingLeaf && !side && !!current && leaf !== active && !isStreaming;
     return {
         viewport,
         focus,
-        notice: typeof notice === "string" ? notice
+        notice: selection === "failed" ? "未能定位回答，草稿已保留。请重新选择或取消选择。"
+            : typeof notice === "string" ? notice
             : reviewing && current === notice ? "续写位置已变化，草稿仍在原分支。" : "",
         setNotice,
         current,
@@ -590,6 +628,8 @@ export function useConversationView({
         branch,
         reading,
         loading,
+        locatingLeaf,
+        navigationCurrent: () => renderedIntent === navigation.current,
         full,
         reset,
         readLeaf,

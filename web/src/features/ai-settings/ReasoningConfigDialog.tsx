@@ -64,6 +64,7 @@ interface ReasoningConfigDialogProps {
     manageable?: boolean;
     /** Only admin backend passes true to expose shared model pricing controls. */
     allowPricing?: boolean;
+    refreshError?: string;
     sharedUsagePending?: boolean;
     working: boolean;
     onClose: () => void;
@@ -79,12 +80,10 @@ interface ReasoningConfigDialogProps {
 
 export function ReasoningConfigDialog(props: ReasoningConfigDialogProps) {
     const scope = useAiScope();
-    const [edition, setEdition] = useState(0);
     if (!props.model || !props.open) return null;
     return (
         <ModelEditor
-            key={JSON.stringify([scope, props.model.id, edition])}
-            reload={() => setEdition((value) => value + 1)}
+            key={JSON.stringify([scope, props.model.id])}
             {...props}
             model={props.model}
         />
@@ -95,11 +94,22 @@ function focusReset(node: HTMLDivElement | null) {
     node?.focus();
 }
 
+function modelDeclarations(model: AiModelDto) {
+    return {
+        supportsText: model.supportsText,
+        supportsVision: model.supportsVision,
+        supportsTools: model.supportsTools,
+        supportsImageGeneration: !!model.supportsImageGeneration,
+        supportsImageEditing: !!model.supportsImageEditing,
+        imageProtocol: model.imageProtocol ?? (model.protocol === "gemini" ? "gemini" as const : "openai" as const),
+    };
+}
+
 function ModelEditor({
     defaults,
-    reload,
     manageable = true,
     allowPricing = false,
+    refreshError,
     sharedUsagePending = false,
     open,
     model,
@@ -109,10 +119,11 @@ function ModelEditor({
     onRefresh,
     onSave,
     onRevert,
-}: ReasoningConfigDialogProps & { model: AiModelDto; reload: () => void }) {
+}: ReasoningConfigDialogProps & { model: AiModelDto }) {
     const { can, authorize } = useAiPolicy();
     const writable = manageable && can("models", "write");
-    const [baseline] = useState(model);
+    const [baseline, setBaseline] = useState(model);
+    const [reload, setReload] = useState(false);
     const changed = baseline.configurationId !== model.configurationId || baseline.alias !== model.alias ||
         baseline.missing !== model.missing || baseline.protocol !== model.protocol;
     const currentManager = useCommittedRef(writable && !changed);
@@ -129,24 +140,37 @@ function ModelEditor({
         (field === "reasoning" && model.reasoningCapabilitySource === "manual") ||
         (field === "nativeWebSearch" && model.nativeWebSearchMode && model.nativeWebSearchMode !== "disabled")
     ).map((value) => ({ value, label: value === "all" ? "全部手动能力" : fieldLabels[value] }));
-    const [initial] = useState(() => resolveInitialReasoningConfig(model));
+    const [initial, setInitial] = useState(() => resolveInitialReasoningConfig(model));
     const [manualReasoningEnabled, setManualReasoningEnabled] = useState(initial.enabled);
     const [selectedLevels, setSelectedLevels] = useState(initial.levels);
     const [defaultLevel, setDefaultLevel] = useState<ReasoningEffort | null>(initial.defaultLevel);
     const initialSearch = baseline.nativeWebSearchMode ?? "disabled";
     const [nativeWebSearchMode, setNativeWebSearchMode] = useState(initialSearch);
-    const [original] = useState(() => ({
-        supportsText: model.supportsText,
-        supportsVision: model.supportsVision,
-        supportsTools: model.supportsTools,
-        supportsImageGeneration: !!model.supportsImageGeneration,
-        supportsImageEditing: !!model.supportsImageEditing,
-        imageProtocol: model.imageProtocol ?? (protocol === "gemini" ? "gemini" as const : "openai" as const),
-    }));
+    const [original, setOriginal] = useState(() => modelDeclarations(model));
     const [declarations, setDeclarations] = useState(original);
     const suggestion = writable && !changed ? model.chatSuggestion : undefined;
     const [testing, setTesting] = useState(false);
     const [error, setError] = useState("");
+
+    // Read the refreshed props, not the pre-save model captured by submit.
+    // Pricing has its own revision and draft, so keep that editor mounted.
+    if (reload) {
+        const reasoning = resolveInitialReasoningConfig(model);
+        const capabilities = modelDeclarations(model);
+        setReload(false);
+        setBaseline(model);
+        setInitial(reasoning);
+        setManualReasoningEnabled(reasoning.enabled);
+        setSelectedLevels(reasoning.levels);
+        setDefaultLevel(reasoning.defaultLevel);
+        setOriginal(capabilities);
+        setDeclarations(capabilities);
+        setNativeWebSearchMode(model.nativeWebSearchMode ?? "disabled");
+        setAlias(model.alias ?? "");
+        setConvert(false);
+        setReset(undefined);
+        setError("");
+    }
 
     function handleClose() {
         if (working || testing || saving) return;
@@ -204,7 +228,7 @@ function ModelEditor({
                 declarationChanges,
             );
             if (err) setError(err);
-            else if (allowPricing) reload();
+            else if (allowPricing) setReload(true);
         } finally {
             setSaving(false);
         }
@@ -578,6 +602,11 @@ function ModelEditor({
                         <summary className="cursor-pointer">识别依据与手动覆盖</summary>
                         <CatalogEvidence fields={model.fields} />
                     </details>}
+                    {refreshError && <StatusBanner tone="error">
+                        {refreshError}
+                        <Button type="button" variant="link" disabled={working || saving || testing}
+                            onClick={onRefresh}>重试刷新</Button>
+                    </StatusBanner>}
                     {manageable && allowPricing && <ModelPricing model={model} />}
                     {writable && reset && (
                         <div className="grid min-w-0 gap-2" tabIndex={-1} ref={focusReset}>
@@ -619,7 +648,7 @@ function ModelEditor({
                     </Button>
                     {changed ? (
                         <Button type="button" variant="default" data-ai-action="reload-capabilities"
-                            disabled={working || testing || saving} onClick={reload}>{dirty ? "放弃更改并加载新版" : "加载新版"}</Button>
+                            disabled={working || testing || saving} onClick={() => setReload(true)}>{dirty ? "放弃更改并加载新版" : "加载新版"}</Button>
                     ) : writable && (
                         <Button type="button" variant="default" data-ai-action={reset ? "confirm-reset" : "save-capabilities"}
                             aria-describedby={problem ? "model-save-error" : undefined}

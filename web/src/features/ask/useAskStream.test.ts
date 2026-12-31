@@ -853,7 +853,7 @@ for (const existing of [false, true]) {
                     tools: { documents: !existing && changed }, generation: {}, context, isCurrent,
                     interaction: { modelPk: "m1" }, guard: null, historyGuard: null,
                     view: {
-                        side: undefined, leaf: null, accept: async () => undefined,
+                        side: undefined, leaf: null, locatingLeaf: false, navigationCurrent: () => true, accept: async () => undefined,
                         refresh: async () => {}, follow: () => {},
                     },
                     tasks,
@@ -1121,7 +1121,7 @@ test("只读即时对话命名后继续使用手选模型和关闭联网的覆�
                 accountId: "u1", conversation: data?.conversation ?? null, messages: data?.messages ?? [], model,
                 spaceId: null, historyEnabled: true, systemInstruction: null, onAdopt: choice.adopt,
                 tools: choice.tools, generation: {}, context, isCurrent, guard: null, historyGuard: null,
-                view: { side: undefined, leaf: null, accept: async () => undefined, refresh: async () => {}, follow: () => {} },
+                view: { side: undefined, leaf: null, locatingLeaf: false, navigationCurrent: () => true, accept: async () => undefined, refresh: async () => {}, follow: () => {} },
                 tasks, signalEpoch, onError: () => {},
                 sendImmediate: stream.sendChatRequest, capture: () => () => {},
                 expectsAttachments: () => false, restricted: () => null, draftIdentity: "draft", getDraftVersion: () => null, resourceEpoch: 0,

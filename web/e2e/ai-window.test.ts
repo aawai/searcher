@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { action, enableImageTarget, fixture, setup, shot } from "./helpers/ai-conversation.ts";
 import { runE2eStep } from "./helpers/step.ts";
@@ -108,6 +108,7 @@ async function windowState(page: Page) {
                 inert: rail.inert,
                 x: rail.getBoundingClientRect().x,
                 visibility: getComputedStyle(rail).visibility,
+                timing: getComputedStyle(rail).transitionTimingFunction,
                 durations: rail.getAnimations().map(animation => animation.effect?.getComputedTiming().duration),
             },
             sidebar: frame?.querySelector('[data-ask-action="history"]')?.getAttribute("aria-expanded"),
@@ -134,6 +135,54 @@ async function windowState(page: Page) {
         };
     });
 }
+
+async function reverseHistory(page: Page, reducedMotion: "reduce" | "no-preference") {
+    const history = aiWindow(page).locator('[data-ask-action="history"][aria-expanded]');
+    await history.focus();
+    await page.keyboard.press("Enter");
+    const closing = await windowState(page);
+    assertEquals(closing.sidebar, "false");
+    assert(closing.historyPanel?.inert);
+    if (reducedMotion === "reduce") assertEquals(closing.historyPanel.durations.length, 0);
+    else assert(closing.historyPanel.durations.some(ms => Number(ms) > 0));
+    await page.keyboard.press("Enter");
+    const reopened = await windowState(page);
+    assertEquals(reopened.sidebar, "true");
+    await settlePresentation(page);
+    const settled = await windowState(page);
+    assertEquals(settled.sidebar, "true");
+    assertEquals(settled.focus, "history");
+    assertEquals(settled.historyPanel?.visibility, "visible");
+    assertEquals(settled.historyPanel.inert, false);
+    return { closing, reopened, settled };
+}
+
+test.skipIf(!process.env.E2E_EVIDENCE_DIR).each(["pebble", "vivid", "retro"] as const)(
+    "AI 窗口取证：主题侧栏反转与减动效（%s）", async visualStyle => {
+        using _key = scopedEnv("ENCRYPTION_KEY", ENCRYPTION_KEY, { keepExisting: true });
+        await using fake = await startFakeAiProvider(fixture);
+        await using harness = await openE2eHarness();
+        const { user, options } = await setup(harness, fake.origin, "ai_motion");
+        const { page } = await harness.newPage(options);
+        const saved = await page.request.patch(harness.origin + "/api/preferences", {
+            headers: { Origin: harness.origin }, data: { visualStyle, theme: "light" },
+        });
+        if (!saved.ok()) throw Error(await saved.text());
+        await page.goto(harness.origin + "/ask/" + user.conversationId);
+        await page.locator('html[data-visual-style="' + visualStyle + '"]').waitFor();
+        await aiWindow(page).locator('[data-window-action="maximize"]').click();
+        await aiWindow(page).locator('[data-window-action="restore"]').waitFor();
+        await mkdir(process.env.E2E_EVIDENCE_DIR!, { recursive: true });
+        for (const mode of ["no-preference", "reduce"] as const) {
+            await page.emulateMedia({ reducedMotion: mode });
+            await settlePresentation(page);
+            const interrupt = await reverseHistory(page, mode);
+            const record = { visualStyle, mode, interrupt };
+            const file = join(process.env.E2E_EVIDENCE_DIR!, "window-" + visualStyle + "-" + mode + "-interaction.json");
+            await writeFile(file, JSON.stringify(record, null, 2));
+        }
+    },
+);
 
 test.skipIf(!process.env.E2E_EVIDENCE_DIR).each([
     { theme: "light", reducedMotion: "no-preference" },
@@ -206,24 +255,7 @@ test.skipIf(!process.env.E2E_EVIDENCE_DIR).each([
     await capture("sidebar-closed");
     await history.click();
     await capture("sidebar-open");
-    // Reverse the transition from the keyboard without waiting for it to finish.
-    await history.focus();
-    await page.keyboard.press("Enter");
-    const closing = await windowState(page);
-    assertEquals(closing.sidebar, "false");
-    assert(closing.historyPanel?.inert);
-    if (reducedMotion === "reduce") assertEquals(closing.historyPanel.durations.length, 0);
-    else assert(closing.historyPanel.durations.some(ms => Number(ms) > 0));
-    await page.keyboard.press("Enter");
-    const reopened = await windowState(page);
-    assertEquals(reopened.sidebar, "true");
-    await settlePresentation(page);
-    const settled = await windowState(page);
-    assertEquals(settled.sidebar, "true");
-    assertEquals(settled.focus, "history");
-    assertEquals(settled.historyPanel?.visibility, "visible");
-    assertEquals(settled.historyPanel.inert, false);
-    records.interrupt = { closing, reopened, settled };
+    records.interrupt = await reverseHistory(page, reducedMotion);
     await frame.locator('[data-window-action="restore"]').click();
     await frame.locator('[data-window-action="maximize"]').waitFor();
     await settlePresentation(page);

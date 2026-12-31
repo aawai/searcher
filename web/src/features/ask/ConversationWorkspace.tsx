@@ -336,7 +336,7 @@ export function ConversationWorkspace({
                     onOpenDrawer={onOpenDrawer}
                     onRename={onRenameConversation}
                     onDelete={onDeleteConversation}
-                    onToggleHistory={!conversation && composerProps.session?.choice.saving ? undefined : onToggleHistory}
+                    onToggleHistory={!conversation && (session?.choice.saving || session?.adoptingImage) ? undefined : onToggleHistory}
                     onMove={conversation && composerProps.session?.can("spaces", "write") && !isStreaming
                         ? () => composerProps.session?.move(conversation) : undefined}
                     onOpenSpace={composerProps.session?.space

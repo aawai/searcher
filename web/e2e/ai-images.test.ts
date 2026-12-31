@@ -3,6 +3,7 @@ import sharp from "sharp";
 import { identitySample, imageSample, seedReading } from "./helpers/ai-workspace-samples.ts";
 import { workspacePhotos } from "./helpers/ai-photos.ts";
 import { settlePresentation } from "./helpers/browser.ts";
+import { dockItem, windowFrame } from "./helpers/dock.ts";
 import { interactionRecord, checkImageControls, questionSelection, transferFiles } from "./helpers/ai-image-interactions.ts";
 import { readLimits, updateLimits } from "../../src/features/ai/usage-ledger.ts";
 import type { TaskSnapshot } from "../../src/shared/ai/tasks.ts";
@@ -14,7 +15,9 @@ import { mockWebSearch, scopedEnv, startFakeAiProvider } from "./helpers/fake-ai
 import { apiRequest, openE2eHarness } from "./helpers/production-app.ts";
 import { runE2eStep } from "./helpers/step.ts";
 
-test.each(["history", "temporary", "switch", "existing", "queued-stop"])("首张图片排队时模型失效，仅在原会话恢复草稿且不再次派发（%s）", async (mode) => {
+test.each(["history", "temporary", "switch", "existing", "queued-stop", "existing-stop", "adopting", "retry-missing", "new-missing", "temporary-new-missing",
+    "arrived-new-missing", "arrived-cancel-missing", "arrived-close-missing", "exiting-close-missing", "arrived-reopen-close-missing",
+    "terminal-switch", "terminal-cancel"])("首张图片排队时模型失效，仅在原会话恢复草稿且不再次派发（%s）", async (mode) => {
     using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
     let images = 0;
     await using fake = await startFakeAiProvider({
@@ -36,19 +39,52 @@ test.each(["history", "temporary", "switch", "existing", "queued-stop"])("首张
     const start = harness.origin + "/ask";
     const prompt = "A station in snow 528";
     const description = page.locator('[data-ask-field="image-prompt"]');
-    await page.goto(mode === "existing" ? start + "/" + user.conversationId : start);
-    if (mode === "temporary") {
+    const existing = mode === "existing" || mode === "existing-stop";
+    await page.goto(existing ? start + "/" + user.conversationId : start);
+    const missing = mode.endsWith("-missing");
+    const closing = mode.endsWith("-close-missing");
+    const terminalFirst = mode.startsWith("terminal-");
+    const temporary = terminalFirst || closing || mode === "temporary" || mode === "adopting" || mode === "temporary-new-missing";
+    if (temporary) {
         await action(page, "menu").click();
         await action(page, "toggle-history").click();
     }
     let taskId: string;
+    const entered = Promise.withResolvers<void>();
+    const readRelease = Promise.withResolvers<void>();
+    if (mode === "adopting") await page.route(/\/api\/ai\/conversations\/[^/?]+(?:\?.*)?$/, async route => {
+        if (route.request().method() === "GET") {
+            entered.resolve();
+            await readRelease.promise;
+        }
+        await route.continue();
+    });
     const release = fake.hold();
     try {
         await apiRequest(page, "/api/ai/tasks", "POST", {
             kind: "chat", requestKey: createRandomId(), payload: { message: "queue-holder" },
         });
         await expect.poll(() => fake.chatBodies.filter((b) => b.stream).length).toBe(1);
-        if (mode === "history" || mode === "existing") await input(page).fill("Unsent lighthouse question");
+        const chip = page.locator(".ask-composer__attachment-chip");
+        if (missing) {
+            // Hold every source of the terminal snapshot independently of the
+            // conversation notification and the user’s leave decision.
+            await page.route(/\/api\/ai\/tasks(?:\/[^/?]+(?:\/events)?)?(?:\?.*)?$/, async route => {
+                if (route.request().method() === "GET") await readRelease.promise;
+                await route.continue();
+            });
+            await page.route("**/api/ai/tasks/*/cancel", async route => {
+                const response = await route.fetch();
+                await readRelease.promise;
+                await route.fulfill({ response });
+            });
+            await action(page, "add").click();
+            const chooser = page.waitForEvent("filechooser");
+            await action(page, "attach").click();
+            await (await chooser).setFiles({ name: "lighthouse.txt", mimeType: "text/plain", buffer: Buffer.from("local file") });
+            expect(await chip.textContent()).toContain("lighthouse.txt");
+        }
+        if (mode === "history" || existing || missing) await input(page).fill("Unsent lighthouse question");
         await action(page, "settings").click();
         await action(page, "image-create").click();
         await description.fill(prompt);
@@ -59,16 +95,200 @@ test.each(["history", "temporary", "switch", "existing", "queued-stop"])("首张
         const response = await submitted;
         const { data: queued } = await response.json();
         expect(queued.status).toBe("queued");
-        expect(queued.conversationId).toBe(mode === "existing" ? user.conversationId : queued.taskId);
+        expect(queued.conversationId).toBe(existing ? user.conversationId : queued.taskId);
         taskId = queued.taskId;
-        expect(response.request().postDataJSON().payload.historyEnabled).toBe(mode !== "temporary");
+        expect(response.request().postDataJSON().payload.historyEnabled).toBe(!temporary);
+        if (mode === "adopting") {
+            await entered.promise;
+            await description.waitFor({ state: "hidden" });
+            const frame = windowFrame(page, "ai");
+            const close = frame.locator('[data-window-action="close"]');
+            const warning = page.getByRole("alertdialog");
+            await close.click();
+            await warning.waitFor();
+            await shot(page, "temporary-image-adopting");
+            await page.keyboard.press("Escape");
+            await warning.waitFor({ state: "hidden" });
+            expect(await input(page).isVisible()).toBe(true);
+            await close.click();
+            await warning.locator("[data-agent-confirm]").click();
+            await frame.waitFor({ state: "hidden" });
+            await page.waitForURL(harness.origin + "/");
+            readRelease.resolve();
+            await settlePresentation(page, dockItem(page, "ai"));
+            expect(page.url()).toBe(harness.origin + "/");
+            expect(await frame.locator(".ask-workspace").isVisible()).toBe(false);
+            await dockItem(page, "ai").click();
+            await page.waitForURL(start);
+            await input(page).waitFor();
+            await settlePresentation(page);
+            expect(page.url()).toBe(start);
+            expect(await input(page).inputValue()).toBe("");
+            expect(await action(page, "stop-image-batch").count()).toBe(0);
+            expect(await description.count()).toBe(0);
+            expect(await frame.locator('[data-ask-image-batch="' + taskId + '"]').count()).toBe(0);
+            expect(images).toBe(0);
+            await interactionRecord("B-adoption-close", { taskId, cancellation: "stayed", confirmation: "closed", images });
+            return;
+        }
         await page.waitForURL(start + "/" + queued.conversationId);
         const stop = action(page, "stop-image-batch");
         await stop.waitFor();
         expect(await stop.count()).toBe(1);
         expect(await action(page, "stop").count()).toBe(0);
         expect(await page.locator("[data-ask-image-state]").count()).toBe(0);
-        if (mode === "history" || mode === "existing") expect(await input(page).inputValue()).toBe("Unsent lighthouse question");
+        if (mode === "history" || existing) expect(await input(page).inputValue()).toBe("Unsent lighthouse question");
+        if (terminalFirst) {
+            // Keep the temporary conversation mounted while the cancellation
+            // receipt arrives between opening and resolving the leave dialog.
+            await page.route(url => url.pathname === "/api/ai/conversations/" + taskId, async route => {
+                if (route.request().method() === "GET") await readRelease.promise;
+                await route.continue();
+            });
+            const stopping = Promise.withResolvers<void>();
+            const submit = Promise.withResolvers<void>();
+            const path = "/api/ai/tasks/" + taskId + "/cancel";
+            await page.route(url => url.pathname === path, async route => {
+                stopping.resolve();
+                await submit.promise;
+                await route.continue();
+            });
+            const receipt = page.waitForResponse(r => new URL(r.url()).pathname === path);
+            const warning = page.getByRole("alertdialog");
+            const other = page.locator('[data-ask-conversation="' + user.conversationId + '"]');
+            try {
+                await stop.click();
+                await stopping.promise;
+                await other.click();
+                await warning.waitFor();
+            } finally {
+                submit.resolve();
+            }
+            expect((await receipt).ok()).toBe(true);
+            await stop.waitFor({ state: "detached" });
+            await settlePresentation(page, warning);
+            expect(page.url()).toBe(start + "/" + taskId);
+            const confirm = mode === "terminal-switch";
+            if (confirm) {
+                await warning.locator("[data-agent-confirm]").click();
+                await page.waitForURL(start + "/" + user.conversationId);
+                await page.locator('[data-ask-conversation="' + user.conversationId + '"][aria-current="page"]').waitFor();
+            } else {
+                await page.keyboard.press("Escape");
+                await page.waitForURL(start);
+                await description.waitFor();
+                expect(await description.inputValue()).toBe(prompt);
+            }
+            readRelease.resolve();
+            await warning.waitFor({ state: "detached" });
+            await settlePresentation(page);
+            expect(page.url()).toBe(confirm ? start + "/" + user.conversationId : start);
+            expect(await description.isVisible()).toBe(!confirm);
+            expect(images).toBe(0);
+            await interactionRecord("B-queued-" + mode, { taskId, confirm, images });
+            return;
+        }
+        if (missing) {
+            const missingRead = () => page.waitForResponse(r =>
+                new URL(r.url()).pathname === "/api/ai/conversations/" + taskId && r.request().method() === "GET" && r.status() === 404);
+            const cancelled = page.waitForResponse(r => new URL(r.url()).pathname === "/api/ai/tasks/" + taskId + "/cancel");
+            const first = missingRead();
+            await stop.click();
+            await first;
+            const retry = action(page, "retry-open");
+            await retry.waitFor();
+            const again = missingRead();
+            await retry.click();
+            await again;
+            expect(page.url()).toBe(start + "/" + taskId);
+            const confirmNew = mode !== "retry-missing" && mode !== "arrived-cancel-missing";
+            const frame = windowFrame(page, "ai");
+            const next = closing ? frame.locator('[data-window-action="close"]')
+                : action(page, "new").filter({ visible: true }).first();
+            const warning = page.getByRole("alertdialog");
+            await next.click();
+            await warning.waitFor();
+            await page.keyboard.press("Escape");
+            await warning.waitFor({ state: "hidden" });
+            expect(page.url()).toBe(start + "/" + taskId);
+            await retry.waitFor();
+            if (confirmNew || mode === "arrived-cancel-missing") {
+                await next.click();
+                await warning.waitFor();
+                if (mode.startsWith("arrived-")) {
+                    readRelease.resolve();
+                    expect((await cancelled).ok()).toBe(true);
+                    await settlePresentation(page, warning);
+                    expect(page.url()).toBe(start + "/" + taskId);
+                    expect(await warning.isVisible()).toBe(true);
+                }
+                if (confirmNew) await warning.locator("[data-agent-confirm]").click();
+                else await page.keyboard.press("Escape");
+                if (closing) {
+                    readRelease.resolve();
+                    expect((await cancelled).ok()).toBe(true);
+                    await page.waitForURL(harness.origin + "/");
+                    if (mode === "arrived-reopen-close-missing") {
+                        // The URL changes before React removes the window record.
+                        // Use the first available activation, without waiting for its exit animation.
+                        const reopen = page.locator('[data-dock-id="ai"]:not([data-window-status])');
+                        await reopen.click();
+                    } else {
+                        await frame.waitFor({ state: "hidden" });
+                        await settlePresentation(page, dockItem(page, "ai"));
+                        expect(page.url()).toBe(harness.origin + "/");
+                        await dockItem(page, "ai").click();
+                    }
+                    await page.waitForURL(start);
+                    await input(page).waitFor();
+                    await settlePresentation(page);
+                    expect(await input(page).inputValue()).toBe("");
+                    expect(await description.count()).toBe(0);
+                    expect(await chip.count()).toBe(0);
+                    expect(images).toBe(0);
+                    await interactionRecord("B-queued-" + mode, { taskId, closing, images });
+                    return;
+                }
+                if (confirmNew) {
+                    await page.waitForURL(start);
+                    await input(page).waitFor();
+                    expect(await chip.count()).toBe(0);
+                }
+            }
+            readRelease.resolve();
+            expect((await cancelled).ok()).toBe(true);
+            await page.waitForURL(start);
+            if (!confirmNew) {
+                await description.waitFor();
+                expect(await description.inputValue()).toBe(prompt);
+                expect(await input(page).inputValue()).toBe("Unsent lighthouse question");
+                expect(await chip.textContent()).toContain("lighthouse.txt");
+            } else {
+                await settlePresentation(page);
+                expect(await description.count()).toBe(0);
+                expect(await chip.count()).toBe(0);
+            }
+            await warning.waitFor({ state: "detached" });
+            expect(await warning.count()).toBe(0);
+            expect(images).toBe(0);
+            await interactionRecord("B-queued-" + mode, { taskId, confirmNew, images });
+            return;
+        }
+        if (mode === "existing-stop") {
+            await stop.click();
+            await expect.poll(() => apiRequest<TaskSnapshot>(page, "/api/ai/tasks/" + taskId))
+                .toMatchObject({ status: "cancelled", progress: null, attempts: [] });
+            const recover = action(page, "recover-image-draft");
+            await recover.waitFor();
+            expect(await recover.count()).toBe(1);
+            await recover.click();
+            expect(await description.inputValue()).toBe(prompt);
+            expect(await input(page).inputValue()).toBe("Unsent lighthouse question");
+            expect(await action(page, "image-submit").isEnabled()).toBe(true);
+            expect(images).toBe(0);
+            await interactionRecord("B-queued-existing", { taskId, images, recovered: await description.inputValue() });
+            return;
+        }
         if (mode === "queued-stop") {
             await apiRequest(page, "/api/ai/models/" + user.modelId, "PATCH", { enabled: false });
             await page.reload();
@@ -88,6 +308,7 @@ test.each(["history", "temporary", "switch", "existing", "queued-stop"])("首张
         }
         await apiRequest(page, "/api/ai/models/" + response.request().postDataJSON().payload.modelPk, "PATCH", { enabled: false });
     } finally {
+        readRelease.resolve();
         release();
     }
     const receipt = () => apiRequest<TaskSnapshot>(page, "/api/ai/tasks/" + taskId);
@@ -536,6 +757,121 @@ test.each(["edit", "generate", "proposal"])("路径 A：原稿、参考图和建
 
 
 
+test("图片另存上传中退出，清理失败可就近重试且不写入正文", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    const [photo] = await workspacePhotos();
+    await using fake = await startFakeAiProvider({ ...fixture,
+        images: () => Response.json({ data: [{ b64_json: photo.bytes.toString("base64") }] }),
+    });
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "ai_insert_exit");
+    const { page } = await harness.newPage(options);
+    await enableImageTarget(harness, page, user.providerId);
+    await page.goto(harness.origin + "/ask/" + user.conversationId);
+    const title = "Coast survey 923";
+    const original = "unchanged-station-542";
+    const doc = await apiRequest<{ id: string }>(page, "/api/documents", "POST", { title, body: original });
+    const path = "/api/documents/" + doc.id;
+    const assets = path + "/assets";
+    const uploaded = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const ops: string[] = [];
+    await page.route("**" + assets + "**", async route => {
+        const req = route.request();
+        if (req.method() === "POST") {
+            ops.push("upload");
+            const response = await route.fetch();
+            expect(response.ok()).toBe(true);
+            uploaded.resolve();
+            await release.promise;
+            return route.fulfill({ response });
+        }
+        if (req.method() === "DELETE") {
+            ops.push(new URL(req.url()).pathname);
+            if (ops.length === 2) return route.abort("connectionreset");
+        }
+        await route.continue();
+    });
+    try {
+        await action(page, "settings").click();
+        await action(page, "image-create").click();
+        await page.locator('[data-ask-field="image-prompt"]').fill("Station photo 214");
+        await action(page, "image-submit").click();
+        await page.locator('[data-ask-image-state="saved"] img').click();
+        await action(page, "image-detail-more").click();
+        await action(page, "image-save-document").click();
+        await page.locator('[data-ask-field="image-save-destination"]').click();
+        await page.getByRole("option").filter({ hasText: title }).click();
+        await action(page, "image-save-copy").click();
+        await uploaded.promise;
+        await page.keyboard.press("Escape");
+        const download = action(page, "image-download");
+        await download.waitFor();
+        expect(await download.evaluate(el => el.matches("a[download]") && !!(el.getAttribute("aria-label") || el.textContent?.trim()))).toBe(true);
+        await page.keyboard.press("Escape");
+        await dialog(page).waitFor({ state: "hidden" });
+        release.resolve();
+        const retry = action(page, "retry-image-cleanup");
+        await retry.waitFor();
+        const pending = await apiRequest<{ items: { assetId: string }[] }>(page, assets);
+        expect(pending.items).toHaveLength(1);
+        const attachment = assets + "/" + pending.items[0].assetId;
+        expect(ops).toEqual(["upload", attachment]);
+        await shot(page, "image-cleanup-failed");
+        await retry.click();
+        await retry.waitFor({ state: "hidden" });
+        expect(ops).toEqual(["upload", attachment, attachment]);
+        expect((await apiRequest<{ items: unknown[] }>(page, assets)).items).toEqual([]);
+        expect((await apiRequest<{ body: string }>(page, path)).body).toBe(original);
+        expect(await page.locator('[data-ask-image-state="saved"] img').isVisible()).toBe(true);
+        await interactionRecord("E-cleanup", { ops, remaining: 0, body: original });
+    } finally { release.resolve(); }
+});
+
+test("在 A 暂存本地原图，删除并撤销 B 不切换当前对话或带走参考图", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    const [photo] = await workspacePhotos();
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "ai_other_undo");
+    const { page } = await harness.newPage(options);
+    await seedReading(harness, user);
+    await enableImageTarget(harness, page, user.providerId, identitySample.imageId, true);
+    const original = harness.origin + "/ask/" + user.conversationId;
+    await page.goto(original);
+    const prompt = page.locator('[data-ask-field="image-prompt"]');
+    const open = async () => {
+        await action(page, "settings").click();
+        await action(page, "image-create").click();
+    };
+    const uploads: string[] = [];
+    page.on("request", r => {
+        if (r.method() === "POST" && /\/(tasks|images\/references)$/.test(r.url())) uploads.push(new URL(r.url()).pathname);
+    });
+    await open();
+    await prompt.fill("private image draft 721");
+    await transferFiles(page, "paste", [{ name: "original.jpg", mime: photo.mimeType, bytes: photo.bytes }]);
+    const proof = page.locator('img[src^="blob:"]');
+    await proof.evaluate((img: HTMLImageElement) => img.decode());
+    const blob = await proof.getAttribute("src");
+    await page.keyboard.press("Escape");
+    await input(page).waitFor();
+    const other = page.locator('[data-ask-conversation="coast-previous"]');
+    await other.click({ button: "right" });
+    await action(page, "delete-history").click();
+    await other.waitFor({ state: "detached" });
+    await page.locator('[data-toast-action="undo"]').click();
+    await other.waitFor();
+    await settlePresentation(page);
+    expect(page.url()).toBe(original);
+    expect(await page.locator('[data-ask-conversation="' + user.conversationId + '"]').getAttribute("aria-current")).toBe("page");
+    await open();
+    expect(await prompt.inputValue()).toBe("private image draft 721");
+    expect(await proof.getAttribute("src")).toBe(blob);
+    expect(uploads).toEqual([]);
+    await interactionRecord("A-undo-other", { original: user.conversationId, files: await proof.count(), uploads });
+});
+
 test("路径 A：刷新只提示重选本地参考图，不恢复文件、描述或重发未决请求", async () => {
     using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
     const [photo] = await workspacePhotos();
@@ -585,9 +921,9 @@ test.each(["cancel", "partial", "revoke", "triple", "four"])("路径 B：逐格�
     const requests: Array<{ prompt: string; size: string; model: string }> = [];
     const multiple = mode === "triple" || mode === "four";
     const count = mode === "triple" ? 3 : mode === "four" ? 4 : 2;
+    const toolCalls = [{ id: "two-coastal-views", name: "generate_image", arguments: imageSample }];
     await using fake = await startFakeAiProvider({
-        ...fixture,
-        toolCalls: [{ id: "two-coastal-views", name: "generate_image", arguments: imageSample }],
+        ...fixture, toolCalls,
         async images(request) {
             const index = requests.push(await request.json() as typeof requests[number]) - 1;
             if (index === 0) await first.promise;
@@ -619,6 +955,16 @@ test.each(["cancel", "partial", "revoke", "triple", "four"])("路径 B：逐格�
             await page.keyboard.press("Escape");
             await send(page, "Coastal wallpapers for a phone and desktop");
             await action(page, "image-confirm").waitFor();
+            if (mode === "cancel") {
+                toolCalls.length = 0;
+                await action(page, "send").waitFor();
+                const streams = () => fake.chatBodies.filter(b => b.stream).length;
+                const initialStreams = streams();
+                await send(page, "A later ordinary turn before accepting the first suggestion");
+                await expect.poll(streams).toBe(initialStreams + 1);
+                await action(page, "send").waitFor();
+                await action(page, "image-confirm").waitFor();
+            }
         }
         const question = "未发送：海岸线的巡检间隔？";
         await input(page).fill(question);
@@ -691,10 +1037,21 @@ test.each(["cancel", "partial", "revoke", "triple", "four"])("路径 B：逐格�
             await reading.scrollIntoViewIfNeeded();
             await locate("before");
         }
+        // Ordinary conversation notifications must not erase active controls
+        // while a task list response is delayed. Reconnect is tested separately.
+        const holdList = Promise.withResolvers<void>();
+        if (mode === "partial") await page.route(url => url.pathname === "/api/ai/tasks", async route => {
+            if (route.request().method() === "GET") await holdList.promise;
+            await route.continue();
+        });
         first.resolve();
         await cell(1, "saved").locator("img").evaluate((img: HTMLImageElement) => img.decode());
-        await cell(2, "generating").waitFor();
-        await record("second", 1);
+        try {
+            await cell(2, "generating").waitFor();
+            await record("second", 1);
+        } finally {
+            holdList.resolve();
+        }
         await locate("decoded");
         expect(requests).toHaveLength(2);
         if (!multiple) expect(requests).toMatchObject([
@@ -756,6 +1113,29 @@ test.each(["cancel", "partial", "revoke", "triple", "four"])("路径 B：逐格�
             expect(await action(page, "image-review").count()).toBe(0);
             expect(cancelled).toEqual([path + "/cancel"]);
             await record("verified", 0);
+            async function verifyDetail(entry: string) {
+                await action(page, "image-download").waitFor();
+                await action(page, "image-detail-more").click();
+                await action(page, "image-remove").waitFor();
+                expect(await action(page, "image-regenerate").count()).toBe(0);
+                expect(await action(page, "image-reuse-prompt").count()).toBe(0);
+                await shot(page, "batch-unknown-" + entry);
+                await page.keyboard.press("Escape");
+                await action(page, "image-remove").waitFor({ state: "hidden" });
+                await page.keyboard.press("Escape");
+                if (entry === "gallery") {
+                    await page.locator('[data-ask-gallery="grid"]').waitFor();
+                    await action(page, "image-back").waitFor({ state: "hidden" });
+                    await page.keyboard.press("Escape");
+                }
+                await dialog(page).waitFor({ state: "hidden" });
+            }
+            await cell(1, "saved").locator("img").click();
+            await verifyDetail("message");
+            await action(page, "history").first().click();
+            await page.locator('[data-ask-drawer] [data-ask-action="image-gallery"]').click();
+            await page.locator("[data-ask-gallery-image]").first().click();
+            await verifyDetail("gallery");
         } else {
             second.resolve();
             await expect.poll(receipt, { timeout: 5000 }).toMatchObject({ status: multiple ? "succeeded" : "partial" });

@@ -1,4 +1,6 @@
+import { createRef, useImperativeHandle, useState, type Ref } from "react";
 import { expect, test, vi } from "vitest";
+import { useImageWorkspace } from "./useImageWorkspace.ts";
 import type { TaskAttempt, TaskSnapshot } from "@shared/ai/tasks.ts";
 import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx";
 import { okEnvelopeResponse, requestPath, withMockFetch } from "../../testing/helpers.ts";
@@ -66,19 +68,134 @@ test("停止只覆盖未完成项；先前失败、未知、过期和冲突不�
 function message(id: string, uncertain = false) {
     return makeAiMessage({ id, role: "assistant", parts: [{ ...saved, taskId: id }, { ...failed, taskId: id, uncertain }] });
 }
-const messages = [message("unknown", true), message("conflict"), message("unavailable"), message("archive"), message("partial"),
+const historyMessages = [message("unknown", true), message("conflict"), message("unavailable"), message("archive"), message("partial"),
     makeAiMessage({ id: "active", role: "assistant", status: "streaming", parts: [pending, saved] })];
 const conversation = { id: "c-1", revision: 1, branchRevision: 1, activeLeafMessageId: "active", historyEnabled: true } as NonNullable<AskSession["conversation"]>;
-function Surface({ recover }: { recover: (id: string) => void }) {
-    const tasks = useChatTasks({ accountId: "owner", conversationId: conversation.id, epoch: 0, onSettled: vi.fn(), onLease: vi.fn() });
+function Surface({ recover, ref, messages = historyMessages, epoch = 0, standalone = false, recoveredTaskId }: {
+    ref?: Ref<AskSession["tasks"]>; recover: (id: string) => void; messages?: typeof historyMessages; epoch?: number; standalone?: boolean; recoveredTaskId?: string;
+}) {
+    const tasks = useChatTasks({ accountId: "owner", conversationId: conversation.id, epoch, onSettled: vi.fn(), onLease: vi.fn() });
+    useImperativeHandle(ref, () => tasks, [tasks]);
     const session = { tasks, conversation, messages, historyEnabled: true, spaceId: null, spaces: { epoch: 1 },
+        studio: recoveredTaskId ? { draft: { initial: { recoveredTaskId } } } : undefined,
         view: { refresh: vi.fn() }, recoverImage: recover, canRecoverImage: (id: string) => id === "early" } as unknown as AskSession;
     return <EscapeLayerProvider><ImageInteractionProvider><AnswerActions session={session}>
-        <ImageStudio inline historyEnabled conversation={conversation} onOpen={vi.fn()} />
+        <ImageStudio inline={!standalone} historyEnabled conversation={conversation} onOpen={vi.fn()} />
         <ImageBatchStatus session={session} />
         {messages.map(item => <section key={item.id} id={item.id}><AnswerEvidence message={item} /></section>)}
     </AnswerActions></ImageInteractionProvider></EscapeLayerProvider>;
 }
+
+const target = { scope: "user", modelPk: "drawing", modelId: "brush", providerName: "Art",
+    origin: "https://art.example", configurationId: "config", sizes: ["9:16", "auto"], edit: false, preferred: true };
+
+test("刷新后未知批次不提供更早建议的重发捷径，仍可单独新建", () => {
+    const proposal = makeAiMessage({ id: "proposal", role: "assistant", parts: [
+        { type: "image-proposal", prompt: "旧建议", edit: false, count: 1 },
+    ] });
+    const messages = [proposal,
+        makeAiMessage({ id: "followup", parentMessageId: proposal.id, role: "user" }),
+        makeAiMessage({ id: "leaf", parentMessageId: "followup", role: "assistant" }),
+        makeAiMessage({ id: "request", parentMessageId: "leaf", role: "user" }),
+        { ...message("unknown", true), parentMessageId: "request", createdAt: 2000 },
+        { ...proposal, id: "later", createdAt: 3000 },
+    ];
+    const posts: string[] = [];
+    return withMockFetch(async (input, init) => {
+        const path = requestPath(input);
+        if (init?.method === "POST") posts.push(path);
+        if (path.includes("/targets")) return okEnvelopeResponse([target]);
+        return okEnvelopeResponse([snapshot("unknown", { status: "unknown", createdAt: 1999 })]);
+    }, () => withMounted(async ctx => {
+        await ctx.render(<Surface standalone messages={messages} recover={vi.fn()} />);
+        await ctx.actFlush(() => {});
+        expect(ctx.query('#proposal [data-ask-action="image-confirm"], #proposal [data-ask-action="image-review"]')).toBeNull();
+        expect(ctx.mustQuery('#later [data-ask-action="image-review"]').textContent).toBe("修改参数");
+        expect(ctx.host.querySelectorAll('[data-ask-action="verify-image-batch"]')).toHaveLength(1);
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-create"]').click());
+        expect(ctx.mustQuery<HTMLTextAreaElement>("textarea").value).toBe("");
+        expect(posts).toEqual([]);
+    }));
+});
+
+test("首张明确失败、下一张额度预占被拒：只重试已结算的失败张", () => {
+    const task = snapshot("active", { progress: { saved: 0, failed: [1], count: 2 }, attempts: [attempt("settled")], reason: "额度不足" });
+    const first = { ...failed, position: 1, prompt: "portrait", reason: "未返回有效图片" };
+    const cells = [first, { ...failed, reason: "生成未完成" }];
+    for (const invalid of [{ ...task, attempts: [] }, { ...task, attempts: [attempt("released")] },
+        { ...task, progress: { saved: 0, failed: [], count: 2 }, attempts: [] }]) {
+        expect(projectImageBatch(task.taskId, cells, invalid).settled).toBe(false);
+    }
+    const messages = [makeAiMessage({ id: task.taskId, role: "assistant", status: "interrupted", parts: cells })];
+    const calls: string[] = [];
+    return withMockFetch(async (input, init) => {
+        const path = requestPath(input);
+        if (path.includes("/targets")) return okEnvelopeResponse([target]);
+        calls.push((init?.method ?? "GET") + " " + path);
+        return okEnvelopeResponse(path === "/api/ai/tasks" ? [task] : task);
+    }, () => withMounted(async ctx => {
+        await ctx.render(<Surface messages={messages} recover={vi.fn()} />);
+        await ctx.actFlush(() => {});
+        expect(ctx.query('[data-ask-image-batch="active"]')).toBeNull();
+        expect(ctx.mustQuery('#active [data-ask-position="1"]').textContent).toContain(first.reason);
+        expect(ctx.host.querySelectorAll('[data-ask-action="image-retry"]')).toHaveLength(1);
+        expect(ctx.mustQuery('#active [data-ask-position="2"] button').textContent).toBe("重新编辑");
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-retry"]').click());
+        expect(ctx.mustQuery<HTMLTextAreaElement>("textarea").value).toBe(first.prompt);
+        expect(ctx.mustQuery('[data-ask-action="image-ratio"]').textContent).toContain(first.size);
+        expect(ctx.mustQuery('[data-ask-action="image-submit"]').textContent).toBe("生成 1 张");
+        expect(calls).toEqual(["GET /api/ai/tasks", "GET /api/ai/tasks/active"]);
+    }));
+});
+
+test("消息和检查点错开仍可分别停止运行与排队批次，重新授权前不保留停止键", () => {
+    const queued = snapshot("early", { status: "queued", progress: null, attempts: [] });
+    const recheck = Promise.withResolvers<Response>();
+    let lists = 0;
+    const recover = vi.fn();
+    return withMockFetch(async input => {
+        if (requestPath(input).includes("/targets")) return okEnvelopeResponse([target]);
+        if (requestPath(input) === "/api/ai/tasks/early/cancel")
+            return okEnvelopeResponse({ ...queued, seq: 2, status: "cancelled" });
+        return ++lists === 1 ? okEnvelopeResponse([running, queued]) : recheck.promise;
+    }, () => withMounted(async ctx => {
+        const render = (messages: typeof historyMessages, epoch = 0) => ctx.render(<Surface messages={messages} recover={recover} epoch={epoch} />);
+        const stop = '[data-ask-action="stop-image-batch"]';
+        const active = makeAiMessage({ id: running.taskId, role: "assistant", status: "streaming", parts: [pending, saved] });
+        for (const messages of [[], [{ ...active, parts: [{ ...pending, position: 1 }, pending] }], [active]]) {
+            await render(messages);
+            await ctx.actFlush(() => {});
+            for (const id of [running.taskId, queued.taskId]) {
+                const buttons = ctx.host.querySelectorAll<HTMLButtonElement>('[data-ask-image-batch="' + id + '"] ' + stop);
+                expect(buttons).toHaveLength(1);
+                expect(buttons[0].disabled).toBe(false);
+            }
+            expect(lists).toBe(1);
+        }
+        await render([active], 1);
+        await ctx.actFlush(() => {});
+        expect(ctx.query(stop)).toBeNull();
+        expect(lists).toBe(2);
+        await ctx.actFlush(() => recheck.resolve(okEnvelopeResponse([running, queued])));
+        expect(ctx.host.querySelectorAll(stop)).toHaveLength(2);
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-image-batch="early"] ' + stop).click());
+        expect(ctx.host.querySelectorAll(stop)).toHaveLength(1);
+        const restore = '[data-ask-action="recover-image-draft"]';
+        expect(ctx.host.querySelectorAll(restore)).toHaveLength(1);
+        await ctx.actFlush(() => ctx.mustQuery(restore).click());
+        expect(recover).toHaveBeenCalledExactlyOnceWith("early");
+        expect(ctx.query(restore)).not.toBeNull();
+        const load = (recoveredTaskId?: string) => ctx.render(<Surface messages={[active]} epoch={1} recover={recover} recoveredTaskId={recoveredTaskId} />);
+        await load("other");
+        await ctx.actFlush(() => ctx.mustQuery(restore).click());
+        expect(recover).toHaveBeenCalledTimes(2);
+        expect(ctx.query(restore)).not.toBeNull();
+        await load("early");
+        expect(ctx.query(restore)).toBeNull();
+        await load();
+        expect(ctx.query(restore)).toBeNull();
+    }));
+});
 
 test("未知状态仅核实，进行中仅停止，普通失败仅恢复指定格", () => {
     const calls: string[] = [];
@@ -91,8 +208,7 @@ test("未知状态仅核实，进行中仅停止，普通失败仅恢复指定�
     let checks = 0;
     return withMockFetch(async (input, init) => {
         const path = requestPath(input);
-        if (path.includes("/targets")) return okEnvelopeResponse([{ scope: "user", modelPk: "drawing", modelId: "brush",
-            providerName: "Art", origin: "https://art.example", configurationId: "config", sizes: ["9:16", "auto"], edit: false, preferred: true }]);
+        if (path.includes("/targets")) return okEnvelopeResponse([target]);
         if (path === "/api/ai/tasks" && init?.method !== "POST") return okEnvelopeResponse([running, queued, early, unknown,
             snapshot("partial"), snapshot("conflict"), snapshot("other", { conversationId: "c-2", status: "running" })]);
         calls.push((init?.method ?? "GET") + " " + path);
@@ -157,5 +273,208 @@ test("未知状态仅核实，进行中仅停止，普通失败仅恢复指定�
         expect(ctx.mustQuery<HTMLTextAreaElement>("textarea").value).toBe("phone");
         expect(ctx.mustQuery(action("image-ratio")).textContent).toContain("9:16");
         expect(ctx.mustQuery(action("image-submit")).textContent).toBe("生成 1 张");
+    }));
+});
+
+const oldProposal = makeAiMessage({ id: "suggest", role: "assistant", parts: [
+    { type: "image-proposal", prompt: "旧建议", edit: false, count: 1 },
+] });
+const oldFailure = { ...message("old-task"), id: "past", createdAt: 2000 };
+const page = [oldProposal, { ...oldFailure, unloaded: true, parts: [] }, ...Array.from({ length: 60 }, (_, n) =>
+    makeAiMessage({ id: "recent" + n, role: "assistant", createdAt: 3000 + n }))];
+const checkHistory = '#suggest [data-ask-action="check-image-history"]';
+const review = '#suggest [data-ask-action="image-review"]';
+
+test("未加载和已加载的明确失败共用授权快照，后续未知快照立即收起原建议", () => {
+    const reads: string[] = [];
+    const observer = createRef<AskSession["tasks"]>();
+    return withMockFetch(async input => {
+        const path = requestPath(input);
+        if (path.includes("/targets")) return okEnvelopeResponse([target]);
+        reads.push(path);
+        if (path === "/api/ai/tasks") return okEnvelopeResponse([snapshot("old-task")]);
+        return okEnvelopeResponse({ conversation, messages: [oldProposal, oldFailure] });
+    }, () => withMounted(async ctx => {
+        const render = (messages: typeof page) => ctx.render(<Surface standalone messages={messages} recover={vi.fn()}
+            ref={observer} />);
+        await render(page);
+        await ctx.actFlush(() => {});
+        expect(ctx.query(review)).toBeNull();
+        await ctx.actFlush(() => ctx.mustQuery(checkHistory).click());
+        expect(ctx.query(review)).not.toBeNull();
+        await render([oldProposal, oldFailure]);
+        expect(ctx.query(review)).not.toBeNull();
+        await render(page);
+        await ctx.actFlush(() => ctx.mustQuery(checkHistory).click());
+        await ctx.actFlush(() => observer.current!.track(snapshot("old-task", { seq: 2, status: "unknown" })));
+        expect(ctx.query(review)).toBeNull();
+        expect(reads).toEqual(["/api/ai/tasks", "/api/ai/conversations/c-1", "/api/ai/conversations/c-1"]);
+    }));
+});
+
+test("历史失败只按需核实建议之后缺失的任务，断网重试复用已核实的消息", () => {
+    const earlier = { ...message("earlier"), createdAt: 500 };
+    const messages = [{ ...earlier, unloaded: true, parts: [] }, ...page];
+    const reads: string[] = [];
+    let offline = true;
+    return withMockFetch(async input => {
+        const path = requestPath(input);
+        if (path.includes("/targets")) return okEnvelopeResponse([target]);
+        reads.push(path);
+        if (path === "/api/ai/tasks") return okEnvelopeResponse([]);
+        if (path === "/api/ai/conversations/c-1") return okEnvelopeResponse({ conversation, messages: [earlier, oldProposal, oldFailure] });
+        if (offline) { offline = false; throw new TypeError("offline"); }
+        return okEnvelopeResponse(snapshot("old-task"));
+    }, () => withMounted(async ctx => {
+        await ctx.render(<Surface standalone messages={messages} recover={vi.fn()} />);
+        await ctx.actFlush(() => {});
+        expect(reads).toEqual(["/api/ai/tasks"]);
+        await ctx.actFlush(() => { ctx.mustQuery(checkHistory).click(); ctx.mustQuery(checkHistory).click(); });
+        expect(ctx.query(review)).toBeNull();
+        expect(ctx.mustQuery("#suggest").textContent).toContain("未能核实");
+        await ctx.actFlush(() => ctx.mustQuery(checkHistory).click());
+        expect(ctx.query(review)).not.toBeNull();
+        expect(reads).toEqual(["/api/ai/tasks", "/api/ai/conversations/c-1", "/api/ai/tasks/old-task", "/api/ai/tasks/old-task"]);
+    }));
+});
+
+test("核实发现新增的未决后续批次，不再逐个读取其余缺失任务", () => {
+    const followup = { ...message("followup"), createdAt: 4000 };
+    const checks: string[] = [];
+    return withMockFetch(async input => {
+        const path = requestPath(input);
+        if (path.includes("/targets")) return okEnvelopeResponse([target]);
+        if (path === "/api/ai/tasks") return okEnvelopeResponse([snapshot("old-task")]);
+        if (path === "/api/ai/conversations/c-1") return okEnvelopeResponse({ conversation,
+            messages: [oldProposal, oldFailure, followup, { ...message("unneeded"), createdAt: 5000 }] });
+        checks.push(path);
+        return okEnvelopeResponse(snapshot("followup", { status: "unknown", createdAt: 4000 }));
+    }, () => withMounted(async ctx => {
+        await ctx.render(<Surface standalone messages={page} recover={vi.fn()} />);
+        await ctx.actFlush(() => {});
+        await ctx.actFlush(() => ctx.mustQuery(checkHistory).click());
+        expect(ctx.query(review)).toBeNull();
+        expect(ctx.mustQuery("#suggest").textContent).toContain("避免重复提交");
+        expect(checks).toEqual(["/api/ai/tasks/followup"]);
+    }));
+});
+
+test("核实缺失任务期间到达更新的未决快照，迟到的结算结果不能放行", () => {
+    const late = Promise.withResolvers<Response>();
+    const observer = createRef<AskSession["tasks"]>();
+    let checks = 0;
+    return withMockFetch(async input => {
+        const path = requestPath(input);
+        if (path.includes("/targets")) return okEnvelopeResponse([target]);
+        if (path === "/api/ai/tasks") return okEnvelopeResponse([]);
+        if (path === "/api/ai/conversations/c-1") return okEnvelopeResponse({ conversation, messages: [oldProposal, oldFailure] });
+        checks++;
+        return late.promise;
+    }, () => withMounted(async ctx => {
+        await ctx.render(<Surface standalone messages={page} recover={vi.fn()} ref={observer} />);
+        await ctx.actFlush(() => {});
+        await ctx.actFlush(() => ctx.mustQuery(checkHistory).click());
+        expect(checks).toBe(1);
+        expect(ctx.query(review)).toBeNull();
+        await ctx.actFlush(() => observer.current!.track(snapshot("old-task", { seq: 2, attempts: [{ ...attempt("settled"), receiptConflict: true }] })));
+        await ctx.actFlush(() => late.resolve(okEnvelopeResponse(snapshot("old-task"))));
+        expect(ctx.query(review)).toBeNull();
+        expect(ctx.mustQuery("#suggest").textContent).toContain("避免重复提交");
+    }));
+});
+
+for (const race of ["撤权", "更新为未知", "已有结算快照"]) {
+    test("读取历史期间" + race + "，采用当前授权状态而非发起时快照", () => {
+        const history = Promise.withResolvers<Response>();
+        const observer = createRef<AskSession["tasks"]>();
+        let checks = 0;
+        return withMockFetch(async input => {
+            const path = requestPath(input);
+            if (path.includes("/targets")) return okEnvelopeResponse([target]);
+            if (path === "/api/ai/tasks") return okEnvelopeResponse([]);
+            if (path === "/api/ai/conversations/c-1") return history.promise;
+            checks++;
+            return Response.json({ status: false, message: "不可用" }, { status: 403 });
+        }, () => withMounted(async ctx => {
+            await ctx.render(<Surface standalone messages={page} recover={vi.fn()} ref={observer} />);
+            await ctx.actFlush(() => ctx.mustQuery(checkHistory).click());
+            await ctx.actFlush(async () => {
+                if (race === "撤权") await expect(observer.current!.verify("old-task", "image")).rejects.toThrow();
+                else observer.current!.track(snapshot("old-task", { seq: 2, status: race === "更新为未知" ? "unknown" : "partial" }));
+            });
+            await ctx.actFlush(() => history.resolve(okEnvelopeResponse({ conversation, messages: [oldProposal, oldFailure] })));
+            expect(!!ctx.query(review)).toBe(race === "已有结算快照");
+            expect(checks).toBe(race === "撤权" ? 1 : 0);
+        }));
+    });
+}
+
+for (const unknown of [true, false]) {
+    test("分页占位与最近 50 条任务不能证明旧建议安全，核实只读且可重试：" + (unknown ? "未知批次" : "普通聊天"), () => {
+        const proposal = makeAiMessage({ id: "suggest", role: "assistant", parts: [
+            { type: "image-proposal", prompt: "旧建议", edit: false, count: 1 },
+        ] });
+        const hidden = makeAiMessage({ id: "hidden", role: "assistant", createdAt: 2000, status: "interrupted", unloaded: true });
+        const messages = [proposal, hidden, ...Array.from({ length: 60 }, (_, n) =>
+            makeAiMessage({ id: "turn" + n, role: "assistant", createdAt: 3000 + n }))];
+        const writes: string[] = [];
+        let reads = 0;
+        return withMockFetch(async (input, init) => {
+            const path = requestPath(input);
+            if (init?.method === "POST") writes.push(path);
+            if (path.includes("/targets")) return okEnvelopeResponse([target]);
+            if (path === "/api/ai/tasks") return okEnvelopeResponse(Array.from({ length: 50 }, (_, n) => snapshot("turn" + n, { status: "succeeded" })));
+            if (path !== "/api/ai/conversations/c-1") throw new Error(path);
+            if (++reads === 1) throw new TypeError("offline");
+            return okEnvelopeResponse({ conversation, messages: [proposal, { ...hidden, unloaded: false,
+                parts: unknown ? [{ ...failed, position: 1, taskId: hidden.id, uncertain: true }] : [] }, ...messages.slice(2)] });
+        }, () => withMounted(async ctx => {
+            await ctx.render(<Surface standalone messages={messages} recover={vi.fn()} />);
+            const check = () => ctx.actFlush(() => ctx.mustQuery('[data-ask-action="check-image-history"]').click());
+            const controls = '#suggest [data-ask-action="image-review"], #suggest [data-ask-action="image-confirm"]';
+            expect(ctx.query(controls)).toBeNull();
+            await check();
+            expect(ctx.mustQuery("#suggest").textContent).toContain("未能核实");
+            expect(ctx.query(controls)).toBeNull();
+            await check();
+            expect(reads).toBe(2);
+            expect(!!ctx.query(controls)).toBe(!unknown);
+            if (unknown) expect(ctx.mustQuery("#suggest").textContent).toContain("避免重复提交");
+            expect(writes).toEqual([]);
+        }));
+    });
+}
+
+test("提交中未受理和保留原稿都不关闭恢复行，确认替换成功后才收起", () => {
+    const early = snapshot("early", { status: "cancelled", progress: null, attempts: [] });
+    let workspace: ReturnType<typeof useImageWorkspace>;
+    function Recovery() {
+        const studio = useImageWorkspace("recover");
+        workspace = studio;
+        const [request, setRequest] = useState(0);
+        const tasks = useChatTasks({ accountId: "owner", conversationId: conversation.id, epoch: 0, onSettled: vi.fn(), onLease: vi.fn() });
+        const session = { tasks, studio, conversation, messages: [], historyEnabled: true, spaceId: null, spaces: { epoch: 1 },
+            view: { refresh: vi.fn() }, recoverImage: () => setRequest(n => n + 1), canRecoverImage: () => true } as unknown as AskSession;
+        return <EscapeLayerProvider><ImageInteractionProvider><AnswerActions session={session}>
+            <ImageStudio workspace={studio} historyEnabled conversation={conversation} onOpen={vi.fn()}
+                command={{ kind: "generate", id: String(request), draft: request
+                    ? { edit: false, count: 1, prompt: "已恢复", recoveredTaskId: early.taskId }
+                    : { edit: false, count: 1, prompt: "原稿" } }} />
+            <ImageBatchStatus session={session} />
+        </AnswerActions></ImageInteractionProvider></EscapeLayerProvider>;
+    }
+    return withMockFetch(async input => okEnvelopeResponse(requestPath(input).includes("/targets") ? [target] : [early]), () => withMounted(async ctx => {
+        await ctx.render(<Recovery />);
+        const click = (label: string) => ctx.actFlush(() => [...ctx.document.querySelectorAll("button")].find(el => el.textContent === label)!.click());
+        await ctx.actFlush(() => workspace.store.update({ phase: "submitting" }));
+        await click("恢复图片草稿");
+        await ctx.actFlush(() => workspace.store.update({ phase: undefined }));
+        await click("恢复图片草稿");
+        await click("保留原稿");
+        expect(ctx.mustQuery<HTMLTextAreaElement>("textarea").value).toBe("原稿");
+        await click("恢复图片草稿");
+        await click("替换草稿");
+        expect(ctx.mustQuery<HTMLTextAreaElement>("textarea").value).toBe("已恢复");
+        expect(ctx.query('[data-ask-image-batch="early"]')).toBeNull();
     }));
 });

@@ -410,6 +410,8 @@ export class AiConversationService {
                         row.branchRevision,
                         input.expectedBranchRevision,
                     );
+                    if (input.expectedRevision !== undefined)
+                        requireRevision(row.revision, input.expectedRevision);
                     if (input.activeLeafMessageId !== null) {
                         const [target] = await tx
                             .select({

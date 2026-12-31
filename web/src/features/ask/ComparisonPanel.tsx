@@ -1,5 +1,6 @@
 import { useAiSubmission } from "../../lib/use-ai-submission.ts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useArtifactSession } from "./save-to-note.ts";
 import { answerIdentity, ComparisonReader } from "./ComparisonReader.tsx";
 import type {
     AiConversationDto,
@@ -44,6 +45,7 @@ interface Props {
     models: readonly AiModelDto[];
     messages: readonly AiMessageDto[];
     sources: readonly SourceVersion[];
+    authorizationEpoch?: number;
     readingLeaf?: string | null;
     returnFocus?: React.RefObject<HTMLTextAreaElement | null>;
     sourceError?: React.ReactNode;
@@ -124,11 +126,7 @@ function Questions(props: ComparisonSession) {
         questions.at(-1)?.id;
     if (id !== selected) setId(id);
     if (!id) return <p>先在对话中提出一个问题，再选择模型比较回答。</p>;
-    const snapshotKey = JSON.stringify([
-        props.denial?.questionId === id ? props.denial.generation : 0,
-        id, props.conversation.spaceId, props.conversation.revision, props.conversation.branchRevision,
-        props.messages.filter((m) => m.parentMessageId === id && m.excluded).map((m) => m.id),
-    ]);
+    const generation = props.denial?.questionId === id ? props.denial.generation : 0;
     const items = questions.map((q, i) => ({
         value: q.id,
         label: `第 ${i + 1} 问 · ${visibleMessageText(q).slice(0, 56) || new Date(q.createdAt).toLocaleString("zh-CN")}`,
@@ -153,7 +151,7 @@ function Questions(props: ComparisonSession) {
                     ))}
                 </SelectContent>
             </Select>
-            <Comparison key={snapshotKey} {...props} questionId={id} />
+            <Comparison key={JSON.stringify([id, generation])} {...props} questionId={id} />
         </>
     );
 }
@@ -216,6 +214,8 @@ function TaskDetails({ task }: { task: TaskSnapshot }) {
 }
 function Comparison({
     conversation,
+    authorizationEpoch,
+    messages,
     models,
     sources,
     sourceError,
@@ -228,6 +228,24 @@ function Comparison({
     dismissDenial,
     onDenied,
 }: QuestionProps) {
+    const session = useArtifactSession();
+    const documents = session?.documentEvents;
+    const [documentEpoch, setDocumentEpoch] = useState(0);
+    useLayoutEffect(() => {
+        if (!documents) return;
+        const invalidate = () => setDocumentEpoch((n) => n + 1);
+        const locks = documents.subscribeLock(invalidate);
+        // Ordinary saves can invalidate transitive document references not exposed by ComparisonView.
+        const updates = documents.subscribeAll(invalidate);
+        return () => { locks(); updates(); };
+    }, [documents]);
+    // ReplayAccess can redact linked conversations and documents without changing this branch.
+    // Withdraw the snapshot, not the reader's position, setup choices or pending submission.
+    const snapshotKey = JSON.stringify([
+        authorizationEpoch, documentEpoch, session?.generation, conversation.revision, conversation.branchRevision,
+        messages.filter((m) => m.parentMessageId === questionId && m.excluded).map((m) => m.id),
+    ]);
+    const [loadedKey, setLoadedKey] = useState(snapshotKey);
     const [view, setView] = useState<ComparisonView>();
     const [positions] = useState(() => new Map<string, number>());
     const [pair, setPair] = useState<string[]>([]);
@@ -243,6 +261,11 @@ function Comparison({
     const canUseSources = can("knowledge", "send");
     const [actionError, setActionError] = useState("");
     const [loadError, setLoadError] = useState("");
+    if (loadedKey !== snapshotKey) {
+        setLoadedKey(snapshotKey);
+        setView(undefined);
+        setLoadError("");
+    }
     const error = actionError || (denial?.questionId === questionId ? denial.message : "");
     function clearActionError() {
         setActionError("");
@@ -264,12 +287,14 @@ function Comparison({
         }, deadline - Date.now());
         return () => clearTimeout(timer);
     }, [deadline]);
-    useEffect(() => {
+    useLayoutEffect(() => {
+        if (session === null) return;
         const controller = new AbortController();
         let timer: ReturnType<typeof setTimeout>;
         async function load() {
             try {
                 const next = await api<ComparisonView>(path, {
+                    expectedUserId: conversation.userId,
                     signal: controller.signal,
                 });
                 if (controller.signal.aborted) return;
@@ -292,7 +317,7 @@ function Comparison({
             controller.abort();
             clearTimeout(timer);
         };
-    }, [path, refresh]);
+    }, [conversation.userId, path, refresh, session, snapshotKey]);
     async function act(fn: () => Promise<void>) {
         setBusy(true);
         clearActionError();
@@ -320,20 +345,24 @@ function Comparison({
             刷新
         </Button>
     );
+    const unknown = view?.tasks.some(uncertain) ?? false;
+    const setup = mode !== "local" && (
+        <ComparisonSetup key="setup" view={view} conversation={conversation} sources={sources} sourceError={sourceError}
+            models={models} mode={mode} setMode={setMode} busy={busy} canUseSources={canUseSources}
+            blocked={!!active || unknown} onSubmit={(payload) => void act(() => submit(payload))} />
+    );
     if (!view)
-        return loadError || error ? (
+        return <>{loadError || error ? (
             <p role="alert">
                 {error} {loadError !== error && loadError} {reload}
             </p>
         ) : (
             <p>加载中…</p>
-        );
+        )}{setup}</>;
     const { question, tasks, answers } = view;
-    const unknown = tasks.some(uncertain);
     const latest = tasks[0];
     const progress = latest?.progress as ComparisonProgress | null;
     const missing = progress?.children.filter((child) => !child.messageId && !active) ?? [];
-    const setup = mode !== "local";
     async function submit(payload: ComparisonRequest) {
         if (busy || active || unknown || !canSend) return;
         const signature = JSON.stringify(payload);
@@ -386,16 +415,12 @@ function Comparison({
                     {error && <p role="alert">{error}</p>}
                 </div>
             )}
-            {mode !== "local" ? (
-                <ComparisonSetup view={view} conversation={conversation} sources={sources} sourceError={sourceError}
-                    models={models} mode={mode} setMode={setMode} busy={busy} canUseSources={canUseSources}
-                    blocked={!!active || unknown} onSubmit={(payload) => void act(() => submit(payload))} />
-            ) : answers.length ? (
+            {setup || (answers.length ? (
                 <ComparisonReader answers={answers} models={models} positions={positions} pair={pair} onPair={setPair}
                     readingLeaf={readingLeaf ?? conversation.activeLeafMessageId} onContinue={onContinue} />
             ) : (
                 <p>还没有可比较的完整文字回答。{canSend && !active && !unknown && "可发起比较，让多个模型独立回答。"}</p>
-            )}
+            ))}
             {!!tasks.length && (
                 <details className="comparison-history">
                     <summary className="touch-target" data-hit-axis="y">调用详情（{tasks.length}）</summary>
@@ -409,7 +434,7 @@ function Comparison({
 function ComparisonSetup({
     view, mode, setMode, busy, blocked, onSubmit, conversation, models, canUseSources, sources, sourceError,
 }: Pick<Props, "conversation" | "models" | "sources" | "sourceError"> & {
-    view: ComparisonView;
+    view: ComparisonView | undefined;
     mode: ComparisonMode;
     setMode: (value: ComparisonMode) => void;
     busy: boolean;
@@ -417,11 +442,14 @@ function ComparisonSetup({
     canUseSources: boolean;
     onSubmit: (payload: ComparisonRequest) => void;
 }) {
-    const { question } = view;
     const forwarding = mode !== "parallel";
     const [targets, setTargets] = useState<string[]>([]);
     const [answers, setAnswers] = useState<string[]>([]);
     const [selected, setSelected] = useState<string[]>([]);
+    const [changed, setChanged] = useState(false);
+    const [questionDigest, setQuestionDigest] = useState(view?.question.digest);
+    if (!view) return null;
+    const { question } = view;
     const options = models.filter(
         (m) =>
             m.configurationId &&
@@ -465,8 +493,6 @@ function ComparisonSetup({
         sources: chosen.map(({ sourceId, versionId, revision }) => ({ sourceId, versionId, revision })),
         allowForwarding: forwarding,
     };
-    const [changed, setChanged] = useState(false);
-    const [questionDigest, setQuestionDigest] = useState(question.digest);
     if (questionDigest !== question.digest || recipients.length !== targets.length ||
         chosen.length !== selected.length || included.length !== answers.length) {
         setQuestionDigest(question.digest);

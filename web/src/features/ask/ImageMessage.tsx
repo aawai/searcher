@@ -10,7 +10,7 @@ import { selectTarget, supportsSize, targetLabel, targetOwner, targetsUrl } from
 import { useImageBatches } from "./ImageBatchStatus.tsx";
 import { ImageResultSlot } from "./ImageResultSlot.tsx";
 
-export type StudioDraft = ImageDraft & { proposalId?: string; recoveryReason?: string };
+export type StudioDraft = ImageDraft & { proposalId?: string; recoveryReason?: string; recoveredTaskId?: string };
 interface Interaction {
     scope: ImageRecoveryScope;
     blocked: boolean;

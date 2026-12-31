@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import { collectChatStream, withAiService, TEST_USER, SECOND_USER, ADMIN_USER } from './test-helpers.ts';
+import { readBackground, saveBackground } from './context-references.ts';
 import { projectMessage, projectTitle } from '@shared/ai/projection.ts';
 
 const user = TEST_USER.id;
@@ -100,6 +101,31 @@ test('窗口 A→B→A 不能被旧流覆盖；旧结果仍位于提交时的父
         await expect(service.updateConversation(user,cid,{activeLeafMessageId:meta.messageId,expectedBranchRevision:1})).rejects.toMatchObject({statusCode:409});
         await expect(service.updateConversation(user,cid,{activeLeafMessageId:other.messageId,expectedBranchRevision:3})).rejects.toMatchObject({statusCode:404});
         for(const owner of [SECOND_USER,ADMIN_USER]) await expect(service.getConversation(owner.id,cid)).rejects.toMatchObject({statusCode:404});
+    });
+});
+
+test('预演后另一窗口保存摘要，过期切换不改变摘要或活动分支，重新核对后才可切换', async () => {
+    await withAiService({mock}, async ({service, store}) => {
+        const {conversationId, messageId, userMessageId} = (await collectChatStream(
+            service.streamChat(user, {message:'准备摘要'}),
+        )).meta!;
+        const request = {
+            conversationId, message:'续问', parentMessageId:userMessageId, expectedActiveLeafMessageId:messageId,
+            expectedRevision:0, expectedBranchRevision:1,
+        };
+        await service.chat.preview(user, request);
+        const saved = await store.nativeTransaction(db => saveBackground(db, user, conversationId, {
+            expectedRevision:0, expectedBranchRevision:1, summary:{text:'新阶段摘要', throughId:messageId},
+        }, Date.now()));
+        const before = (await service.getConversation(user, conversationId)).conversation;
+        const patch = {activeLeafMessageId:userMessageId, expectedBranchRevision:1, expectedRevision:0};
+        await expect(service.updateConversation(user, conversationId, patch)).rejects.toMatchObject({statusCode:409});
+        expect((await service.getConversation(user, conversationId)).conversation).toEqual(before);
+        expect(await store.nativeTransaction(db => readBackground(db, user, conversationId, Date.now()))).toEqual(saved);
+        await service.chat.preview(user, {...request, expectedRevision:saved.revision});
+        const switched = await service.updateConversation(user, conversationId, {...patch, expectedRevision:saved.revision});
+        expect(switched).toMatchObject({activeLeafMessageId:userMessageId, branchRevision:2, revision:saved.revision});
+        expect(await store.nativeTransaction(db => readBackground(db, user, conversationId, Date.now()))).toMatchObject({summary:null});
     });
 });
 

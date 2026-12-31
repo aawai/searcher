@@ -170,7 +170,7 @@ export interface UseAskStreamOptions {
     setError: (error: string | null) => void;
     /** The full workspace presents failures next to their answer, unlike the inline surface. */
     inlineMessageErrors?: boolean;
-    onStopError?: (error: string) => void;
+    onStopError?: (taskId: string, error: string) => void;
     setInput?: (text: string) => void;
     newConvHistoryEnabled: boolean;
     newConvSystemInstruction: string | null;
@@ -766,11 +766,15 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     cancelTimer = undefined;
                 }
                 if (boundId) {
-                    void api("/api/ai/tasks/" + encodeURIComponent(boundId) + "/cancel", {
+                    const id = boundId;
+                    void api("/api/ai/tasks/" + encodeURIComponent(id) + "/cancel", {
                         method: "POST", keepalive: true, expectedUserId: currentUser.id,
                     }).catch(() => {
-                        if (isCurrent())
-                            (latestRef.current.onStopError ?? latestRef.current.setError)("未能确认停止，请核实生成状态。");
+                        if (!isCurrent()) return;
+                        const message = "未能确认停止，请核实生成状态。";
+                        const latest = latestRef.current;
+                        if (latest.onStopError) latest.onStopError(id, message);
+                        else latest.setError(message);
                     });
                 }
                 controller.abort();

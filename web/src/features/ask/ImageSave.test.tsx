@@ -6,7 +6,7 @@ import {
     withMockFetch,
     okEnvelopeResponse,
 } from "../../testing/helpers.ts";
-import { clearDocumentAssetCache } from "../documents/document-attachments-api.ts";
+import { clearDocumentAssetCache, getCachedDocumentAsset } from "../documents/document-attachments-api.ts";
 import type { ImageResultPart } from "@shared/ai/image-studio.ts";
 const appearance = vi.hoisted(() => ({
     user: { id: "owner" },
@@ -63,6 +63,96 @@ test("device-only wallpaper applies the original without uploading it", async ()
         }));
     } finally {
         appearance.deviceLocalAppearanceOverride = false;
+    }
+});
+
+test.each(["成功", "断网", "会话失效", "回收站", "丢失删除回执"])("关闭另存时正在上传：清理%s，只允许原账户移除此次附件，不写正文", async (scenario) => {
+    const uploaded = Promise.withResolvers<Response>();
+    const attached = new Set(["old"]);
+    let offline = scenario === "断网" || scenario === "回收站";
+    const missing = () => Response.json({ status: false, message: "不可用" }, { status: 404 });
+    const lists: (string | null)[] = [];
+    const owners: (string | null)[] = [];
+    const changes: string[] = [];
+    const done = vi.fn();
+    try {
+        await withMockFetch(async (input, init) => {
+            const url = requestPath(input);
+            if (url.startsWith("/api/documents?")) return okEnvelopeResponse({ items: [{ id: "doc", displayTitle: "Notes" }], nextCursor: null });
+            if (url.includes("/images/")) return new Response("photo", { headers: { "Content-Type": "image/jpeg" } });
+            if (!init?.method || init.method === "GET") {
+                if (url.endsWith("/assets")) {
+                    lists.push(new Headers(init?.headers).get("X-Expected-User-Id"));
+                    if (offline) return missing();
+                    return okEnvelopeResponse({ items: [...attached].map(assetId => ({ documentId: "doc", assetId })) });
+                }
+                return okEnvelopeResponse({ body: "original", version: 2 });
+            }
+            changes.push(init.method + " " + url);
+            if (init.method === "POST") {
+                attached.add("new");
+                return uploaded.promise;
+            }
+            if (init.method === "DELETE") {
+                owners.push(new Headers(init.headers).get("X-Expected-User-Id"));
+                if (offline && scenario === "回收站") return missing();
+                if (offline) throw new TypeError("offline");
+                if (!attached.delete(url.split("/").at(-1)!)) return missing();
+                if (scenario === "丢失删除回执") throw new TypeError("receipt lost");
+            }
+            return okEnvelopeResponse({ retained: false });
+        }, () => withMounted(async ctx => {
+            const { ImageSave } = await import("./ImageSave.tsx");
+            const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+            await ctx.render(<EscapeLayerProvider><ImageSave kind="document" part={part} done={done} /></EscapeLayerProvider>);
+            await ctx.actFlush(() => ctx.mustQuery('[aria-label="保存到"]').click());
+            const note = Array.from(ctx.document.querySelectorAll<HTMLElement>('[role="option"]')).find(el => el.textContent === "Notes");
+            await ctx.actFlush(() => note!.click());
+            await ctx.actFlush(() => { ctx.mustQuery("img").dispatchEvent(new Event("load")); });
+            await ctx.actFlush(async () => { ctx.mustQuery("[data-agent-confirm]").click(); await flushMicrotasks(36); });
+            expect(attached.has("new")).toBe(true);
+            const { ImageSaveCleanupNotice } = await import("./ImageSaveCleanupNotice.tsx");
+            if (scenario === "会话失效") {
+                clearDocumentAssetCache();
+                appearance.user.id = "other";
+            }
+            await ctx.render(<ImageSaveCleanupNotice />);
+            await ctx.actFlush(async () => {
+                uploaded.resolve(okEnvelopeResponse({ documentId: "doc", assetId: "new" }));
+                await flushMicrotasks(20);
+            });
+            const upload = "POST /api/documents/doc/assets";
+            const remove = "DELETE /api/documents/doc/assets/new";
+            expect(changes).toEqual(scenario === "会话失效" ? [upload] : [upload, remove]);
+            if (scenario !== "成功") {
+                expect(attached.has("new")).toBe(scenario !== "丢失删除回执");
+                if (offline || scenario === "丢失删除回执") expect(ctx.host.textContent).toContain("重试清理");
+                appearance.user.id = "other";
+                await ctx.render(<ImageSaveCleanupNotice />);
+                expect(ctx.host.textContent).not.toContain("重试清理");
+                await ctx.render(<div />);
+                appearance.user.id = "owner";
+                await ctx.render(<ImageSaveCleanupNotice />);
+                const retry = () => ctx.mustQuery<HTMLButtonElement>("button").click();
+                if (offline) {
+                    await ctx.actFlush(retry);
+                    expect(ctx.host.textContent).toContain("重试清理");
+                    offline = false;
+                }
+                await ctx.actFlush(retry);
+                expect(changes).toEqual(scenario === "会话失效" ? [upload, remove] : scenario === "丢失删除回执"
+                    ? [upload, remove, remove] : [upload, remove, remove, remove]);
+            }
+            expect(owners).toEqual(changes.slice(1).map(() => "owner"));
+            expect(lists).toEqual(scenario === "回收站" ? ["owner", "owner"] : scenario === "丢失删除回执" ? ["owner"] : []);
+            expect(getCachedDocumentAsset("doc", "new")).toBeUndefined();
+            expect(ctx.host.textContent).not.toContain("重试清理");
+            expect([...attached]).toEqual(["old"]);
+            expect(done).not.toHaveBeenCalled();
+        }));
+    } finally {
+        appearance.user.id = "owner";
+        clearDocumentAssetCache();
     }
 });
 

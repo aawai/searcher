@@ -4,7 +4,7 @@ import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
 import type { SourceVersion } from "@shared/ai/sources.ts";
 import { AccountContext } from "../../app/confirmed-account.tsx";
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { AiConversationDto } from "@shared/ai/types.ts";
+import type { AiConversationDto, AiMessageDto } from "@shared/ai/types.ts";
 import type { ImageRecoveryScope, ImageRequest, ImageResultPart, ImageTarget } from "@shared/ai/image-studio.ts";
 import type { TaskSnapshot } from "@shared/ai/tasks.ts";
 import { Button } from "../../components/ui/button.tsx";
@@ -19,8 +19,9 @@ import { useImageInteraction, type StudioDraft } from "./ImageMessage.tsx";
 import { imageItems, imageScope, sameScope, selectTarget, targetLabel, targetOwner, targetsUrl, useImageSubmission } from "./image-submission.ts";
 import { creativeDraft, useImageWorkspace, type CreativeDraft, type ImageWorkspace } from "./useImageWorkspace.ts";
 import { ImageDetail, ImageGallery } from "./ImageGallery.tsx";
+import type { RevokedImageIds } from "./useChatTasks.ts";
 import { uncertainOutcome } from "./GenerationStatus.tsx";
-import { useAiAccess, useAiScope } from "./ai-access.tsx";
+import { useAiPolicy, useAiScope } from "./ai-access.tsx";
 import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";
 import { useWindowSurface } from "../../components/ui/window-surface.tsx";
 import { subscribeAiCapabilitiesChanged } from "../omnibox/useAiModels.ts";
@@ -30,11 +31,14 @@ import "./image-studio.css";
 export { ImageInteractionProvider, ImageMessage } from "./ImageMessage.tsx";
 
 interface StudioProps {
+    adopting?: boolean;
+    bindingChat?: boolean;
+    messages?: readonly AiMessageDto[];
     tasks?: readonly TaskSnapshot[];
     workspace?: ImageWorkspace;
-    revokedImageIds?: ReadonlySet<string>;
+    revokedImageIds?: RevokedImageIds;
     onVerify?: (id: string, kind: "image") => Promise<TaskSnapshot>;
-    onSubmitted?: (task: TaskSnapshot, payload: ImageRequest) => void;
+    onSubmitted?: (task: TaskSnapshot, payload: ImageRequest, sourceTaskId?: string) => void;
     entry?: "generate" | "edit";
     conversation: AiConversationDto | null;
     spaceId?: string | null;
@@ -96,7 +100,8 @@ function StudioSurface(props: StudioProps & { workspace: ImageWorkspace }) {
     const { workspace, conversation, spaceId, historyEnabled, onSurfaceChange, imageDraft, command,
         inline, entry, sideThread, onSubmitted, onVerify, revokedImageIds } = props;
     const { store, draft, editing, pending, phase, dirty } = workspace;
-    const can = useAiAccess();
+    const { can, state: access } = useAiPolicy();
+    const binding = props.adopting ? "image" : props.bindingChat ? "chat" : undefined;
     const canSend = can("images", "send");
     const sourceAllowed = can("knowledge", "send");
     const scope = useMemo(() => imageScope({ conversation, spaceId, historyEnabled }), [conversation, spaceId, historyEnabled]);
@@ -110,14 +115,18 @@ function StudioSurface(props: StudioProps & { workspace: ImageWorkspace }) {
     const revoked = (id?: string) => !!id && !!revokedImageIds?.has(id);
     const preview = overlay && typeof overlay === "object" && "imageId" in overlay ? overlay : undefined;
     const replacement = overlay && typeof overlay === "object" && !("imageId" in overlay) ? overlay : undefined;
-    const blockedReference = (item?: CreativeDraft) => revoked(item?.sourceTaskId) || (!!item?.source?.startsWith("source:") && !sourceAllowed);
-    const invalid = blockedReference(draft);
-    const maySend = !sideThread && canSend && (!scope.spaceId || can("spaces", "send"));
-    const blockedIntent = revoked(pending?.taskId) || blockedReference(pending?.draft);
+    const revokedReference = (item?: CreativeDraft) => !!item?.edit && revoked(item.sourceTaskId);
+    const deniedSource = (item?: CreativeDraft) => !!item?.edit && !!item.source?.startsWith("source:") && !sourceAllowed;
+    const invalid = revokedReference(draft) || deniedSource(draft);
+    const authorized = canSend && (!scope.spaceId || can("spaces", "send"));
+    const maySend = !sideThread && authorized;
+    const blockedIntent = revoked(pending?.taskId) || revokedReference(pending?.draft) ||
+        (access === "ready" && (!authorized || deniedSource(pending?.draft)));
     const active = editing && !sideThread;
     useReloadWarning(workspace, scope);
     const { submit, verify, accept } = useImageSubmission({
-        workspace, scope, allowed: maySend && !invalid && !blockedIntent, epoch, catalogRevision, onVerify, onSubmitted,
+        workspace, scope, allowed: maySend && !invalid && !blockedIntent && (!binding || !!pending?.taskId),
+        epoch, catalogRevision, onVerify, onSubmitted,
         returned() {
             if (imageDraft) imageDraft.current = false;
             restore.current = true;
@@ -125,10 +134,10 @@ function StudioSurface(props: StudioProps & { workspace: ImageWorkspace }) {
         },
     });
     useLayoutEffect(() => {
-        if (phase || blockedIntent || !pending?.taskId || pending.blocked) return;
+        if (phase || !authorized || blockedIntent || !pending?.taskId || pending.blocked) return;
         const latest = props.tasks?.find(task => task.taskId === pending.taskId);
         if (latest && !uncertainOutcome(latest) && (!latest.expiresAt || latest.expiresAt > Date.now())) accept(pending, latest);
-    }, [props.tasks, pending, phase, blockedIntent]);
+    }, [props.tasks, pending, phase, authorized, blockedIntent]);
     useLayoutEffect(() => {
         if (imageDraft) imageDraft.current = dirty;
     }, [dirty, imageDraft]);
@@ -142,18 +151,19 @@ function StudioSurface(props: StudioProps & { workspace: ImageWorkspace }) {
         setEpoch(++catalogRevision.current);
     }
     useLayoutEffect(() => subscribeAiCapabilitiesChanged(refresh), []);
-    const overlayBlocked = revoked(preview?.taskId) || (overlay === "pick" && !maySend);
+    const overlayBlocked = revoked(preview?.taskId) || revoked(replacement?.sourceTaskId) || (overlay === "pick" && !maySend);
     useLayoutEffect(() => {
         if (overlayBlocked) setOverlay(undefined);
     }, [overlayBlocked]);
     useLayoutEffect(() => {
         if (sideThread && editing) store.update({ editing: false });
-        if (workspace.binding && ((!maySend && !sideThread) || !sameScope(workspace.binding.scope, scope))) store.update({ binding: undefined });
+        if (workspace.binding && ((access === "ready" && !authorized) || !sameScope(workspace.binding.scope, scope))) store.update({ binding: undefined });
         if (draft && !sameScope(scope, draft.scope) && !scope.conversationId && !draft.scope.conversationId && !phase)
             store.modify({ scope });
-        if (pending && !pending.blocked && (!maySend && !sideThread || blockedIntent || !sameScope(scope, pending.draft.scope, false) && !pending.taskId))
+        // A known task only needs a GET after reauthorization. Never reopen a blocked POST.
+        if (pending && !pending.taskId && !pending.blocked && (blockedIntent || !sameScope(scope, pending.draft.scope, false)))
             store.update({ pending: { ...pending, blocked: true } });
-    }, [sideThread, editing, store, workspace.binding, maySend, scope, draft, pending, phase, blockedIntent]);
+    }, [sideThread, editing, store, workspace.binding, access, authorized, scope, draft, pending, phase, blockedIntent]);
 
     function close(discard = false) {
         restore.current = true;
@@ -183,7 +193,8 @@ function StudioSurface(props: StudioProps & { workspace: ImageWorkspace }) {
             store.handled = command.id;
             if (command.kind === "gallery") setOverlay("gallery");
             else {
-                compose(command.draft ?? (draft ? undefined : { prompt: command.prompt ?? props.initialPrompt ?? "", edit: entry === "edit", count: 1 }));
+                const resume = draft && (!command.prompt?.trim() || command.prompt === draft.prompt);
+                compose(command.draft ?? (resume ? undefined : { prompt: command.prompt ?? props.initialPrompt ?? "", edit: entry === "edit", count: 1 }));
                 store.trigger = null;
             }
         } else if (props.autoOpen && !store.opened) compose();
@@ -191,9 +202,8 @@ function StudioSurface(props: StudioProps & { workspace: ImageWorkspace }) {
     }, [command, store, props.autoOpen]);
     const actions: ImageActions = {
         conversationId: scope.conversationId,
-        compose(next) {
-            compose(preview && next.sourceId ? { ...next, sourceTaskId: preview.taskId } : next);
-        },
+        tasks: props.tasks,
+        compose,
         open(id, message) {
             setOverlay(undefined);
             props.onOpen(id, message);
@@ -201,13 +211,13 @@ function StudioSurface(props: StudioProps & { workspace: ImageWorkspace }) {
     };
     useImageInteraction({
         scope, blocked: !maySend || !!overlay,
-        busy: !!phase, dirty, pending: !!pending, editing: active,
+        busy: !!phase, dirty, pending: !!pending || !!binding, editing: active,
         editingProposal: active ? draft?.initial.proposalId : undefined,
         submitted: workspace.submitted, dismissed: workspace.dismissed,
         review: compose,
         preview: setOverlay,
         confirm(item, target) {
-            if (!maySend || overlay || dirty || sideThread) return compose(item);
+            if (!maySend || binding || overlay || dirty || sideThread) return compose(item);
             const next = creativeDraft(item, scope);
             next.model = target.modelPk;
             void submit(next, target).then(() => {
@@ -243,7 +253,8 @@ function StudioSurface(props: StudioProps & { workspace: ImageWorkspace }) {
     const gallery = overlay === "gallery" || overlay === "pick";
     return <>
         {active && draft ? <ImageForm key={store.generation}
-            draft={draft} workspace={workspace} scope={scope} canSend={maySend} sourceAllowed={sourceAllowed}
+            draft={draft} workspace={workspace} scope={scope} canSend={maySend} binding={binding} sourceAllowed={sourceAllowed}
+            messages={props.messages} revokedImageIds={revokedImageIds}
             invalid={invalid} blockedIntent={blockedIntent} epoch={epoch} prompt={prompt} submit={submit} verify={verify}
             close={() => close()} discard={() => setOverlay("discard")} pick={() => setOverlay("pick")}
             refresh={refresh} manage={props.onManageModels}
@@ -360,6 +371,9 @@ interface FormProps {
     workspace: ImageWorkspace;
     scope: ImageRecoveryScope;
     canSend: boolean;
+    binding?: "image" | "chat";
+    messages?: readonly AiMessageDto[];
+    revokedImageIds?: RevokedImageIds;
     sourceAllowed: boolean;
     invalid: boolean;
     blockedIntent: boolean;
@@ -374,7 +388,7 @@ interface FormProps {
     manage?: () => void;
 }
 
-function ImageForm({ draft, workspace, scope, canSend, sourceAllowed, invalid, blockedIntent, epoch, prompt,
+function ImageForm({ draft, workspace, scope, canSend, binding, messages, revokedImageIds, sourceAllowed, invalid, blockedIntent, epoch, prompt,
     submit, verify, close, discard, pick, refresh, manage }: FormProps) {
     const { store, pending, phase, preview, error, lost } = workspace;
     const { initial, edit, file, source, sourceLabel, model } = draft;
@@ -382,6 +396,29 @@ function ImageForm({ draft, workspace, scope, canSend, sourceAllowed, invalid, b
     const sources = useCatalog<SourceVersion>(edit && canSend && sourceAllowed ? "/api/ai/sources" : undefined, epoch);
     const references = useCatalog<ConversationImage>(edit && canSend && scope.conversationId ?
         "/api/ai/images/references?conversationId=" + encodeURIComponent(scope.conversationId) : undefined, epoch);
+    const choices = useMemo(() => {
+        if (!references?.items?.length) return;
+        const origins = new Map<string, string>();
+        let unloaded = false;
+        for (const message of messages ?? []) {
+            if (message.conversationId !== scope.conversationId || message.role !== "assistant") continue;
+            if (message.unloaded) {
+                unloaded = true;
+                continue;
+            }
+            for (const part of message.parts ?? []) {
+                if (part.type === "image-result") origins.set(part.imageId, part.taskId);
+            }
+        }
+        let more = false;
+        const items = references.items.filter(item => {
+            if (item.id.startsWith("attachment:")) return true;
+            const task = origins.get(item.id);
+            if (!task && unloaded) more = true;
+            return task && !revokedImageIds?.has(task);
+        });
+        return { items, origins, more };
+    }, [references, messages, scope.conversationId, revokedImageIds]);
     const versions = sources?.items?.filter(item => item.kind === "image" && item.available && (!scope.spaceId || item.spaceId === scope.spaceId));
     const targets = catalog?.items;
     const target = selectTarget(targets, edit, model);
@@ -402,7 +439,7 @@ function ImageForm({ draft, workspace, scope, canSend, sourceAllowed, invalid, b
             target.configurationId !== workspace.binding.configurationId)) store.update({ binding: undefined });
     }, [phase, edit, catalog, workspace.binding, target, store]);
     const failed = catalog?.error || sources?.error || references?.error;
-    const canSubmit = !locked && !lost && !pending && !stale && valid && !!draft.prompt.trim() && (!edit || proof && !unavailable);
+    const canSubmit = !binding && !locked && !lost && !pending && !stale && valid && !!draft.prompt.trim() && (!edit || proof && !unavailable);
     function reference(patch: Partial<CreativeDraft>) {
         setInputError("");
         setBroken("");
@@ -453,6 +490,7 @@ function ImageForm({ draft, workspace, scope, canSend, sourceAllowed, invalid, b
                 onSelect={event => remember(event.currentTarget)} onBlur={event => remember(event.currentTarget)} />
             <div id={promptHelp} className="image-studio-notes">
                 {!canSend && <p role="alert">当前不能发送此图片请求。请检查图片和空间权限。</p>}
+                {binding && <p role="status">{binding === "image" ? "首张图片的对话尚未载入。" : "正在创建对话。"}可继续编辑，载入后才能提交。</p>}
                 {lost?.file && <p role="alert">刷新后本地参考图无法恢复，请重新选择。</p>}
                 {inputError && <p role="alert">{inputError}</p>}
                 {error && <p role="alert" data-ask-notice="image">{error}
@@ -496,12 +534,13 @@ function ImageForm({ draft, workspace, scope, canSend, sourceAllowed, invalid, b
                                 })}>{versionLabel(item)}</DropdownMenuItem>)}
                             </DropdownMenuContent>
                         </DropdownMenu>}
-                        {!!references?.items?.length && <details>
+                        {choices?.more && <span>较早的图片请从图库选择，或先载入原消息。</span>}
+                        {!!choices?.items.length && <details>
                             <summary className="touch-target" data-hit-axis="y">选择对话图片</summary>
-                            <div className="image-studio-grid">{references.items.map((item, i) => {
+                            <div className="image-studio-grid">{choices.items.map((item, i) => {
                                 const label = item.position ? "原消息第 " + item.position + " 张" : "附件 " + (i + 1);
                                 return <Button variant="content" key={item.id} disabled={locked || !!pending}
-                                    onClick={() => reference({ source: item.id, sourceLabel: label })}>
+                                    onClick={() => reference({ source: item.id, sourceLabel: label, sourceTaskId: choices.origins.get(item.id) })}>
                                     <img loading="lazy" src={referenceUrl(item.id, scope)} alt={label} />
                                 </Button>;
                             })}</div>
@@ -529,7 +568,7 @@ function ImageForm({ draft, workspace, scope, canSend, sourceAllowed, invalid, b
                         store.update({ pending: undefined, error: undefined });
                         store.modify({ scope, initial: { ...initial, proposalId: undefined } });
                     }}>另起新请求</Button>}
-                <Button data-ask-action="image-verify-intent" disabled={blockedIntent || !canSend || invalid}
+                <Button data-ask-action="image-verify-intent" disabled={pending.blocked || blockedIntent || !canSend || invalid || (!!binding && !pending.taskId)}
                     data-agent-confirm={pending.taskId ? undefined : "按原参数继续提交并核实，可能计费"}
                     onClick={verify}>{pending.taskId || pending.blocked ? "核实状态" : "继续原提交并核实"}</Button>
             </div>}

@@ -50,11 +50,12 @@ import {
 import { ContextSummary, type SummaryInput } from "./ContextSummary.tsx";
 import { selectContextReferences } from "@shared/ai/context.ts";
 import type { SourceSelection } from "@shared/ai/sources.ts";
-import { matchesInspection, previewFingerprint } from "./context-fingerprint.ts";
+import { matchesDraft, matchesInspection, previewFingerprint } from "./context-fingerprint.ts";
 import { VersionChoices, useContextEntries } from "./VersionChoices.tsx";
 import "./context-inspector.css";
 
 interface Props {
+    detached?: boolean;
     model?: AiModelDto | null;
     entries?: ContextEntry[];
     referenceError?: string;
@@ -111,31 +112,22 @@ export function ContextInspector(props: Props) {
     const setOpen = props.onOpenChange ?? setVisible;
     const trigger = useRef<HTMLButtonElement>(null);
     const reviewed = useRef<Review | null>(null);
-    const { request, conversation, referenceError, scopeError, model } = props;
+    const { request, conversation, referenceError, scopeError } = props;
     const { context = {} } = request;
     const access = useAiAccess();
     const owner = useAiScope();
-    const [checked, setChecked] = useState<{
-        key: string;
-        fingerprint: string;
-        attachments: ChatStreamRequest["attachments"];
-        access: typeof access;
-    }>();
-    const fingerprint = open || checked ? previewFingerprint(request) : "";
-    const key = JSON.stringify([
-        owner, props.epoch, conversation?.id, conversation?.revision, conversation?.branchRevision,
-        model?.displayName, model?.providerName, referenceError,
-    ]);
+    const checked = useRef<ChatStreamRequest | null>(null);
+    const fingerprint = open ? previewFingerprint(request) : "";
     const invalidate = useEffectEvent(() => props.onPreview(null));
     useEffect(() => {
         reviewed.current = null;
-    }, [owner, conversation?.id, request.spaceId, request.expectedBranchRevision, props.epoch, access]);
+    }, [owner, conversation?.id, request.spaceId, request.expectedBranchRevision, access]);
     useEffect(() => {
-        if (checked && (checked.key !== key || checked.access !== access || !matchesInspection(checked, request, fingerprint))) {
-            setChecked(undefined);
+        if (!props.detached && checked.current && !matchesDraft(checked.current, request)) {
+            checked.current = null;
             invalidate();
         }
-    }, [checked, key, request, fingerprint, access]);
+    }, [request, props.detached]);
     const refs = context.references ?? [];
     const sources = context.sources ?? [];
     const strict = context.mode === "strict";
@@ -226,7 +218,7 @@ export function ContextInspector(props: Props) {
                             {...props}
                             fingerprint={fingerprint}
                             onPreview={(preview) => {
-                                setChecked(preview ? { key, fingerprint, attachments: request.attachments, access } : undefined);
+                                checked.current = preview ? request : null;
                                 props.onPreview(preview);
                             }}
                             onOpenMessage={(id, mid) => {
@@ -725,7 +717,7 @@ function Inspector({
                     </details>
                     {!strict && can("chat", "send") && (
                         <details onToggle={(e) => setHistory(e.currentTarget.open)}>
-                            <summary>引用对话或消息</summary>
+                            <summary data-ask-action="history-references">引用对话或消息</summary>
                             {history && (
                                 <HistoryChoices
                                     epoch={epoch}

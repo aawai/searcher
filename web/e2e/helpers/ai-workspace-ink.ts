@@ -16,6 +16,7 @@ export function workspaceInk(page: Page) {
             ctx.fillStyle = color;
             ctx.fillRect(0, 0, 1, 1);
         };
+        const activity = '[role="img"][data-streaming="true"]';
         const measure = (el: Element) => {
             const style = getComputedStyle(el);
             const layers: string[] = [];
@@ -32,7 +33,7 @@ export function workspaceInk(page: Page) {
             }
             // A checked switch paints a thumb, not its inherited text color.
             const thumb = el.matches('[role="switch"]') && el.querySelector(":scope > span");
-            const dot = el.matches('[role="status"][data-streaming="true"]');
+            const dot = el.matches(activity);
             const shape = el.matches("[data-ask-image-state]") && el.querySelector('[aria-hidden="true"]');
             return {
                 font: style.fontSize,
@@ -49,7 +50,8 @@ export function workspaceInk(page: Page) {
         };
         const visible = (el: Element) => {
             const r = el.getBoundingClientRect();
-            const target = el instanceof SVGElement ? el.closest("button") ?? el : el;
+            const target = el.matches(activity) ? el.parentElement! :
+                el instanceof SVGElement ? el.closest("button") ?? el : el;
             return r.width > 0 && r.height > 0 && target.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
         };
         const panel = Array.from(document.querySelectorAll('[role="dialog"], [role="alertdialog"]'))
@@ -61,6 +63,7 @@ export function workspaceInk(page: Page) {
             selected: '[aria-selected="true"],[aria-checked="true"],[aria-current="page"],[aria-pressed="true"]',
             waiting: '[data-ask-image-state="waiting"]',
             generating: '[data-ask-image-state="generating"]',
+            activity,
             status: '[role="status"]',
             alert: '[role="alert"],[data-tone="warning"]',
             title: 'h1,h2,h3',

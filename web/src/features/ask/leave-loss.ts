@@ -8,6 +8,8 @@ export interface AskLoss {
     cancelOnLeave?: boolean;
     /** The shown conversation is temporary: it is deleted when released. */
     temporary: boolean;
+    /** A first image was accepted but this window has not yet loaded its conversation. */
+    adoptingImage?: boolean;
     /** Unsent text in the composer, or kept for another conversation. */
     draft: boolean;
     /** Attachments chosen but not yet sent. */
@@ -36,7 +38,8 @@ export function needsConfirmation(loss: AskLoss, leave: AskLeave): boolean {
 
 /** A resumable conversation survives a disconnected browser. */
 export function warnsOnUnload(loss: AskLoss): boolean {
-    return (loss.streaming && (loss.temporary || !!loss.cancelOnLeave)) || loss.draft || loss.attachments || loss.imageDraft;
+    return (loss.streaming && (loss.temporary || !!loss.cancelOnLeave)) ||
+        (loss.temporary && !!loss.adoptingImage) || loss.draft || loss.attachments || loss.imageDraft;
 }
 
 export const LEAVE_TITLES: Record<AskLeave, string> = {

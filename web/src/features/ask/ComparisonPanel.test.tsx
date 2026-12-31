@@ -90,6 +90,114 @@ test("并排查看不外发，切分支只在本地选定回答", async () => {
     );
 });
 
+test("解除资料关联立即丢弃已打开的比较正文，等待授权读取期间不能沿旧回答继续", async () => {
+    const fresh = Promise.withResolvers<Response>();
+    let reads = 0;
+    const view = {
+        question: { id: "q", text: "问题", digest: "d" }, revision: 2, branchRevision: 1, tasks: [],
+        answers: [{ id: "a", text: "公开回答", modelId: "m" }, { id: "b", text: "关联资料内容", modelId: "n" }],
+    };
+    await withMockFetch(async () => ++reads === 1 ? okEnvelopeResponse(view) : fresh.promise,
+        () => withMounted(async ctx => {
+            const { ComparisonPanel } = await import("./ComparisonPanel.tsx");
+            const render = (epoch: number, loaded = false) => ctx.render(<EscapeLayerProvider>
+                <ComparisonPanel open onClose={vi.fn()} onContinue={vi.fn()} authorizationEpoch={epoch}
+                    conversation={{ id: "c", userId: "u", title: "问题", historyEnabled: true, revision: 2, createdAt: 1, updatedAt: 1 }}
+                    messages={[makeAiMessage({ id: "q", role: "user", content: "问题" })]}
+                    models={[]} sources={loaded ? [extra] : []} />
+            </EscapeLayerProvider>);
+            await render(0);
+            await render(0, true);
+            expect(reads).toBe(1);
+            expect(ctx.document.body.textContent).toContain("关联资料内容");
+            await render(1);
+            expect(ctx.document.body.textContent).not.toContain("关联资料内容");
+            expect(ctx.query('[data-ask-action="compare-continue"]')).toBeNull();
+            await ctx.actFlush(() => fresh.resolve(okEnvelopeResponse({ ...view, answers: view.answers.slice(0, 1) })));
+            expect(ctx.document.body.textContent).toContain("公开回答");
+            expect(ctx.document.body.textContent).not.toContain("关联资料内容");
+            expect(reads).toBe(2);
+        }));
+});
+
+test("关联会话变动、普通文档换版和锁定立即隐藏正文，无关更新核验后保留阅读位置", async () => {
+    const pending = Array.from({ length: 6 }, () => Promise.withResolvers<Response>());
+    const view = {
+        question: { id: "q", text: "问题", digest: "d" }, revision: 2, branchRevision: 1, tasks: [],
+        answers: [
+            { id: "a", text: "公开回答", modelId: "m" },
+            { id: "b", text: "关联会话内容", modelId: "n" },
+            { id: "c", text: "关联文档内容", modelId: "p" },
+        ],
+    };
+    let reads = 0;
+    await withMockFetch(async () => reads++ === 0 ? okEnvelopeResponse(view) : pending[reads - 2]!.promise,
+        () => withMounted(async ctx => {
+            const { ComparisonPanel } = await import("./ComparisonPanel.tsx");
+            const artifacts = await import("./save-to-note.ts");
+            const { createDocumentEventSubscriptions } = await import("../documents/document-event-subscriptions.ts");
+            const stream = Object.assign(ctx.document.createDocumentFragment(), { close: vi.fn() });
+            const documentEvents = createDocumentEventSubscriptions(() => stream);
+            const auth = vi.spyOn(artifacts, "useArtifactSession").mockReturnValue({
+                generation: 1, userId: "u", draftEpoch: null, aiHandoff: null,
+                isCurrent: () => true, isPreferenceSessionCurrent: () => true, documentEvents,
+            });
+            const render = (epoch: number) => ctx.render(<EscapeLayerProvider>
+                <ComparisonPanel open onClose={vi.fn()} onContinue={vi.fn()} authorizationEpoch={epoch}
+                    conversation={{ id: "c", userId: "u", title: "问题", historyEnabled: true, revision: 2, createdAt: 1, updatedAt: 1 }}
+                    messages={[makeAiMessage({ id: "q", role: "user", content: "问题" })]}
+                    models={[]} sources={[]} />
+            </EscapeLayerProvider>);
+            try {
+                await render(1);
+                expect(ctx.document.body.textContent).toContain("关联会话内容");
+                await render(2);
+                expect(ctx.document.body.textContent).not.toMatch(/关联会话内容|关联文档内容/);
+                const linked = { ...view, answers: view.answers.filter(a => a.id !== "b") };
+                const publicOnly = { ...view, answers: view.answers.slice(0, 1) };
+                const update = (documentId: string) => ctx.actFlush(() => {
+                    stream.dispatchEvent(Object.assign(new Event("document.updated"), {
+                        data: JSON.stringify({ documentId, version: 2, updatedAt: 1 }),
+                    }));
+                });
+                await ctx.actFlush(() => pending[0]!.resolve(okEnvelopeResponse(linked)));
+                const body = '[data-comparison-answer="c"] [data-comparison-body]';
+                ctx.mustQuery(body).scrollTop = 235;
+                await update("other");
+                await ctx.actFlush(() => pending[1]!.resolve(okEnvelopeResponse(linked)));
+                expect(ctx.mustQuery(body).scrollTop).toBe(235);
+                expect(ctx.mustQuery(body).textContent).toContain("关联文档内容");
+
+                await ctx.actFlush(() => ctx.mustQuery(".comparison-actions button").click());
+                expect(ctx.document.body.textContent).toContain("关联文档内容");
+                await update("doc");
+                expect(ctx.document.body.textContent).not.toContain("关联文档内容");
+                expect(ctx.query('[data-ask-action="compare-continue"]')).toBeNull();
+                await ctx.actFlush(() => pending[3]!.resolve(okEnvelopeResponse(publicOnly)));
+                await ctx.actFlush(() => pending[2]!.resolve(okEnvelopeResponse(linked)));
+                expect(ctx.document.body.textContent).toContain("公开回答");
+                expect(ctx.document.body.textContent).not.toContain("关联文档内容");
+
+                await ctx.actFlush(() => {
+                    stream.dispatchEvent(Object.assign(new Event("document.lock.updated"), {
+                        data: JSON.stringify({ type: "relocked", updatedAt: 2 }),
+                    }));
+                });
+                expect(ctx.document.body.textContent).not.toContain("公开回答");
+                await ctx.actFlush(() => documentEvents.publishRestriction({ id: "doc", version: 3, updatedAt: 3 }));
+                expect(ctx.query('[data-ask-action="compare-continue"]')).toBeNull();
+                await ctx.actFlush(() => pending[5]!.resolve(okEnvelopeResponse(publicOnly)));
+                await ctx.actFlush(() => pending[4]!.resolve(okEnvelopeResponse(view)));
+                expect(ctx.document.body.textContent).toContain("公开回答");
+                expect(ctx.document.body.textContent).not.toMatch(/关联会话内容|关联文档内容/);
+                expect(reads).toBe(7);
+            } finally {
+                auth.mockRestore();
+                documentEvents.dispose();
+            }
+        }));
+});
+
 const extra = {
     sourceId: "other", versionId: "other-version", revision: 1, available: true, current: true,
     title: "无关资料", spaceId: "s", version: 1, kind: "text", documentId: null,
@@ -136,9 +244,10 @@ test.each([
                 // UI primitives require the mounted DOM during module initialization.
                 const { ComparisonPanel } =
                     await import("./ComparisonPanel.tsx");
-                const render = (added: boolean, revision = 1) => ctx.render(
+                const render = (added: boolean, revision = 1, authorizationEpoch = 0) => ctx.render(
                     <EscapeLayerProvider>
                         <ComparisonPanel open onClose={vi.fn()}
+                            authorizationEpoch={authorizationEpoch}
                             models={(mode === "parallel" ? ["m", "n"] : ["m"]).map((id) => ({
                                     id,
                                     providerId: "p",
@@ -216,8 +325,11 @@ test.each([
                 expect(send().disabled).toBe(false);
                 expect(writes).toEqual([]);
                 if (mode === "review") {
+                    await render(false, 1, 1);
+                    expect(answer(2).getAttribute("aria-checked")).toBe("true");
+                    expect(send().disabled).toBe(false);
                     hidden = true;
-                    await click(button("刷新"));
+                    await render(false, 1, 2);
                     expect(send().disabled).toBe(true);
                     expect(ctx.query('[data-comparison-forward="b"]')).toBeNull();
                     expect(ctx.mustQuery('[role="alert"]').textContent).toContain("重新核对");
@@ -342,11 +454,11 @@ test("最新两份回答可换栏，重新阅读保留滚动，继续才回到�
         const { ComparisonPanel } = await import("./ComparisonPanel.tsx");
         const { createRef } = await import("react");
         const input = createRef<HTMLTextAreaElement>();
-        const render = (open: boolean) => ctx.render(
+        const render = (open: boolean, authorizationEpoch = 0) => ctx.render(
             <EscapeLayerProvider>
                 <textarea ref={input} defaultValue="保留草稿" />
                 <ComparisonPanel open={open} onClose={vi.fn()} onContinue={(id) => opened.push(id)}
-                    readingLeaf="d" returnFocus={input} models={[]} sources={[]}
+                    authorizationEpoch={authorizationEpoch} readingLeaf="d" returnFocus={input} models={[]} sources={[]}
                     conversation={{ id: "c", userId: "u", historyEnabled: true, title: "比较",
                         activeLeafMessageId: "other", createdAt: 1, updatedAt: 1 }}
                     messages={[makeAiMessage({ id: "q", role: "user" }),
@@ -377,12 +489,14 @@ test("最新两份回答可换栏，重新阅读保留滚动，继续才回到�
         expect(card("a").textContent).not.toContain("已选继续");
         expect(card("b").textContent).not.toContain("已选继续");
         await pick(1, "c");
+        await render(true, 1);
+        expect(card("a").textContent).toContain("标题 a");
         expect(ctx.mustQuery("[data-comparison-body]", card("c")).scrollTop).toBe(345);
         expect(opened).toEqual([]);
         await click('[data-comparison-answer="a"] [data-ask-action="compare-continue"]');
         await render(false);
         expect(opened).toEqual(["a"]);
-        expect(paths).toEqual(["GET /api/ai/comparisons/c/q"]);
+        expect(paths).toEqual(["GET /api/ai/comparisons/c/q", "GET /api/ai/comparisons/c/q"]);
         expect(ctx.document.activeElement).toBe(input.current);
         expect(input.current?.value).toBe("保留草稿");
     }));

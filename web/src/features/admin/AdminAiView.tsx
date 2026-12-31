@@ -42,7 +42,7 @@ import {
     TableRow,
 } from "../../components/ui/table.tsx";
 import { ProviderDialog, type ProviderSavePayload } from "../ai-settings/ProviderDialog.tsx";
-import { selectBatchToggleCandidates } from "../ai-settings/ai-settings-helpers.ts";
+import { applyModelUpdate, selectBatchToggleCandidates } from "../ai-settings/ai-settings-helpers.ts";
 import { ProviderModelsSection } from "../ai-settings/ProviderModelsSection.tsx";
 import { ReasoningConfigDialog } from "../ai-settings/ReasoningConfigDialog.tsx";
 import { AdminOpsCard, AdminPill } from "./admin-shared.tsx";
@@ -299,13 +299,14 @@ export function AdminAiView() {
     const [dialogOpen, setDialogOpen] = useState(false);
     const [editingProvider, setEditingProvider] = useState<AiProviderDto | null>(null);
     const [providerAction, setProviderAction] = useState<"manual" | "review">();
+    const [modelRefreshError, setModelRefreshError] = useState("");
     const [configuringModel, setConfiguringModel] = useState<AiModelDto | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<AiProviderDto | null>(null);
     const [quotaUser, setQuotaUser] = useState<{ id: string; username: string } | null>(null);
     const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
     const [filters, setFilters] = useState<Record<string, string>>({});
 
-    const loadAll = useCallback(async (requestedPage?: number) => {
+    const loadAll = useCallback(async (requestedPage?: number, afterModelSave = false) => {
         const searchState = currentSearch.current;
         if (!searchState) return;
         const { query: search, page, pendingPage } = searchState;
@@ -326,11 +327,14 @@ export function AdminAiView() {
             if (controller.signal.aborted) return;
             setProviders(p.filter((item) => item.scope === "system"));
             setModels(m);
+            setModelRefreshError("");
             searchState.page = q.users.page;
             setQuotas(q);
         } catch (err) {
             if (controller.signal.aborted) return;
-            setError(errorMessage(err));
+            const message = errorMessage(err);
+            if (afterModelSave) setModelRefreshError(`模型已保存，但列表刷新失败：${message}`);
+            setError(message);
         } finally {
             if (!controller.signal.aborted) {
                 delete searchState.pendingPage;
@@ -413,9 +417,14 @@ export function AdminAiView() {
         setWorking(true);
         setError("");
         try {
-            await api(`/api/ai/models/${encodeURIComponent(modelId)}`, json("PATCH", patch));
+            const saved = await api<AiModelDto>(`/api/ai/models/${encodeURIComponent(modelId)}`, {
+                ...json("PATCH", patch),
+                expectedUserId: user?.id,
+            });
+            // The model write is committed even if a subsequent quota read fails.
+            setModels((items) => applyModelUpdate(items, saved, patch.isDefault === true));
             notifyAiModelsChanged();
-            await loadAll();
+            await loadAll(undefined, configuringModel?.id === modelId);
             return null;
         } catch (err) {
             const msg = errorMessage(err);
@@ -690,8 +699,13 @@ export function AdminAiView() {
                 sharedUsagePending={providers.find((p) => p.id === configuringModel?.providerId)?.sharedUsagePending}
                 manageable
                 allowPricing
+                refreshError={modelRefreshError}
                 working={working}
-                onClose={() => { if (!working) setConfiguringModel(null); }}
+                onClose={() => {
+                    if (working) return;
+                    setConfiguringModel(null);
+                    setModelRefreshError("");
+                }}
                 onRefresh={() => loadAll()}
                 onSave={saveModelReasoning}
                 onRevert={(id, reset) => patchModel(id, { reset })}

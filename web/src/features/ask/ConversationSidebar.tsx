@@ -229,6 +229,7 @@ const ConversationSidebarItem = memo(function ConversationSidebarItem({
                 <Separator />
                 <Item
                     variant="destructive"
+                    data-ask-action="delete-history"
                     data-agent-confirm="删除该 AI 历史对话"
                     onClick={handleDelete}
                 >

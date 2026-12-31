@@ -452,9 +452,17 @@ export function AnswerEvidence({ message }: { message: AiMessageDto }) {
             )}
             {message.parts?.map((part, index) => {
                 if (part.type !== "image-proposal") return null;
-                if (batches?.unverifiedParents.has(message.id))
+                if (batches && message.createdAt <= batches.blockProposalsThrough)
                     return <p key={index}>建议已收起，避免重复提交。</p>;
                 const proposalId = message.id + ":" + index;
+                if (batches && message.createdAt <= batches.checkProposalsThrough) {
+                    const busy = batches.historyState === "checking";
+                    return <p key={proposalId} role="status">
+                        {batches.historyState === "failed" ? "未能核实历史图片任务。" : "需先核实历史图片任务，避免重复提交。"}
+                        <Button size="sm" variant="link" disabled={busy} onClick={() => batches.checkHistory(message.createdAt)}
+                            data-ask-action="check-image-history">{busy ? "正在核实" : "核实历史任务"}</Button>
+                    </p>;
+                }
                 return <ImageMessage key={proposalId} proposalId={proposalId} part={part} />;
             })}
             {actions && message.context && (

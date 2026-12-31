@@ -83,6 +83,7 @@ interface Options {
     host: PageHost;
     routeId?: string;
     ready: boolean;
+    navigationPending: () => boolean;
     data: ConversationFullData | null;
     setData: React.Dispatch<React.SetStateAction<ConversationFullData | null>>;
     loadHistory: () => Promise<void>;
@@ -129,6 +130,15 @@ const capabilityLabels: Record<ModelPurpose, string> = {
     imageEditing: "编辑图片",
 };
 const emptyMessages: ConversationFullData["messages"] = [];
+const imageBindingGuard = "正在读取图片任务所属对话，请稍后再发送。";
+
+const imagePendingGuard = "图片任务尚未确认，请先在图片创作中核实。";
+type LocalImageRequest = ImageRequest & { sourceTaskId?: string };
+
+function unstartedImage(task: TaskSnapshot) {
+    return task.progress === null && !task.attempts.length && !uncertainOutcome(task) &&
+        (isTaskActive(task.status) || task.status === "failed" || task.status === "cancelled");
+}
 
 function turnScope(
     context: ContextSelection,
@@ -195,7 +205,7 @@ export function useAskSession(options: Options) {
     const [moving, setMoving] = useState<AiConversationDto>();
     const imageDraft = useRef(false);
     const [imageVisit, setImageVisit] = useState(0);
-    const submissions = useRef(new Map<string, ImageRequest>());
+    const submissions = useRef(new Map<string, LocalImageRequest>());
     const [adoptingImage, setAdoptingImage] = useState<string>();
     const [returningImage, setReturningImage] = useState<{ aiTicket: string }>();
     const [imageSurface, setImageSurface] = useState<"inline" | "generate" | "edit">();
@@ -209,14 +219,18 @@ export function useAskSession(options: Options) {
         }
         setImage({ id: createRandomId(), kind, prompt });
     }
-    const firstImage = useRef<{ owner: string; taskId: string; payload: ImageRequest } | null>(null);
-    function resetImages() {
+    const firstImage = useRef<{ owner: string; taskId: string; payload: LocalImageRequest } | null>(null);
+    function abandonImageReturn() {
+        imageTarget.current = null;
         firstImage.current = null;
+        setReturningImage(undefined);
+    }
+    function resetImages() {
+        abandonImageReturn();
         submissions.current.clear();
         setImageVisit((visit) => visit + 1);
         setImageSurface(undefined);
         setAdoptingImage(undefined);
-        setReturningImage(undefined);
         imageDraft.current = false;
         setImage(undefined);
     }
@@ -244,6 +258,18 @@ export function useAskSession(options: Options) {
         setData,
         onError,
         onRead: feedback.channel.read,
+        onMissing(requested) {
+            // A queued first image can lose its empty conversation before we
+            // receive the terminal task. Only the initiating editor follows it.
+            const first = firstImage.current;
+            if (!first || first.owner !== accountId || first.taskId !== requested ||
+                id !== requested || !submissions.current.has(requested)) return;
+            const { payload } = first;
+            draft.followImage(null, payload.spaceId ? "space:" + payload.spaceId : null);
+            setNewSpace(payload.spaceId);
+            options.setHistoryEnabled(payload.historyEnabled);
+            setAdoptingImage(requested);
+        },
         routeId,
         routeMessage,
         isStreaming: streaming,
@@ -297,6 +323,7 @@ export function useAskSession(options: Options) {
         temporary: !historyEnabled,
         inputRef,
         replaceDraft: options.replaceDraft,
+        requestDraftSwitch: options.requestDraftSwitch,
         onNewDraft() {
             detach();
             options.onDraftSwitch();
@@ -306,19 +333,28 @@ export function useAskSession(options: Options) {
     });
     const { draft } = editor;
     const studio = useImageWorkspace(draft.imageDraftIdentity + ":" + imageVisit);
+    // A receipt can arrive before React commits the adoption guard, or after
+    // a different draft has replaced the initiating editor.
+    const imageTarget = useRef<{ store: typeof studio.store; id: string | null; adopting?: string } | null>(null);
+    useLayoutEffect(() => {
+        imageTarget.current = { store: studio.store, id, adopting: id ? undefined : adoptingImage };
+        return () => { imageTarget.current = null; };
+    }, [studio.store, id, adoptingImage]);
     const interactionError = options.choice.error;
     useEffect(() => {
         if (interactionError) void view.refresh();
     }, [interactionError]);
     const tasks = useChatTasks({
         accountId,
+        historyEnabled,
         conversationId: id,
-        epoch: spaces.epoch,
+        epoch: spaces.catalogEpoch,
         onSettled(task) {
             refreshHistory();
             if (!streaming && id && task.conversationId === id)
                 void view.refresh();
-            else if (!id && adoptingImage && task.conversationId === adoptingImage)
+            else if (!id && adoptingImage && imageTarget.current?.adopting === adoptingImage &&
+                task.conversationId === adoptingImage)
                 void view.refresh({ conversationId: adoptingImage });
         },
         onLease(current, lease) {
@@ -592,10 +628,16 @@ export function useAskSession(options: Options) {
                 ? "正在读取空间…"
                 : (spaces.error ?? "空间不可用，请移出或重新选择。")
             : policy.error;
+    function imageGuard() {
+        if (id) return null;
+        if (adoptingImage || imageTarget.current?.adopting) return imageBindingGuard;
+        const { phase, pending } = studio.store.snapshot();
+        return phase || pending ? imagePendingGuard : null;
+    }
     const restricted = (selection?: ContextSelection) =>
         authSession && !authSession.isCurrent()
             ? "重新登录后才能发送。"
-            : selection?.references?.some((ref) =>
+            : imageGuard() ?? (selection?.references?.some((ref) =>
                 ref.type === "document" && !validDocumentRange(ref))
               ? "文档选区已失效，请重新选择。"
               : spaceId && !can("spaces", "send")
@@ -615,10 +657,10 @@ export function useAskSession(options: Options) {
                               r.type === "conversation" || r.type === "message",
                       ))
                 ? "引用对话和旁支已暂停，请移除引用或返回主线。"
-                : null;
+                : null);
     const historyGuard = !accountId || draft.revoked
         ? "重新登录后才能发送。"
-        : choice.saving ? "正在保存对话设置…"
+        : imageGuard() ?? (choice.saving ? "正在保存对话设置…"
         : choice.error ? "对话设置未保存，请核对最新设置后重试。"
         : status === "failed"
           ? "请重试读取模型设置。"
@@ -629,7 +671,7 @@ export function useAskSession(options: Options) {
                 ? "旁支已暂停，请返回主线。"
                 : !automatic && (!model || !effectiveCapability(model, "chat"))
                     ? "请选择可用的对话模型。"
-                    : null);
+                    : null));
     const guard =
         historyGuard ||
         (draft.superseded ? "草稿已在其他窗口更新，请先选择保留的版本。" : null) ||
@@ -730,6 +772,8 @@ export function useAskSession(options: Options) {
                 view.back();
                 void view.refresh();
             }
+        } else if (conversationId === adoptingImage && !messageId) {
+            void view.refresh({ conversationId });
         } else if (routeId === conversationId && !messageId) {
             void options.retryOpen(conversationId);
         } else
@@ -740,26 +784,37 @@ export function useAskSession(options: Options) {
                         : ""),
             );
     };
-    function imageSubmitted(task: TaskSnapshot, payload: ImageRequest) {
-        if (task.conversationId && task.progress === null && !task.attempts.length && !uncertainOutcome(task))
-            submissions.current.set(task.taskId, payload);
+    function imageSubmitted(task: TaskSnapshot, payload: ImageRequest, sourceTaskId?: string) {
+        const origin = imageTarget.current;
+        if (!origin || origin.store !== studio.store || origin.id !== id || origin.adopting ||
+            (id && task.conversationId !== id)) return;
+        const local = sourceTaskId ? { ...payload, sourceTaskId } : payload;
+        if (task.conversationId && unstartedImage(task))
+            submissions.current.set(task.taskId, local);
         tasks.track(task);
         refreshHistory();
         const target = task.conversationId;
         if (!target) {
             if (!payload.conversationId && isDiscardedImageTask(task))
                 setImage({ id: createRandomId(), kind: "generate", draft: {
-                    ...payload, recoveryReason: task.reason ? sanitizeFailureReason(task.reason) : "图片任务未启动，已恢复草稿。",
+                    ...local, recoveryReason: task.reason ? sanitizeFailureReason(task.reason) : "图片任务未启动，已恢复草稿。",
                 } });
             return;
         }
         if (!payload.conversationId && accountId && target === task.taskId)
-            firstImage.current = { owner: accountId, taskId: task.taskId, payload };
+            firstImage.current = { owner: accountId, taskId: task.taskId, payload: local };
         // A newly bound URL is not a user navigation. Adopt the authorized
         // conversation in place, without resetting the chat runtime or files.
-        if (!id) setAdoptingImage(target);
-        draft.followImage(target, task.taskId);
-        view.follow(target, task.taskId, true);
+        if (!id) {
+            origin.adopting = target;
+            setAdoptingImage(target);
+        }
+        // An image writes to the active branch. A sibling selected for
+        // reading keeps its own chat draft, even after the image completes.
+        if (!id || (!view.current && view.navigationCurrent())) {
+            draft.followImage(target, task.taskId);
+            view.follow(target, task.taskId, true);
+        }
         void view.refresh({ conversationId: target });
     }
     useLayoutEffect(() => {
@@ -773,8 +828,7 @@ export function useAskSession(options: Options) {
         for (const [taskId, payload] of submissions.current) {
             const task = tasks.tasks.find((item) => item.taskId === taskId);
             if (tasks.revokedImageIds.has(taskId) || payload.spaceId !== spaceId ||
-                payload.historyEnabled !== historyEnabled || (task && (task.progress !== null ||
-                task.attempts.length || (!isTaskActive(task.status) && task.status !== "failed"))))
+                payload.historyEnabled !== historyEnabled || (task && !unstartedImage(task)))
                 submissions.current.delete(taskId);
         }
     }, [tasks.tasks, tasks.revokedImageIds, spaceId, historyEnabled]);
@@ -783,14 +837,19 @@ export function useAskSession(options: Options) {
         if (!id || !payload || view.side || !can("images", "send") || (spaceId && !can("spaces", "send")) ||
             payload.spaceId !== spaceId || payload.historyEnabled !== historyEnabled || tasks.revokedImageIds.has(taskId)) return false;
         const task = tasks.tasks.find((item) => item.taskId === taskId);
-        return !!task && task.conversationId === id && task.status === "failed" && task.progress === null &&
-            !task.attempts.length && !uncertainOutcome(task) && (!task.expiresAt || task.expiresAt > Date.now());
+        return !!task && task.conversationId === id && !isTaskActive(task.status) && unstartedImage(task) &&
+            (!task.expiresAt || task.expiresAt > Date.now());
     }
     function recoverImage(taskId: string) {
         if (!canRecoverImage(taskId)) return;
-        setImage({ id: createRandomId(), kind: "generate", draft: submissions.current.get(taskId) });
+        setImage({ id: createRandomId(), kind: "generate", draft: {
+            ...submissions.current.get(taskId)!, recoveredTaskId: taskId,
+        } });
     }
     useLayoutEffect(() => {
+        // Do not race the user's leave decision with a second navigation.
+        // Cancellation resumes recovery; a committed switch resets this visit.
+        if (!ready || options.navigationPending()) return;
         const first = firstImage.current;
         if (!first || first.owner !== accountId || !aiHandoff ||
             (routeId ? first.taskId !== routeId : first.taskId !== (id ?? adoptingImage))) return;
@@ -813,16 +872,18 @@ export function useAskSession(options: Options) {
         draft.followImage(null, payload.spaceId ? "space:" + payload.spaceId : null);
         leaseOwner.forget();
         view.reset();
+        if (imageTarget.current) imageTarget.current.adopting = undefined;
         setAdoptingImage(undefined);
         setReturningImage(state);
         setNewSpace(payload.spaceId);
         options.setHistoryEnabled(payload.historyEnabled);
         options.onImageReturn?.();
         setData(null);
-    }, [accountId, routeId, id, adoptingImage, tasks.tasks, aiHandoff]);
+    }, [accountId, routeId, id, adoptingImage, tasks.tasks, aiHandoff, ready, options.navigationPending]);
     useLayoutEffect(() => {
-        if (returningImage && !id) void navigate(routes.ask, { replace: true, state: returningImage });
-    }, [returningImage, id]);
+        if (returningImage && !id && !options.navigationPending())
+            void navigate(routes.ask, { replace: true, state: returningImage });
+    }, [returningImage, id, options.navigationPending]);
     useLayoutEffect(() => {
         if (feedback.messages.recovered) report("recovered", null);
     }, [draft.identity]);
@@ -883,13 +944,14 @@ export function useAskSession(options: Options) {
     }
     // An unnamed first send owns a snapshot until the server binds it. A local
     // change in this interval would otherwise disappear when the saved row arrives.
-    const bindingChoices = !id && (delivery.busy || streaming);
+    const bindingChat = !id && !!(delivery.busy || streaming);
+    const bindingChoices = bindingChat || (!id && !!adoptingImage);
     const capabilityGap =
         !match.compatible && activeForGap && missingForDraft.length > 0
             ? {
                   reason: capabilityReason,
                   suggestedModel,
-                  switchToSuggested: suggestedModel
+                  switchToSuggested: suggestedModel && !bindingChoices && !choice.saving
                       ? () => choice.change({ ...choice.value, modelPk: suggestedModel.id })
                       : undefined,
                   disableIncompatibleTools:
@@ -1071,8 +1133,10 @@ export function useAskSession(options: Options) {
         imageSurface,
         imageDraft,
         studio,
+        bindingChat,
         adoptingImage,
         returningImage,
+        abandonImageReturn,
         canRecoverImage,
         recoverImage,
         setImageSurface,

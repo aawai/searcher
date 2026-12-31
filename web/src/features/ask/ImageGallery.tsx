@@ -1,9 +1,16 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
     GalleryItem,
     GalleryPage,
     ImageResultPart,
 } from "@shared/ai/image-studio.ts";
+import type { TaskSnapshot } from "@shared/ai/tasks.ts";
+import { AccountContext } from "../../app/confirmed-account.tsx";
+import { useImageBatches } from "./ImageBatchStatus.tsx";
+import { imageCells, imageTask, projectImageBatch } from "./image-batch.ts";
+import { uncertainOutcome } from "./GenerationStatus.tsx";
+import type { ConversationFullData } from "./types.ts";
+import { conversationUrl } from "./useConversationView.ts";
 import { SearchField, StatusBanner } from "../../components/searcher/semantic.tsx";
 import { ImageSave, useApplyImageAsWallpaper } from "./ImageSave.tsx";
 import "./image-gallery.css";
@@ -27,15 +34,9 @@ import {
 } from "../../components/ui/alert-dialog.tsx";
 import { ImagePreviewDialog } from "./ImagePreviewDialog.tsx";
 import { useAiAccess, useAiScope } from "./ai-access.tsx";
-import { imageUrl, fileName, reusable, type ImageActions } from "./image-ui.ts";
+import { imageUrl, fileName, generatedSource, reusable, useImageReadRevocations, type ImageActions, type ImageVersion } from "./image-ui.ts";
+import type { RevokedImageIds } from "./useChatTasks.ts";
 
-interface Version {
-    id: string;
-    sourceId: string | null;
-    createdAt: number;
-    messageId: string;
-    conversationId: string;
-}
 interface Impact {
     copies: number;
     children: number;
@@ -112,24 +113,122 @@ function ImageButton({ id, label, caption, view, onOpen, ordinal }: {
     );
 }
 
+function reuseProblem(task: TaskSnapshot, id: string, conversationId: string | null) {
+    if (task.taskId !== id || !imageTask(task) || (conversationId && task.conversationId !== conversationId))
+        return "图片任务已不可用。";
+    if (task.expiresAt !== undefined && task.expiresAt <= Date.now()) return "任务记录已过期，无法核实。";
+    if (uncertainOutcome(task)) return "结果未知，可能已计费。";
+    if (!["succeeded", "partial", "cancelled", "failed"].includes(task.status) ||
+        task.attempts.some(attempt => attempt.status !== "settled" && attempt.status !== "released") ||
+        !task.attempts.some(attempt => attempt.status === "settled")) return "图片任务尚未确认。";
+}
+
+function useImageReuse(part: ImageResultPart, actions: ImageActions, origin: GalleryItem | undefined, enabled: boolean) {
+    const conversationId = origin?.conversationId ?? actions.conversationId;
+    const messageId = origin?.messageId ?? part.taskId;
+    const owner = useContext(AccountContext)?.owner;
+    const batches = useImageBatches();
+    const id = part.taskId;
+    const batch = batches?.byId.get(id);
+    const recovering = batches?.recovering.has(id);
+    let current = batch?.task;
+    if (!current && !recovering) {
+        for (const task of actions.tasks ?? []) {
+            if (task.taskId !== id) continue;
+            if (!current || task.generation > current.generation || (task.generation === current.generation && task.seq > current.seq))
+                current = task;
+        }
+    }
+    const eligible = enabled && !!id && !recovering && !batch?.unknown && !batch?.expired;
+    const [attempt, setAttempt] = useState(0);
+    const needsRead = eligible && (!current || (!batch?.cells.length && current.status !== "succeeded" && !reuseProblem(current, id, conversationId)));
+    const lookup = useMemo(() => needsRead ? { id, conversationId, messageId, owner, current, attempt } : undefined,
+        [needsRead, id, conversationId, messageId, owner, current, attempt]);
+    const [checked, setChecked] = useState<{ lookup: NonNullable<typeof lookup>; task?: TaskSnapshot; batch?: ReturnType<typeof projectImageBatch>; error?: string; retry?: boolean; denied?: boolean }>();
+    useEffect(() => {
+        if (!lookup) return;
+        const ctl = new AbortController();
+        const options = { expectedUserId: lookup.owner, signal: ctl.signal };
+        let readingConversation = false;
+        async function verify(key: NonNullable<typeof lookup>) {
+            const task = key.current ?? await api<TaskSnapshot>("/api/ai/tasks/" + encodeURIComponent(key.id), options);
+            if (ctl.signal.aborted) return;
+            // A frozen partial backup can have only settled attempts: the
+            // undispatched slots carry the uncertainty on the message itself.
+            if (reuseProblem(task, key.id, key.conversationId) || task.status === "succeeded" || !task.conversationId) {
+                setChecked({ lookup: key, task });
+                return;
+            }
+            const params = new URLSearchParams({ window: "60", anchor: key.messageId });
+            readingConversation = true;
+            const data = await api<ConversationFullData>(conversationUrl(task.conversationId) + "?" + params, options);
+            if (ctl.signal.aborted) return;
+            const message = data.messages.find(m => m.id === key.messageId && m.role === "assistant" &&
+                m.conversationId === task.conversationId && !m.unloaded);
+            const cells = message && imageCells(message);
+            if (data.conversation.id !== task.conversationId || !message || !cells?.length) {
+                setChecked({ lookup: key, error: "未能核实原图片消息。", retry: true });
+                return;
+            }
+            setChecked({ lookup: key, task, batch: projectImageBatch(key.id, cells, task, message.uncertainOutcome) });
+        }
+        verify(lookup).catch(error => {
+            if (ctl.signal.aborted) return;
+            if (!inaccessible(error)) setChecked({ lookup, error: "未能核实图片任务。", retry: true });
+            else if (!readingConversation && error instanceof ApiError && (error.code === 404 || error.code === 410))
+                setChecked({ lookup, error: "图片任务已不可用，无法复用。" });
+            else setChecked({ lookup, denied: true });
+        });
+        return () => ctl.abort();
+    }, [lookup]);
+    if (!enabled) return {};
+    if (batch?.unknown) return { note: "结果未知，可能已计费。" };
+    if (batch?.expired) return { note: "任务记录已过期，无法核实。" };
+    const result = lookup && checked?.lookup === lookup ? checked : undefined;
+    if (recovering || (lookup && !result)) return { note: "正在核实图片任务…" };
+    const retry = () => setAttempt(n => n + 1);
+    if (result?.denied) return { denied: true };
+    if (result?.error) return { note: result.error, retry: result.retry ? retry : undefined };
+    const task = current ?? result?.task;
+    if (!task) return { note: "图片任务已不可用。" };
+    const note = reuseProblem(task, id, conversationId);
+    if (note) return { note };
+    const verified = batch?.cells.length ? projectImageBatch(id, batch.cells, task, batch.uncertainMessage) : result?.batch;
+    if (verified?.unknown) return { note: "结果未知，可能已计费。" };
+    if (verified ? verified.syncing || !verified.cells.some(cell => cell.type === "image-result" && cell.taskId === id && cell.imageId === part.imageId)
+        : task.status !== "succeeded") return { note: "未能核实原图片消息。", retry: lookup ? retry : undefined };
+    return { task };
+}
+
 interface DetailProps {
     part: ImageResultPart;
-    origin?: GalleryItem;
+    origin?: GalleryEntry;
     actions: ImageActions;
     removed: () => void;
     onDenied?: () => void;
-    revokedImageIds?: ReadonlySet<string>;
+    revokedImageIds?: RevokedImageIds;
 }
 
 export function ImageDetail(props: DetailProps) {
     const scope = useAiScope();
-    if (props.revokedImageIds?.has(props.part.taskId)) return null;
-    return <DetailView key={`${scope}:${props.part.imageId}`} {...props} />;
+    const granted = props.origin?.[galleryGrant];
+    if (!granted && revoked(props.origin ?? props.part, props.revokedImageIds)) return null;
+    return <DetailView key={`${scope}:${props.origin?.conversationId ?? props.actions.conversationId}:${props.part.taskId}:${props.part.imageId}`} {...props} viewOnly={!!granted} />;
 }
 
-function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied }: DetailProps) {
+function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied, viewOnly }: DetailProps & { viewOnly: boolean }) {
     const can = useAiAccess();
-    const canWrite = can("images", "write");
+    const { task: reusableTask, note: reuseNote, retry: retryReuse, denied } =
+        useImageReuse(part, actions, origin, !viewOnly && can("images", "send"));
+    // Task snapshots expire independently of saved images. Require a fresh
+    // asset identity on every gallery visit; it never authorizes replaying a task.
+    const [versions, setVersions] = useState<ImageVersion[]>();
+    const verifiedImage = versions?.some(v => v.id === part.imageId &&
+        v.messageId === (origin?.messageId ?? part.taskId) &&
+        v.conversationId === (origin?.conversationId ?? actions.conversationId));
+    const restricted = viewOnly || !verifiedImage;
+    const canWrite = !restricted && can("images", "write");
+    const canReuse = () => !!reusableTask && (reusableTask.expiresAt === undefined || reusableTask.expiresAt > Date.now());
     const returnForAttachment = origin && part.sourceId?.startsWith("attachment:") && origin.conversationId !== actions.conversationId;
     const canSource = canWrite && can("spaces", "write") && can("knowledge", "write");
     const [save, setSave] = useState<"source" | "icon" | "document">();
@@ -142,10 +241,10 @@ function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied 
         const timer = setTimeout(() => setNotice(""), 3000);
         return () => clearTimeout(timer);
     }, [notice]);
-    const [versions, setVersions] = useState<Version[]>();
     const [versionError, setVersionError] = useState("");
     const [retry, setRetry] = useState(0);
-    const [unavailable, setUnavailable] = useState(false);
+    const [removedAccess, setUnavailable] = useState(false);
+    const unavailable = removedAccess || denied;
     useLayoutEffect(() => {
         if (unavailable) onDenied?.();
     }, [unavailable, onDenied]);
@@ -157,7 +256,7 @@ function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied 
     const previewTrigger = useRef<HTMLElement | null>(null);
     const [choosing, setChoosing] = useState(false);
     const [comparison, setComparison] = useState<{ id: string; taskId?: string; messageId?: string }>();
-    const compare = comparison && !revoked(comparison, revokedImageIds) ? comparison.id : "";
+    const compare = !restricted && comparison && !revoked(comparison, revokedImageIds) ? comparison.id : "";
     useLayoutEffect(() => {
         if (comparison && !compare) {
             setComparison(undefined);
@@ -185,7 +284,7 @@ function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied 
     }
     useEffect(() => {
         const ctl = new AbortController();
-        api<Version[]>(path + "/versions", { signal: ctl.signal })
+        api<ImageVersion[]>(path + "/versions", { signal: ctl.signal })
             .then((items) => {
                 if (!ctl.signal.aborted) setVersions(items);
             })
@@ -197,6 +296,9 @@ function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied 
         return () => ctl.abort();
     }, [path, retry]);
     const names = useMemo(() => new Map(versions?.map((v, n) => [v.id, "版本 " + (n + 1)])), [versions]);
+    const imageSource = generatedSource(part.sourceId);
+    const sourceTaskId = imageSource ? versions?.find(v => v.id === part.sourceId)?.messageId : undefined;
+    const canRegenerate = !returnForAttachment && (!imageSource || (sourceTaskId && !revokedImageIds?.has(sourceTaskId)));
     const externalComparison = compare && !names.has(compare);
     const items = [
         {
@@ -229,7 +331,7 @@ function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied 
         }
     }
     if (unavailable) return <p role="alert">图片已不可用，请返回后重新加载。</p>;
-    if (saving || choosing)
+    if (saving || (choosing && !restricted))
         return (
             <div className="image-detail-subview" onKeyDown={e => {
                 if (e.key !== "Escape" || e.nativeEvent.isComposing || !e.currentTarget.contains(e.target as Node)) return;
@@ -238,7 +340,7 @@ function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied 
                 setChoosing(false);
             }}>
                 <Button ref={back} onClick={() => { setSave(undefined); setChoosing(false); }}>返回当前图片</Button>
-                {saving ? <ImageSave kind={saving} part={part} done={() => {
+                {saving ? <ImageSave kind={saving} part={part} onSaving={() => back.current?.focus()} done={() => {
                     setSave(undefined);
                     setNotice("已保存");
                 }} /> : <ImageGallery actions={actions} revokedImageIds={revokedImageIds}
@@ -266,7 +368,7 @@ function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied 
                 })}
             </div>
             <div className="image-studio-tools image-detail__tools">
-                {can("images", "send") && (
+                {!restricted && can("images", "send") && (
                     <Button variant="default" onClick={() => actions.compose({
                         edit: true, prompt: "", sourceId: part.imageId, sourceTaskId: part.taskId,
                         sourceLabel: names.get(part.imageId) ?? `第 ${part.position} 张`, count: 1,
@@ -275,7 +377,7 @@ function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied 
                     </Button>
                 )}
                 <Button data-ask-action="image-download"
-                    render={<a href={imageUrl(part.imageId, "download")} download={fileName(part)} />}>下载</Button>
+                    render={<a aria-label="下载原图" href={imageUrl(part.imageId, "download")} download={fileName(part)} />}>下载</Button>
                 {canWrite && (
                     <Button disabled={applying} data-agent-confirm="设为壁纸" onClick={async () => {
                         setApplying(true);
@@ -293,21 +395,21 @@ function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied 
                         {applying ? "设置中…" : "设为壁纸"}
                     </Button>
                 )}
-                <DropdownMenu>
+                {!restricted && <DropdownMenu>
                     <DropdownMenuTrigger render={<Button ref={more} variant="ghost" data-ask-action="image-detail-more" aria-label="更多图片操作" />}>
                         更多
                     </DropdownMenuTrigger>
                     <DropdownMenuContent className="image-studio-menu" align="end" aria-label="图片操作">
-                        {can("images", "send") && <>
-                            {!returnForAttachment &&
-                                <DropdownMenuItem onClick={() => actions.compose(reusable(part))}>重新生成</DropdownMenuItem>}
-                            <DropdownMenuItem onClick={() => actions.compose({ prompt: part.prompt, count: 1, edit: false })}>
+                        {canReuse() && <>
+                            {canRegenerate &&
+                                <DropdownMenuItem data-ask-action="image-regenerate" onClick={() => { if (canReuse()) actions.compose(reusable(part, sourceTaskId)); }}>重新生成</DropdownMenuItem>}
+                            <DropdownMenuItem data-ask-action="image-reuse-prompt" onClick={() => { if (canReuse()) actions.compose({ prompt: part.prompt, count: 1, edit: false }); }}>
                                 仅复用提示词
                             </DropdownMenuItem>
                         </>}
                         {canWrite && <>
-                            {can("images", "send") && <DropdownMenuSeparator />}
-                            <DropdownMenuItem onClick={() => startSave("document")}>插入文档</DropdownMenuItem>
+                            {canReuse() && <DropdownMenuSeparator />}
+                            <DropdownMenuItem data-ask-action="image-save-document" onClick={() => startSave("document")}>插入文档</DropdownMenuItem>
                             {canSource && <DropdownMenuItem onClick={() => startSave("source")}>存为空间参考图</DropdownMenuItem>}
                             <DropdownMenuItem onClick={() => startSave("icon")}>设为应用图标</DropdownMenuItem>
                             <DropdownMenuSeparator />
@@ -322,31 +424,41 @@ function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied 
                             删除
                         </DropdownMenuItem>
                     </DropdownMenuContent>
-                </DropdownMenu>
+                </DropdownMenu>}
             </div>
             <StatusBanner presentation="floating" tone="success" open={!!notice}>{notice}</StatusBanner>
+            {viewOnly && <p role="status">图片任务已不可用，仅可查看和下载。</p>}
+            {reuseNote && <p role="status">{reuseNote}
+                {retryReuse && <Button size="sm" variant="link" data-ask-action="verify-image-reuse" onClick={retryReuse}>重新核实</Button>}
+            </p>}
             {checking && <p role="status">正在核对删除影响…</p>}
             {deleting && <p role="status">正在删除…</p>}
             {error && <p role="alert">{error}</p>}
-            <div className="image-studio-tools">
+            {!viewOnly && !versions && !versionError && <p role="status">加载版本中…</p>}
+            {!viewOnly && (versionError || (versions && !verifiedImage)) && <p role="alert">
+                {versionError || "未能核实图片版本。"}
+                <Button variant="link" data-ask-action="image-version-retry" onClick={() => {
+                    setVersionError("");
+                    setVersions(undefined);
+                    setRetry(v => v + 1);
+                }}>重试</Button>
+            </p>}
+            {!restricted && <div className="image-studio-tools">
                 <Button variant="ghost" data-ask-action="image-compare" aria-expanded={showVersions} onClick={() => {
                     if (showVersions) setComparison(undefined);
                     setShowVersions(!showVersions);
                 }}>{showVersions ? "收起版本比较" : "版本比较"}</Button>
                 {origin && <Button variant="ghost" data-ask-action="image-origin"
                     onClick={() => actions.open(origin.conversationId, origin.messageId)}>
-                    {returnForAttachment && can("images", "send") ? "回原对话重新生成" : "回原对话"}
+                    {returnForAttachment && canReuse() ? "回原对话重新生成" : "回原对话"}
                 </Button>}
-            </div>
-            {showVersions && (
+            </div>}
+            {!restricted && showVersions && (
                 <div className="image-detail__versions">
                     <Button ref={chooser} data-ask-action="compare-gallery" onClick={() => {
                         if (externalComparison) setComparison(undefined);
                         else { returnTo.current = "chooser"; setChoosing(true); }
                     }}>{externalComparison ? "结束比较" : "与图库图片比较"}</Button>
-                    {versionError ? <p role="alert">{versionError}
-                        <Button variant="link" onClick={() => { setVersionError(""); setRetry(v => v + 1); }}>重试</Button>
-                    </p> : !versions && <p role="status">加载版本中…</p>}
                     {versions?.filter(v => !revoked(v, revokedImageIds)).map((version) => (
                         <div className="image-studio-tools" key={version.id} data-ask-image-version={version.id}>
                             <span>
@@ -374,7 +486,7 @@ function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied 
                             )}
                             {version.id !== part.imageId && can("images", "send") && (
                                 <Button onClick={() => actions.compose({
-                                    edit: true, sourceId: version.id, sourceLabel: names.get(version.id), prompt: "", count: 1,
+                                    edit: true, sourceId: version.id, sourceTaskId: version.messageId, sourceLabel: names.get(version.id), prompt: "", count: 1,
                                 })}>修改{names.get(version.id)}</Button>
                             )}
                             {(!origin || version.messageId !== origin.messageId || version.conversationId !== origin.conversationId) &&
@@ -389,9 +501,9 @@ function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied 
             <p className="image-studio-meta">
                 {part.providerName} · {part.modelId} · {part.size} · {storage(part.bytes)}
             </p>
-            {can("images", "send") && <p className="image-studio-meta">修改会保留原图并创建新版本。重新生成是新任务，可能再次收费。</p>}
+            {!restricted && can("images", "send") && <p className="image-studio-meta">修改会保留原图并创建新版本。{canReuse() && canRegenerate && "重新生成是新任务，可能再次收费。"}</p>}
             <AlertDialog
-                open={!!impact}
+                open={!restricted && !!impact}
                 onOpenChange={(open) => {
                     if (!open) setImpact(null);
                 }}
@@ -457,12 +569,25 @@ function dayLabel(date: Date, today: Date) {
     return year + (date.getMonth() + 1) + " 月 " + date.getDate() + " 日";
 }
 
+// Only a list read started after a denial can independently authorize that image.
+// A subsequent denial invalidates the grant even when the task id stays blocked.
+const galleryGrant = Symbol("galleryGrant");
+type GalleryEntry = GalleryItem & { [galleryGrant]?: RevokedImageIds };
+function visibleEntry(item: GalleryEntry, blocked?: RevokedImageIds) {
+    const grant = item[galleryGrant];
+    if (!grant) return !revoked(item, blocked);
+    if (grant === blocked) return true;
+    if (!grant.revision || !blocked?.revision) return false;
+    return grant.revision(item.taskId) === blocked.revision(item.taskId) &&
+        grant.revision(item.messageId) === blocked.revision(item.messageId);
+}
+
 interface GalleryProps {
     actions: ImageActions;
     close?: React.ReactNode;
     pick?: (item: GalleryItem) => void;
     title?: React.ReactNode;
-    revokedImageIds?: ReadonlySet<string>;
+    revokedImageIds?: RevokedImageIds;
 }
 
 export function ImageGallery(props: GalleryProps) {
@@ -487,12 +612,13 @@ function GalleryBrowser({ actions, close, pick, title, revokedImageIds }: Galler
     const anchor = useRef<{ button: HTMLElement; top: number } | null>(null);
     const pendingFocus = useRef<string | null>(null);
     const view = pick ? "thumb" : "grid";
+    const pendingRevocations = useImageReadRevocations(revokedImageIds);
     const visible = useMemo(() => {
-        if (!page || !revokedImageIds?.size) return page;
-        const items = page.items.filter(item => !revoked(item, revokedImageIds));
+        if (!page) return;
+        const items = page.items.filter(item => visibleEntry(item, revokedImageIds));
         if (items.length === page.items.length) return page;
         return { ...page, items, total: page.total - (page.items.length - items.length),
-            bytes: page.bytes - page.items.reduce((sum, item) => sum + (revoked(item, revokedImageIds) ? item.bytes : 0), 0) };
+            bytes: page.bytes - page.items.reduce((sum, item) => sum + (visibleEntry(item, revokedImageIds) ? 0 : item.bytes), 0) };
     }, [page, revokedImageIds]);
     const selected = selectedId ? visible?.items.find(item => item.imageId === selectedId) : undefined;
     const days = useMemo(() => visible ? groupDays(visible.items) : [], [visible]);
@@ -525,9 +651,11 @@ function GalleryBrowser({ actions, close, pick, title, revokedImageIds }: Galler
         }, 250);
         return () => clearTimeout(timer);
     }, [input, query, selected]);
-    useEffect(() => {
+    useLayoutEffect(() => {
         if (denied) return;
         const ctl = new AbortController();
+        const interrupted = new Set<string>();
+        pendingRevocations.current = interrupted;
         setError("");
         const params = new URLSearchParams();
         if (query) params.set("q", query);
@@ -535,6 +663,15 @@ function GalleryBrowser({ actions, close, pick, title, revokedImageIds }: Galler
         api<GalleryPage>("/api/ai/images?" + params, { signal: ctl.signal })
             .then((next) => {
                 if (ctl.signal.aborted) return;
+                if (interrupted.size) {
+                    next.items = next.items.filter(item => revoked(item, revokedImageIds) || !revoked(item, interrupted));
+                }
+                if (revokedImageIds?.size && !pick) {
+                    const items: GalleryEntry[] = next.items;
+                    for (const [index, item] of items.entries()) {
+                        if (revoked(item, revokedImageIds)) items[index] = { ...item, [galleryGrant]: revokedImageIds };
+                    }
+                }
                 if (cursor && more.current && document.activeElement === more.current)
                     pendingFocus.current = next.items[0]?.imageId ?? null;
                 setPage(last => cursor && last
@@ -547,9 +684,15 @@ function GalleryBrowser({ actions, close, pick, title, revokedImageIds }: Galler
                 setError(inaccessible(e) ? "图库暂不可用" : e.message || "图片加载失败");
             })
             .finally(() => {
-                if (!ctl.signal.aborted) setLoadingMore(false);
+                if (!ctl.signal.aborted) {
+                    pendingRevocations.current = null;
+                    setLoadingMore(false);
+                }
             });
-        return () => ctl.abort();
+        return () => {
+            pendingRevocations.current = null;
+            ctl.abort();
+        };
     }, [query, cursor, version, denied]);
     useLayoutEffect(() => {
         const id = pendingFocus.current;

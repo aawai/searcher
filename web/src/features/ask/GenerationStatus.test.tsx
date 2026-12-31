@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { withMounted } from "../../testing/react.ts";
 import { useChatTasks } from "./useChatTasks.ts";
+import { useAskFeedback } from "./useAskFeedback.ts";
 import { GenerationStatus, RestrictedGenerations } from "./GenerationStatus.tsx";
 
 const failed = {
@@ -9,17 +10,81 @@ const failed = {
     reason: "并发额度为零，已暂停", progress: null,
 };
 const reply = (data: unknown) => Response.json({ status: true, data });
-function Surface({ recover, scope = "origin", draft, research }: {
+function Surface({ recover, scope = "origin", draft, research, historyEnabled = true }: {
+    historyEnabled?: boolean;
     recover: (text: string) => void; scope?: string; draft?: string; research?: (id: string) => void;
 }) {
-    const state = useChatTasks({ accountId: "user", conversationId: scope, epoch: 0,
+    const state = useChatTasks({ accountId: "user", conversationId: scope, epoch: 0, historyEnabled,
         onSettled: vi.fn(), onLease: vi.fn() });
     return <>
         <RestrictedGenerations state={state} />
-        <GenerationStatus state={state} owner="user" conversationId={scope} draftIdentity={draft} onRecover={recover} onResearch={research} />
+        <GenerationStatus state={state} owner="user" conversationId={scope} draftIdentity={draft} onRecover={recover}
+            onResearch={historyEnabled ? research : undefined} />
     </>;
 }
 
+it("临时模式立即撤回研究入口，恢复历史等待重新授权后才开放", () =>
+    withMounted(async ({ render, actFlush, mustQuery, query, host }) => {
+        const task = { ...failed, kind: "research", taskId: "research-14" };
+        const pending = Promise.withResolvers<Response>();
+        const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(reply([task]))
+            .mockResolvedValueOnce(reply([])).mockReturnValueOnce(pending.promise);
+        const research = vi.fn();
+        const props = { recover: vi.fn(), research };
+        try {
+            await render(<Surface {...props} />);
+            await actFlush(() => {});
+            expect(query('[data-ask-action="research-details"]')).not.toBeNull();
+            await render(<Surface {...props} historyEnabled={false} />);
+            expect(query('[data-ask-action="research-details"]')).toBeNull();
+            expect(host.textContent).not.toContain(task.reason);
+            await actFlush(() => {});
+            await render(<Surface {...props} />);
+            await actFlush(() => {});
+            expect(query('[data-ask-action="research-details"]')).toBeNull();
+            await actFlush(() => pending.resolve(reply([task])));
+            await actFlush(() => mustQuery('[data-ask-action="research-details"]').click());
+            expect(research).toHaveBeenCalledExactlyOnceWith(task.taskId);
+            expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/ai/tasks", "/api/ai/tasks", "/api/ai/tasks"]);
+        } finally { fetch.mockRestore(); }
+    }));
+
+it("普通停止失败后降级为脱敏控制，仅同一任务的有效回执解除错误", () =>
+    withMounted(async ({ render, actFlush, mustQuery, host }) => {
+        const task = { ...failed, status: "running" };
+        const control = { taskId: task.taskId, status: "running", redacted: true };
+        const other = { ...control, taskId: "other" };
+        const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(reply([task]))
+            .mockRejectedValueOnce(new Error("offline")).mockImplementation(async path => {
+                switch (path) {
+                    case "/api/ai/tasks/answer": return reply(task);
+                    case "/api/ai/tasks": return reply([other, control]);
+                    case "/api/ai/tasks/other/cancel": return reply({ ...other, status: "cancelled" });
+                    case "/api/ai/tasks/answer/cancel": return reply({ ...control, status: "cancel_requested" });
+                    default: throw new Error(String(path));
+                }
+            });
+        function Panel({ epoch }: { epoch: number }) {
+            const state = useChatTasks({ accountId: "user", conversationId: "origin", epoch, onSettled: vi.fn(), onLease: vi.fn() });
+            const { channel, messages } = useAskFeedback("user", "origin");
+            return <>{messages.stop}
+                <button id="stop" onClick={() => void state.cancel(task.taskId).catch(() => channel.stop(task.taskId, "未确认"))} />
+                <RestrictedGenerations state={state} onStopped={id => channel.stop(id, null)} />
+            </>;
+        }
+        try {
+            await render(<Panel epoch={0} />);
+            await actFlush(() => {});
+            await actFlush(() => mustQuery("#stop").click());
+            expect(host.textContent).toContain("未确认");
+            await render(<Panel epoch={1} />);
+            await actFlush(() => {});
+            await actFlush(() => mustQuery('[data-ask-action="cancel-task"]').click());
+            expect(host.textContent).toContain("未确认");
+            await actFlush(() => mustQuery('[data-ask-action="cancel-task"]').click());
+            expect(host.textContent).not.toContain("未确认");
+        } finally { fetch.mockRestore(); }
+    }));
 it("stops a redacted generation without exposing any content or recovery action", async () => {
     await withMounted(async ({ render, actFlush, mustQuery, query, host }) => {
         const control = { taskId: "hidden", status: "running", redacted: true };

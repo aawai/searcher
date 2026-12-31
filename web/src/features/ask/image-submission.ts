@@ -94,7 +94,7 @@ interface SubmissionOptions {
     epoch: number;
     catalogRevision: React.RefObject<number>;
     onVerify?: (id: string, kind: "image") => Promise<TaskSnapshot>;
-    onSubmitted?: (task: TaskSnapshot, payload: ImageRequest) => void;
+    onSubmitted?: (task: TaskSnapshot, payload: ImageRequest, sourceTaskId?: string) => void;
     returned: () => void;
 }
 
@@ -115,10 +115,15 @@ export function useImageSubmission({ workspace, scope, allowed, epoch, catalogRe
         const proposalId = draft.initial.proposalId;
         if (!task.taskId) throw new Error("未收到任务编号");
         const expired = task.expiresAt !== undefined && task.expiresAt <= Date.now();
+        function notify() {
+            if (intent.taskId || expired) return;
+            if (draft.edit && draft.sourceTaskId) onSubmitted?.(task, payload, draft.sourceTaskId);
+            else onSubmitted?.(task, payload);
+        }
         if (expired || uncertainOutcome(task)) {
             store.update({ pending: { ...intent, taskId: task.taskId, blocked: expired },
                 error: expired ? "原任务已过期。" : intent.taskId ? "已核实，仍无法确认结果。" : undefined });
-            if (!intent.taskId && !expired) onSubmitted?.(task, payload);
+            notify();
             return;
         }
         store.update({ pending: undefined, error: undefined, phase: undefined,
@@ -127,7 +132,7 @@ export function useImageSubmission({ workspace, scope, allowed, epoch, catalogRe
             store.replace();
             if (state.editing) returned();
         }
-        if (!intent.taskId) onSubmitted?.(task, payload);
+        notify();
     }
 
     // Save before dispatch: even a transport abort cannot prove the server never received it.
@@ -232,7 +237,7 @@ export function useImageSubmission({ workspace, scope, allowed, epoch, catalogRe
             await dispatch(pending, signal);
         } catch (error) {
             store.update({ error: signal.aborted ? "核实条件已变化。" : message(error),
-                pending: denied(error) ? { ...pending, blocked: true } : pending });
+                pending: !pending.taskId && denied(error) ? { ...pending, blocked: true } : store.snapshot().pending });
         } finally {
             store.update({ phase: undefined });
         }

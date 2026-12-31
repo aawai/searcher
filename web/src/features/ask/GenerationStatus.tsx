@@ -22,7 +22,7 @@ export function useGenerationNotice(message?: AiMessageDto | null) {
         return { status: "partial", label: "部分研究报告，请查看报告中的资料缺口" } as const;
 }
 
-export function RestrictedGenerations({ state }: { state: ChatTaskState }) {
+export function RestrictedGenerations({ state, onStopped }: { state: ChatTaskState; onStopped?: (id: string) => void }) {
     const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
     if (!state.controls.length) return null;
     const needsCheck = state.controls.some(({ taskId }) => failed.has(taskId) && state.cancellingIds.has(taskId));
@@ -40,7 +40,9 @@ export function RestrictedGenerations({ state }: { state: ChatTaskState }) {
                         next.delete(taskId);
                         return next;
                     });
-                    try { await state.cancel(taskId); }
+                    try {
+                        if (await state.cancel(taskId)) onStopped?.(taskId);
+                    }
                     catch { setFailed((old) => new Set(old).add(taskId)); }
                 }}>
                 {refresh ? "刷新核实" : pending ? "正在停止…" : status === "queued" ? "取消等待" : "停止"}
@@ -75,6 +77,7 @@ export function GenerationStatus({ state, owner, conversationId, draftIdentity, 
     let lastSuccess = -Infinity;
     for (const item of state.tasks) {
         if (dismissed.has(item.taskId) || item.kind === "image-generation" || item.kind === "image-editing") continue;
+        if (item.kind === "research" && !onResearch) continue;
         if (conversationId === null && item.status === "succeeded") {
             lastSuccess = Math.max(lastSuccess, item.updatedAt);
             continue;

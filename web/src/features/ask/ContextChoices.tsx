@@ -123,6 +123,7 @@ export function HistoryChoices({
                     <div className="ask-context-row" key={id}>
                         <label>
                             <Checkbox
+                                data-ask-history-reference={id}
                                 checked={selected}
                                 disabled={
                                     current || (!selected && items.length >= 40)

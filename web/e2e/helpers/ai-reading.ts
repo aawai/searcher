@@ -53,11 +53,8 @@ export async function readFromGallery(page: Page, origin: string, user: Paramete
     const gallery = page.locator('[data-ask-gallery="grid"]');
     const search = page.locator('[data-ask-field="gallery-search"]');
     const pending = Promise.withResolvers<void>();
-    await page.route(url => url.pathname === "/api/ai/images/image-0/file" && url.searchParams.get("view") === "grid", route => {
-        return route.fulfill({ status: 503 });
-    }, { times: 1 });
-    // Two concurrent one-shot handlers can remove interception while the second
-    // request is still held. Keep the gate registered until its image decodes.
+    const offline = (url: URL) => url.pathname === "/api/ai/images/image-0/file" && url.searchParams.get("view") === "grid";
+    await page.route(offline, route => route.fulfill({ status: 503 }));
     const delayed = (url: URL) => url.pathname === "/api/ai/images/image-1/file" && url.searchParams.get("view") === "grid";
     await page.route(delayed, async route => {
         await pending.promise;
@@ -67,7 +64,13 @@ export async function readFromGallery(page: Page, origin: string, user: Paramete
     const record: Record<string, unknown> = {};
 
     await runE2eStep("delayed auto-size photography, failed thumbnail and same-day pagination", async () => {
+        await page.bringToFront();
+        await page.locator('[data-answer-id="' + user.assistantMessageId + '"]').waitFor();
+        await input(page).waitFor();
+        await settlePresentation(page);
         await action(page, "image-gallery").press("Enter");
+        await gallery.waitFor();
+        await tile(0).waitFor();
         const retry = action(page, "retry-thumbnail");
         try {
             await retry.waitFor();
@@ -77,6 +80,7 @@ export async function readFromGallery(page: Page, origin: string, user: Paramete
             expect(await tile(1).getAttribute("aria-busy")).toBe("true");
             await shot(page, "gallery-retry");
             expect(await tile(1).locator("img").evaluate((el: HTMLImageElement) => el.complete)).toBe(false);
+            await page.unroute(offline);
             await retry.press("Enter");
             await tile(0).locator("img").evaluate((node: HTMLImageElement) => node.decode());
             pending.resolve();
@@ -218,6 +222,7 @@ export async function readFromGallery(page: Page, origin: string, user: Paramete
                 return anchor > 0 && r.left >= host.left - 1 && r.top >= host.top - 1 &&
                     r.right <= host.right + 1 && r.bottom <= host.bottom + 1 && el.scrollWidth <= el.clientWidth + 1;
             })).toBe(true);
+            await visibleAction(overlay.locator("select").first());
             await shot(page, "history-filters-" + width);
             const last = overlay.locator('input[type="date"]').last();
             await last.scrollIntoViewIfNeeded();

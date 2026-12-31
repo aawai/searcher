@@ -11,10 +11,8 @@ import {
     SelectTrigger,
     SelectValue,
 } from "../../components/ui/select.tsx";
-import {
-    uploadDocumentAsset,
-    deleteDocumentAsset,
-} from "../documents/document-attachments-api.ts";
+import { uploadDocumentAsset } from "../documents/document-attachments-api.ts";
+import { cleanImageCopy, rememberImageCleanup } from "./ImageSaveCleanupNotice.tsx";
 import { WALLPAPER_MAX_BYTES } from "@shared/contracts.ts";
 import type { ImageResultPart } from "@shared/ai/image-studio.ts";
 import { imageUrl } from "./image-ui.ts";
@@ -100,15 +98,18 @@ export function ImageSave({
     part,
     kind,
     done,
+    onSaving,
 }: {
     part: ImageResultPart;
     kind: keyof typeof choices;
     done: () => void;
+    onSaving?: () => void;
 }) {
     const can = useAiAccess();
     const canSave = can("images", "write");
     const canSaveSource = canSave && can("spaces", "write") && can("knowledge", "write");
-    const { loadWebApps } = useAppState();
+    const { loadWebApps, user } = useAppState();
+    const owner = user?.id;
     const [options, setOptions] = useState<Option[]>([]);
     const [id, setId] = useState("");
     const [name, setName] = useState(
@@ -124,13 +125,11 @@ export function ImageSave({
     const [targetsRetry, setTargetsRetry] = useState(0);
     const [targetsError, setTargetsError] = useState("");
     const [loading, setLoading] = useState(true);
-    const active = useRef(true);
+    const active = useRef<object | null>(null);
     useLayoutEffect(() => {
-        active.current = allowed;
-        return () => {
-            active.current = false;
-        };
-    }, [allowed]);
+        active.current = allowed ? {} : null;
+        return () => { active.current = null; };
+    }, [allowed, owner, kind, part.imageId]);
     useEffect(() => {
         if (!allowed) return;
         setLoading(true);
@@ -154,6 +153,10 @@ export function ImageSave({
     }, [kind, loadWebApps, allowed, targetsRetry]);
     if (!allowed) return null;
     async function save() {
+        const scope = active.current;
+        if (!scope || !owner) return;
+        // Disabling a focused fieldset would send Escape past the save subview.
+        onSaving?.();
         setSaving(true);
         setError("");
         try {
@@ -169,13 +172,24 @@ export function ImageSave({
                 );
             else {
                 const file = await imageFile(part.imageId, kind === "icon" ? "icon" : "original");
-                if (!active.current) return;
+                if (scope !== active.current) return;
                 if (kind === "document") {
                     const url = "/api/documents/" + encodeURIComponent(id);
-                    const doc = await api<DocumentDto>(url);
-                    if (!active.current) return;
-                    const asset = await uploadDocumentAsset(id, file, "image");
-                    if (!active.current) return;
+                    const doc = await api<DocumentDto>(url, { expectedUserId: owner });
+                    if (scope !== active.current) return;
+                    const asset = await uploadDocumentAsset(id, file, "image", {
+                        expectedUserId: owner,
+                        onStaleUpload: (assetId) => rememberImageCleanup({ owner, documentId: id, assetId }),
+                    }).catch((error) => {
+                        // An account change can fence the receipt before we know its ID.
+                        if ((error instanceof ApiError && error.code === 401) || error instanceof TypeError)
+                            rememberImageCleanup({ owner, documentId: id });
+                        throw error;
+                    });
+                    if (scope !== active.current) {
+                        await cleanImageCopy({ owner, documentId: id, assetId: asset.assetId });
+                        return;
+                    }
                     try {
                         await api(
                             url,
@@ -191,7 +205,7 @@ export function ImageSave({
                         );
                     } catch (e) {
                         if (e instanceof ApiError && e.code === 409)
-                            await deleteDocumentAsset(id, asset.assetId);
+                            await cleanImageCopy({ owner, documentId: id, assetId: asset.assetId });
                         throw e;
                     }
                 } else {
@@ -201,7 +215,7 @@ export function ImageSave({
                         "/api/webapp-icons/upload",
                         { method: "POST", body: form },
                     );
-                    if (!active.current) return;
+                    if (scope !== active.current) return;
                     await api(
                         "/api/webapps/" + encodeURIComponent(id),
                         json("PATCH", { iconSource: "upload", iconAssetId: icon.id }),
@@ -209,9 +223,9 @@ export function ImageSave({
                     await loadWebApps({ force: true });
                 }
             }
-            if (active.current) done();
+            if (scope === active.current) done();
         } catch (e) {
-            setError(e instanceof Error ? e.message : "保存失败");
+            if (scope === active.current) setError(e instanceof Error ? e.message : "保存失败");
         } finally {
             setSaving(false);
         }
@@ -256,7 +270,7 @@ export function ImageSave({
                             setId(value === "__none__" ? "" : (value ?? ""))
                         }
                     >
-                        <SelectTrigger aria-label="保存到">
+                        <SelectTrigger data-ask-field="image-save-destination" aria-label="保存到">
                             <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -289,6 +303,7 @@ export function ImageSave({
             {error && <p role="alert">{error}</p>}
             <Button
                 variant="default"
+                data-ask-action="image-save-copy"
                 data-agent-confirm={choices[kind]}
                 disabled={
                     loaded !== previewKey || loading || !!targetsError || saving ||

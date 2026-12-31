@@ -21,6 +21,7 @@ interface Scope {
     availableSpaces?: ReadonlyMap<string, string>;
     resourceEpoch?: number;
     temporary: boolean;
+    requestDraftSwitch?: (proceed: () => void) => void;
     onNewDraft: () => void;
     inputRef: React.MutableRefObject<string>;
     replaceDraft: (text: string) => void;

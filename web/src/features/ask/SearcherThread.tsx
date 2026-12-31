@@ -1,4 +1,5 @@
 import { ResearchProgress } from "./ResearchPanel.tsx";
+import { SessionResearch } from "./AskComposerTools.tsx";
 import { ThreadPrimitive, useAuiState } from "@assistant-ui/react";
 import { useReadingAnchor } from "./useReadingAnchor.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -284,7 +285,8 @@ export function SearcherThread({
 
     const hasModels = composerProps.models.length > 0;
     const { session } = composerProps;
-    const research = session?.researchTask && !session.view.side ? (
+    const canReadResearch = session?.conversation?.historyEnabled && session.can("research", "read");
+    const research = canReadResearch && session.researchTask && !session.view.side ? (
         <ResearchProgress key={session.researchTask.taskId} taskId={session.researchTask.taskId} onDetails={session.setResearchId} />
     ) : null;
     const jumpToLatest = (
@@ -369,6 +371,10 @@ export function SearcherThread({
                     />
                 )}
             </ThreadPrimitive.If>
+
+            {canReadResearch && session.researchId && (
+                <SessionResearch key={session.researchId} session={session} onClose={() => session.setResearchId(undefined)} />
+            )}
 
             {/* One dock and one editor across the first message, including a
                 queued image that binds an otherwise empty conversation. */}
