@@ -357,6 +357,9 @@ export function StatusBanner(
     const windowHost = presentation === "floating"
         ? surface?.overlayHost ?? null
         : null;
+    const portalHost = presentation === "floating"
+        ? windowHost ?? (typeof document !== "undefined" ? document.body : null)
+        : null;
     const node = (
         <div
             role={tone === "error" ? "alert" : "status"}
@@ -371,7 +374,7 @@ export function StatusBanner(
             inert={presence.ending}
         />
     );
-    return windowHost ? createPortal(node, windowHost) : node;
+    return portalHost ? createPortal(node, portalHost) : node;
 }
 export function LoadingState(
     {

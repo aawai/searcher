@@ -173,6 +173,7 @@ export interface UseAskStreamOptions {
     toolsConfig: ToolsConfig;
     generationConfig: GenerationConfig;
     generationEpochRef?: React.MutableRefObject<number>;
+    canDetach?: boolean;
     onTemporaryLease?: (
         conversationId: string,
         lease: { id: string; expiresAt: number },
@@ -182,8 +183,7 @@ export interface UseAskStreamOptions {
 
 export interface UseAskStreamResult {
     isStreaming: boolean;
-    setIsStreaming: React.Dispatch<React.SetStateAction<boolean>>;
-    abortRef: React.MutableRefObject<AbortController | null>;
+    taskId?: string;
     stop: () => void;
     reset: () => void;
     sendChatRequest: (
@@ -657,21 +657,22 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
     const [isStreaming, setIsStreaming] = useState(false);
     const internalEpochRef = useRef(0);
     const epochRef = options.generationEpochRef ?? internalEpochRef;
-    const abortRef = useRef<AbortController | null>(null);
+    const [taskId, setTaskId] = useState<string>();
+    const live = useRef<{ stop: () => void; detach: () => void } | null>(null);
     const latestRef = useCommittedRef(options);
-
-    const stop = useCallback(() => {
-        abortRef.current?.abort();
+    const stop = useCallback(() => live.current?.stop(), []);
+    const resetEpoch = useRef(0);
+    const detach = useCallback(() => {
+        resetEpoch.current++;
+        live.current?.detach();
+        live.current = null;
     }, []);
-
     const reset = useCallback(() => {
-        const controller = abortRef.current;
-        abortRef.current = null;
-        controller?.abort();
+        detach();
+        setTaskId(undefined);
         setIsStreaming(false);
-    }, []);
-
-    useEffect(() => () => abortRef.current?.abort(), []);
+    }, [detach]);
+    useEffect(() => detach, [detach]);
 
     const sendChatRequest = useCallback(
         async (
@@ -687,7 +688,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 (!text &&
                     atts.length === 0 &&
                     !sendOptions?.regenerateMessageId) ||
-                abortRef.current !== null ||
+                live.current !== null ||
                 !opts.user
             ) {
                 return false;
@@ -711,7 +712,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
             const currentUser = opts.user;
             const currentEpoch = ++epochRef.current;
             const controller = new AbortController();
-            abortRef.current = controller;
+            setTaskId(undefined);
             setIsStreaming(true);
             opts.setError(null);
 
@@ -726,17 +727,72 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 streamFailed: false,
             };
 
+            const generation = resetEpoch.current;
+            function isCurrent() {
+                return generation === resetEpoch.current && epochRef.current === currentEpoch;
+            }
             const currentConversation = opts.conversation;
             const effectiveHistoryEnabled =
                 currentConversation?.conversation.historyEnabled ??
+                recipient?.historyEnabled ??
                 opts.newConvHistoryEnabled;
+            const canDetach = Boolean(opts.canDetach) &&
+                effectiveHistoryEnabled &&
+                recipient?.historyEnabled !== false &&
+                !(recipient?.entry ?? sendOptions?.entry);
+            let boundId: string | undefined;
+            let stopRequested = false;
+            let stoppedBeforeMeta = false;
+            let cancelTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
+            let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+            const stopRequest = () => {
+                if (!acc.meta && !stopRequested) stoppedBeforeMeta = true;
+                stopRequested = true;
+                // Keep the request alive until the server assigns an id. Aborting
+                // HTTP alone detaches a saved conversation without stopping it.
+                if (controller.signal.aborted) return;
+                if (canDetach && !boundId && !acc.meta) {
+                    cancelTimer ??= globalThis.setTimeout(() => {
+                        if (!boundId && !controller.signal.aborted) controller.abort();
+                    }, 10_000);
+                    return;
+                }
+                if (cancelTimer !== undefined) {
+                    globalThis.clearTimeout(cancelTimer);
+                    cancelTimer = undefined;
+                }
+                if (boundId) {
+                    void api("/api/ai/tasks/" + encodeURIComponent(boundId) + "/cancel", {
+                        method: "POST", keepalive: true, expectedUserId: currentUser.id,
+                    }).catch(() => {
+                        if (isCurrent())
+                            latestRef.current.setError("未能确认停止，请核实生成状态。");
+                    });
+                }
+                controller.abort();
+            };
+            const flight = {
+                stop: stopRequest,
+                detach() {
+                    if (!stopRequested || !canDetach || boundId) controller.abort();
+                },
+            };
+            live.current = flight;
+            function bindTask(id: string | null | undefined) {
+                if (id && !boundId) {
+                    boundId = id;
+                    if (isCurrent()) setTaskId(id);
+                }
+                if (stopRequested) stopRequest();
+            }
+
             const effectiveSystemInstruction =
                 currentConversation?.conversation.systemInstruction ??
                 opts.newConvSystemInstruction;
             const now = Date.now();
 
             function publishStream() {
-                if (!acc.meta || currentEpoch !== epochRef.current) return;
+                if (!acc.meta || !isCurrent()) return;
                 const donePayload = acc.donePayload;
                 const meta = donePayload
                     ? {
@@ -783,6 +839,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
 
             const tokenBatcher = createTokenFrameBatcher(publishStream);
             const handleAbortSignal = () => {
+                void reader?.cancel().catch(() => {});
                 tokenBatcher.cancel();
             };
             controller.signal.addEventListener("abort", handleAbortSignal, {
@@ -790,18 +847,21 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
             });
 
             const handleBlock = (block: string) => {
+                if (controller.signal.aborted) return;
                 const parseResult = parseSseBlock(block);
                 if (!parseResult) return;
                 if (!parseResult.ok) {
                     tokenBatcher.cancel();
                     acc.streamFailed = true;
                     acc.errorMessage = "返回数据异常，生成未完成。";
-                    if (currentEpoch === epochRef.current)
+                    if (isCurrent())
                         latestRef.current.setError(acc.errorMessage);
                     publishStream();
                     return;
                 }
                 applySseEvent(acc, parseResult.event, parseResult.data);
+                if (parseResult.event === "meta") bindTask(acc.meta?.taskId);
+                if (controller.signal.aborted || stopRequested) return;
                 if (parseResult.event === "token") {
                     tokenBatcher.markDirty();
                     return;
@@ -812,18 +872,18 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 if (
                     parseResult.event === "meta" &&
                     acc.meta &&
-                    currentEpoch === epochRef.current
+                    isCurrent()
                 )
                     sendOptions?.onMeta?.(acc.meta);
                 if (parseResult.event === "meta" && acc.meta?.temporaryLease) {
                     latestRef.current.onTemporaryLease?.(
                         acc.meta.conversationId,
                         acc.meta.temporaryLease,
-                        currentEpoch === epochRef.current &&
+                        isCurrent() &&
                             !controller.signal.aborted,
                     );
                 }
-                if (acc.errorMessage && currentEpoch === epochRef.current) {
+                if (acc.errorMessage && isCurrent()) {
                     latestRef.current.setError(acc.errorMessage);
                 }
                 publishStream();
@@ -874,6 +934,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 }).catch(rethrowChatTransportError);
 
                 if (!response.ok || !response.body) {
+                    if (stopRequested) return true;
                     const payload = await response.json().catch(() => null);
                     throw new Error(
                         response.status === 401
@@ -883,18 +944,19 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     );
                 }
 
-                const reader = response.body.getReader();
+                reader = response.body.getReader();
+                bindTask(response.headers.get("X-Ai-Task-Id"));
                 const decoder = new TextDecoder();
                 let buffer = "";
 
-                while (true) {
+                while (!controller.signal.aborted) {
                     let chunk: ReadableStreamReadResult<Uint8Array>;
                     try {
                         chunk = await reader.read();
                     } catch (error) {
                         rethrowChatTransportError(error);
                     }
-                    if (chunk.done) break;
+                    if (chunk.done || controller.signal.aborted) break;
                     buffer += decoder.decode(chunk.value, { stream: true });
                     const blocks = buffer.split(/\r?\n\r?\n/);
                     buffer = blocks.pop() ?? "";
@@ -906,6 +968,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
 
                 if (
                     !controller.signal.aborted &&
+                    !stopRequested &&
                     (!acc.meta || !acc.receivedDone) &&
                     !acc.streamFailed
                 ) {
@@ -918,25 +981,31 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 }
             } catch (e) {
                 tokenBatcher.cancel();
-                if (!controller.signal.aborted) {
+                if (!controller.signal.aborted && !stopRequested) {
                     acc.streamFailed = true;
                     // A server error frame can arrive just before the connection drops.
                     acc.errorMessage ??= e instanceof Error ? e.message : errorMessage(e);
-                    if (currentEpoch === epochRef.current)
+                    if (isCurrent())
                         latestRef.current.setError(acc.errorMessage);
                     publishStream();
                 }
             } finally {
+                if (cancelTimer !== undefined) {
+                    globalThis.clearTimeout(cancelTimer);
+                    cancelTimer = undefined;
+                }
                 controller.signal.removeEventListener(
                     "abort",
                     handleAbortSignal,
                 );
                 tokenBatcher.cancel();
-                if (controller.signal.aborted) publishStream();
+                if (controller.signal.aborted && !stoppedBeforeMeta) publishStream();
 
                 if (
                     acc.streamFailed &&
-                    currentEpoch === epochRef.current &&
+                    !controller.signal.aborted &&
+                    !stopRequested &&
+                    isCurrent() &&
                     !sendOptions?.regenerateMessageId
                 ) {
                     latestRef.current.setInput?.(submittedText);
@@ -945,25 +1014,25 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 const completedNormally =
                     acc.receivedDone &&
                     !controller.signal.aborted &&
+                    !stopRequested &&
                     !acc.streamFailed;
 
                 if (completedNormally) {
-                    if(currentEpoch===epochRef.current)sendOptions?.onComplete?.();
+                    if (isCurrent()) sendOptions?.onComplete?.();
                     // Terminal optimistic state (`status: "complete"` + usage) has already
                     // been committed on `done`; release streaming immediately with zero tail latency.
-                    if (abortRef.current === controller) {
-                        abortRef.current = null;
-                    }
-                    if (currentEpoch === epochRef.current) {
+                    if (live.current === flight) {
+                        live.current = null;
+                        setTaskId(undefined);
                         setIsStreaming(false);
                     }
-                    if (acc.meta && currentEpoch === epochRef.current) {
+                    if (acc.meta && isCurrent()) {
                         // The sidebar refresh must not delay or fail a completed answer.
                         void opts.loadHistory?.("silent").catch(() => {});
                     }
                 } else {
                     // Only update conversation state if epoch matches (prevents hijacking on conversation switch)
-                    if (acc.meta && currentEpoch === epochRef.current) {
+                    if (acc.meta && !stoppedBeforeMeta && isCurrent()) {
                         const convId = acc.meta.conversationId;
                         const recovered = await Promise.all([
                             api<ConversationFullData>(
@@ -974,7 +1043,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                             opts.loadHistory?.("silent"),
                         ]).catch(() => null);
                         // A failed refresh must not replace the stream error or turn a stop into a failure.
-                        if (recovered && currentEpoch === epochRef.current) {
+                        if (recovered && isCurrent()) {
                             const [currentConv] = recovered;
                             // Abort returns before the server finishes persisting its partial answer.
                             // Keep the observed stream snapshot until canonical data is terminal.
@@ -1008,24 +1077,22 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                         }
                     }
 
-                    if (abortRef.current === controller) {
-                        abortRef.current = null;
-                    }
-                    if (currentEpoch === epochRef.current) {
+                    if (live.current === flight) {
+                        live.current = null;
+                        setTaskId(undefined);
                         setIsStreaming(false);
                     }
                 }
             }
 
-            return currentEpoch !== epochRef.current || !acc.streamFailed;
+            return !isCurrent() || !acc.streamFailed;
         },
         [epochRef, latestRef],
     );
 
     return {
         isStreaming,
-        setIsStreaming,
-        abortRef,
+        taskId,
         stop,
         reset,
         sendChatRequest,

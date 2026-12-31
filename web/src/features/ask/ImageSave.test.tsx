@@ -15,7 +15,7 @@ const appearance = vi.hoisted(() => ({
     settleAppearanceSync: vi.fn(),
     loadWebApps: async () => [{ id: "app", name: "site" }],
 }));
-vi.mock("../../app/state.tsx", () => ({ useAppState: () => appearance }));
+vi.mock("../../app/state.tsx", () => ({ useAppState: () => appearance, useOptionalAppState: () => appearance }));
 const part: ImageResultPart = {
     type: "image-result",
     imageId: "second",
@@ -31,6 +31,19 @@ const part: ImageResultPart = {
     providerName: "paint",
     prompt: "river",
 };
+// UI primitives require the DOM installed by withMounted before importing.
+async function wallpaperAction() {
+    const { useApplyImageAsWallpaper } = await import("./ImageSave.tsx");
+    return function WallpaperAction({ apply }: {
+        apply: (handler: ReturnType<typeof useApplyImageAsWallpaper>) => void;
+    }) {
+        const handler = useApplyImageAsWallpaper();
+        apply(handler);
+        return null;
+    };
+}
+type ApplyWallpaper = ReturnType<typeof import("./ImageSave.tsx").useApplyImageAsWallpaper>;
+
 test("device-only wallpaper applies the original without uploading it", async () => {
     appearance.deviceLocalAppearanceOverride = true;
     const writes: string[] = [];
@@ -39,24 +52,14 @@ test("device-only wallpaper applies the original without uploading it", async ()
             if (init?.method === "POST") writes.push(requestPath(url));
             return new Response("sample", { headers: { "Content-Type": "image/png" } });
         }, () => withMounted(async (ctx) => {
-            // UI primitives need the DOM installed by withMounted.
-            const { ImageSave } = await import("./ImageSave.tsx");
-            const done = vi.fn();
-            await ctx.render(<ImageSave part={part} done={done} />);
-            const preview = ctx.mustQuery("img");
-            await ctx.actFlush(() => { preview.dispatchEvent(new Event("error")); });
-            expect(ctx.mustQuery<HTMLButtonElement>("button[data-agent-confirm]").disabled).toBe(true);
-            await ctx.actFlush(() => ctx.mustQuery("[role=alert] button").click());
-            await ctx.actFlush(() => { ctx.mustQuery("img").dispatchEvent(new Event("load")); });
-            await ctx.actFlush(async () => {
-                ctx.host.querySelector<HTMLButtonElement>("button[data-agent-confirm]")!.click();
-                await flushMicrotasks(36);
-            });
+            const WallpaperAction = await wallpaperAction();
+            let apply!: ApplyWallpaper;
+            await ctx.render(<WallpaperAction apply={(handler) => { apply = handler; }} />);
+            await ctx.actFlush(() => apply(part.imageId, part.bytes));
             expect(writes).toEqual([]);
             expect(appearance.setAppearance).toHaveBeenLastCalledWith({
                 wallpaper: "data:image/png;base64,c2FtcGxl",
             });
-            expect(done).toHaveBeenCalledOnce();
         }));
     } finally {
         appearance.deviceLocalAppearanceOverride = false;
@@ -122,29 +125,17 @@ test("save previews do not mutate targets, confirmation copies the selected orig
             () =>
                 withMounted(async (ctx) => {
                     const { ImageSave } = await import("./ImageSave.tsx");
+                    const WallpaperAction = await wallpaperAction();
                     const { EscapeLayerProvider } = await import(
                         "../../components/ui/escape-layer-stack.tsx"
                     );
-                    for (const size of [5, 6]) {
-                        await ctx.render(
-                            <ImageSave part={{ ...part, bytes: size * 1024 * 1024 }} done={vi.fn()} />,
-                        );
-                        await ctx.actFlush(() => { ctx.mustQuery("img").dispatchEvent(new Event("load")); });
-                        const apply = ctx.host.querySelector<HTMLButtonElement>("button[data-agent-confirm]")!;
-                        expect(apply.disabled).toBe(size === 6);
-                        if (size === 6) {
-                            expect(ctx.host.textContent).toContain("5 MiB");
-                            apply.click();
-                        }
-                    }
+                    let wallpaper!: ApplyWallpaper;
+                    await ctx.render(<WallpaperAction apply={(handler) => { wallpaper = handler; }} />);
+                    await expect(wallpaper(part.imageId, 6 * 1024 ** 2)).rejects.toThrow("5 MiB");
                     expect(changes).toEqual([]);
                     expect(reads).toEqual([]);
                     let saved = 0;
                     const labels: Record<string, string> = {
-                        document: "插入文档末尾",
-                        icon: "设为应用图标",
-                        wallpaper: "设为壁纸",
-                        source: "另存为空间参考图",
                         doc: "Journal",
                         app: "site",
                         space: "Project",
@@ -152,14 +143,14 @@ test("save previews do not mutate targets, confirmation copies the selected orig
                     for (const [kind, id] of [
                         ["document", "doc"],
                         ["icon", "app"],
-                        ["wallpaper", ""],
                         ["source", "space"],
-                    ]) {
+                    ] as const) {
                         const before = changes.length;
                         await ctx.render(
                             <EscapeLayerProvider>
                                 <ImageSave
                                     key={kind}
+                                    kind={kind}
                                     part={part}
                                     done={() => {
                                         saved++;
@@ -184,8 +175,12 @@ test("save previews do not mutate targets, confirmation copies the selected orig
                                 await flushMicrotasks(8);
                             });
                         };
-                        await choose("另存方式", kind);
-                        if (id) await choose("保存到", id);
+                        if (kind === "icon") {
+                            await ctx.actFlush(() => { ctx.mustQuery("img").dispatchEvent(new Event("error")); });
+                            expect(ctx.mustQuery<HTMLButtonElement>("button[data-agent-confirm]").disabled).toBe(true);
+                            await ctx.actFlush(() => ctx.mustQuery("[role=alert] button").click());
+                        }
+                        await choose("保存到", id);
                         await ctx.actFlush(() => { ctx.mustQuery("img").dispatchEvent(new Event("load")); });
                         expect(changes).toHaveLength(before);
                         const apply = ctx.host.querySelector<HTMLButtonElement>(
@@ -200,7 +195,10 @@ test("save previews do not mutate targets, confirmation copies the selected orig
                             ctx.host.querySelector("[role=alert]")?.textContent,
                         ).toBeUndefined();
                     }
-                    expect(saved).toBe(4);
+                    expect(saved).toBe(3);
+                    await ctx.render(<WallpaperAction apply={(handler) => { wallpaper = handler; }} />);
+                    await wallpaper(part.imageId, 5 * 1024 ** 2);
+                    expect(appearance.settleAppearanceSync).toHaveBeenCalledOnce();
                 }),
         );
         expect(reads).toEqual(
@@ -220,7 +218,7 @@ test("save previews do not mutate targets, confirmation copies the selected orig
         expect(appearance.setAppearance).toHaveBeenCalledWith({
             wallpaper: "/api/wallpaper/copy",
         });
-        expect(changes.at(-1)).toEqual({
+        expect(changes.find((x) => x.url.endsWith("/source"))).toEqual({
             url: "/api/ai/images/second/source",
             body: { confirmed: true, spaceId: "space", title: "river" },
         });

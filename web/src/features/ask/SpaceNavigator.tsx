@@ -21,10 +21,7 @@ import { Textarea } from "../../components/ui/textarea.tsx";
 import { api, json } from "../../lib/api.ts";
 import { useAiEvents } from "./useAiEvents.ts";
 import { spaceUrl, useSpaceResource } from "./space-resource.ts";
-import {
-    ConversationPager,
-    useConversationPage,
-} from "./ConversationPager.tsx";
+import { useVisibleConversations } from "./useVisibleConversations.tsx";
 import "./spaces.css";
 
 export function useSpaces(
@@ -50,6 +47,8 @@ export function useSpaces(
 export type SpaceState = ReturnType<typeof useSpaces>;
 interface NavigatorProps {
     state: SpaceState;
+    activeId: string | null;
+    streamingConversationIds: ReadonlySet<string>;
     onOpenSpace: (id: string) => void;
     onOpenConversation: (id: string) => void;
 }
@@ -58,12 +57,15 @@ export function SpaceNavigator(props: NavigatorProps) {
 }
 function AccountNavigator({
     state,
+    activeId,
+    streamingConversationIds,
     onOpenSpace,
     onOpenConversation,
 }: NavigatorProps) {
     const can = useAiAccess();
     const canWrite = can("spaces", "write");
     const [open, setOpen] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
     const [expanded, setExpanded] = useState<string | null>(null);
     const [error, setError] = useState("");
     const [saving, setSaving] = useState(false);
@@ -73,29 +75,42 @@ function AccountNavigator({
             : null,
         state.epoch,
     );
-    const page = useConversationPage(list.data, expanded);
+    const { items, boundary, expand } = useVisibleConversations(list.data, expanded, activeId);
     if (!state.userId) return null;
     return (
         <div className="ask-spaces ask-space-nav">
-            {canWrite && (
+            <div className="ask-space-line">
                 <Button
                     variant="ghost"
-                    onClick={() => {
-                        setError("");
-                        setOpen(true);
-                    }}
-                    data-ask-action="create-space"
+                    className="ask-space-toggle"
+                    aria-expanded={!collapsed}
+                    onClick={() => setCollapsed(!collapsed)}
                 >
-                    <FolderPlus size={16} />
-                    新建空间
+                    {collapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
+                    空间
                 </Button>
-            )}
+                {canWrite && (
+                    <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label="新建空间"
+                        title="新建空间"
+                        onClick={() => {
+                            setError("");
+                            setOpen(true);
+                        }}
+                        data-ask-action="create-space"
+                    >
+                        <FolderPlus size={16} />
+                    </Button>
+                )}
+            </div>
             {state.error && (
                 <Button variant="ghost" onClick={state.refresh}>
                     空间加载失败，重试
                 </Button>
             )}
-            {state.spaces.map((space) => (
+            {!collapsed && state.spaces.map((space) => (
                 <div key={space.id}>
                     <div className="ask-space-line">
                         <Button
@@ -132,16 +147,31 @@ function AccountNavigator({
                                 <Button onClick={list.refresh}>重试</Button>
                             )}
                             {list.data?.length === 0 && <small>暂无对话</small>}
-                            <ConversationPager {...page} />
-                            {page.items?.map((item) => (
+                            {items?.map((item) => (
                                 <Button
                                     variant="ghost"
                                     key={item.id}
+                                    className="ask-sidebar__item-title"
+                                    aria-current={activeId === item.id ? "page" : undefined}
                                     onClick={() => onOpenConversation(item.id)}
                                 >
                                     <span>{item.title}</span>
+                                    {streamingConversationIds.has(item.id) && (
+                                        <span
+                                            className="ask-sidebar__streaming-dot"
+                                            data-streaming="true"
+                                            role="status"
+                                            aria-label="正在生成"
+                                        />
+                                    )}
                                 </Button>
                             ))}
+                            {boundary}
+                            {expand && (
+                                <Button variant="ghost" size="sm" onClick={expand}>
+                                    显示更多对话
+                                </Button>
+                            )}
                         </div>
                     )}
                 </div>

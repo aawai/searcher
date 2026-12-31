@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, sql } from "drizzle-orm";
 import { DatabaseStore, type SearchDatabase } from "../../db/database.ts";
 import {
     aiConversations,
@@ -99,15 +99,31 @@ function includeRoutingContext(db: SearchDatabase, conversation: AiConversationD
         conversation.summaryThroughId = summary.throughId;
 }
 
-function messageDto(row: MessageRow): AiMessageDto {
+// Return the decision without exposing task identifiers or payloads.
+export function uncertainChatOutcome(userId: string) {
+    return sql<boolean>`ai_messages.role = 'assistant' AND EXISTS (
+        SELECT 1 FROM ai_tasks t
+        WHERE t.id = ai_messages.task_id AND t.user_id = ${userId}
+          AND t.conversation_id = ai_messages.conversation_id AND t.kind = 'chat'
+          AND (t.status = 'unknown' OR EXISTS (
+              SELECT 1 FROM ai_task_attempts a
+              WHERE a.task_id = t.id AND a.user_id = t.user_id
+                AND (a.status = 'unknown' OR a.receipt_conflict = 1)
+          ))
+    )`.mapWith(Boolean);
+}
+
+function messageDto(row: MessageRow & { uncertainOutcome?: boolean }): AiMessageDto {
     const {
         partsJson,
         contextJson,
         projection,
         taskId: _taskId,
+        uncertainOutcome,
         ...message
     } = row;
     const dto: AiMessageDto = message;
+    if (uncertainOutcome) dto.uncertainOutcome = true;
     if (projection != null && projection !== message.content)
         dto.projection = projection;
     if (partsJson) {
@@ -215,9 +231,10 @@ export class AiConversationService {
             includeRoutingContext(db, conversation, this.#now());
             const scope = eq(aiMessages.conversationId, conversationId);
             const sort = [asc(aiMessages.createdAt), sql`rowid ASC`];
+            const uncertainOutcome = uncertainChatOutcome(userId);
             if (!window) {
                 const rows = await db
-                    .select()
+                    .select({ ...getTableColumns(aiMessages), uncertainOutcome })
                     .from(aiMessages)
                     .where(scope)
                     .orderBy(...sort)
@@ -250,6 +267,8 @@ export class AiConversationService {
                     favoriteAt,
                     excluded,
                     sideThreadId,
+                    uncertainOutcome,
+                    imageFailure: sql<boolean>`CASE WHEN ${status} IN ('failed','interrupted') AND ${aiMessages.taskId}=${id} THEN 1 ELSE 0 END`.mapWith(Boolean),
                     hasImageInput: sql<boolean>`CASE WHEN ${role}='user' AND json_valid(${aiMessages.partsJson}) THEN
                         EXISTS (SELECT 1 FROM json_each(${aiMessages.partsJson}) part
                             WHERE part.type='object' AND part.value->>'type'='attachment'
@@ -263,6 +282,16 @@ export class AiConversationService {
             if (window.anchor && !map.has(window.anchor))
                 throw new AiServiceError("消息不存在", 404);
             const ids = new Set<string>();
+            const activeBranchIds = new Set<string>();
+            let branchCursor = mainLeaf(row.activeLeafMessageId, topology);
+            while (
+                branchCursor &&
+                !activeBranchIds.has(branchCursor) &&
+                map.has(branchCursor)
+            ) {
+                activeBranchIds.add(branchCursor);
+                branchCursor = map.get(branchCursor)?.parentMessageId ?? undefined;
+            }
             let cursor =
                 window.anchor ?? mainLeaf(row.activeLeafMessageId, topology);
             while (
@@ -284,6 +313,32 @@ export class AiConversationService {
                 ))
                     ids.add(m.id);
             }
+            // Pending turns are not committed leaves. Always hydrate both halves,
+            // including edits attached to an older image rather than the current leaf.
+            let recentFailure = false;
+            let afterLeaf = true;
+            for (let i = topology.length - 1; i >= 0; i--) {
+                const m = topology[i];
+                if (m.id === row.activeLeafMessageId) afterLeaf = false;
+                if (m.role !== "assistant") continue;
+                const parentUser = m.parentMessageId
+                    ? map.get(m.parentMessageId)
+                    : undefined;
+                if (m.status !== "streaming") {
+                    if (!afterLeaf || recentFailure || m.sideThreadId ||
+                        !(m.imageFailure || (m.uncertainOutcome && m.status !== "complete"))) continue;
+                    const onBranch = !row.activeLeafMessageId
+                        ? parentUser?.parentMessageId === null
+                        : !!parentUser &&
+                          (activeBranchIds.has(parentUser.id) ||
+                              (parentUser.parentMessageId !== null &&
+                                  activeBranchIds.has(parentUser.parentMessageId)));
+                    if (!onBranch) continue;
+                    recentFailure = true;
+                }
+                ids.add(m.id);
+                if (parentUser) ids.add(parentUser.id);
+            }
             const loaded = ids.size
                 ? await db
                       .select()
@@ -294,17 +349,22 @@ export class AiConversationService {
             const byId = new Map(loaded.map((r) => [r.id, messageDto(r)]));
             return {
                 conversation,
-                messages: topology.map(
-                    (m) =>
-                        byId.get(m.id) ?? {
-                            ...m,
-                            conversationId,
-                            content: "",
-                            unloaded: true,
-                            inputTokens: null,
-                            outputTokens: null,
-                        },
-                ),
+                messages: topology.map((row) => {
+                    const message = byId.get(row.id);
+                    if (message) {
+                        if (row.uncertainOutcome) message.uncertainOutcome = true;
+                        return message;
+                    }
+                    const { imageFailure: _imageFailure, ...placeholder } = row;
+                    return {
+                        ...placeholder,
+                        conversationId,
+                        content: "",
+                        unloaded: true,
+                        inputTokens: null,
+                        outputTokens: null,
+                    };
+                }),
             };
         });
     }
@@ -501,6 +561,11 @@ export class AiConversationService {
                             "临时对话不会保留历史标记。",
                             409,
                         );
+                    // Navigation may race the first task event. Recheck in this write transaction.
+                    if (key === "closed" && input.closed && DatabaseStore.activeConnection(db).prepare(
+                        `SELECT 1 FROM ai_tasks WHERE conversation_id=? AND user_id=?
+                         AND status IN ('queued','running','cancel_requested') LIMIT 1`,
+                    ).get(id, userId)) continue;
                     changes[`${key}At`] = input[key] ? now : null;
                 }
                 if (!Object.keys(changes).length)
@@ -580,7 +645,13 @@ export class AiConversationService {
                         .set({ revision: conv.revision + 1 })
                         .where(visible(userId, id))
                         .run();
-                return messageDto(message);
+                const dto = messageDto(message);
+                if (message.role === "assistant" && message.taskId) {
+                    const [outcome] = await tx.select({ uncertain: uncertainChatOutcome(userId) })
+                        .from(aiMessages).where(eq(aiMessages.id, message.id)).all();
+                    if (outcome?.uncertain) dto.uncertainOutcome = true;
+                }
+                return dto;
             }),
         );
         publishAiChange(userId, "conversation", id);
@@ -675,7 +746,8 @@ export class AiConversationService {
                         p.type === "metrics" ||
                         p.type === "image-result" ||
                         p.type === "image-deleted" ||
-                        p.type === "image-proposal",
+                        p.type === "image-proposal" ||
+                        p.type === "research-report",
                 );
             delete m.context;
         }

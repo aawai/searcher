@@ -99,8 +99,8 @@ for (const outcome of ["success", "refresh failure", "patch failure", "default",
                         last.resolve(okEnvelopeResponse([{ ...model("A"), isDefault: false }]));
                     });
                     expect(toggle("A").getAttribute("aria-checked")).toBe("true");
-                    expect(ctx.host.textContent).toContain("已启用 1 个模型，已跳过 1 个下架模型");
-                    expect(ctx.host.textContent).not.toContain("已停用并取消默认");
+                    expect(ctx.document.body.textContent).toContain("已启用 1 个模型，已跳过 1 个下架模型");
+                    expect(ctx.document.body.textContent).not.toContain("已停用并取消默认");
                     return;
                 }
                 if (outcome === "batch overlap") {
@@ -208,13 +208,13 @@ for (const outcome of ["success", "refresh failure", "patch failure", "default",
             if (outcome === "refresh failure") {
                 await ctx.actFlush(() => last.reject(new Error("GET failed")));
                 expect(ctx.host.textContent).toContain("GET failed");
-                expect(ctx.host.textContent).not.toContain("已停用并取消默认");
+                expect(ctx.document.body.textContent).not.toContain("已停用并取消默认");
             } else {
                 await ctx.actFlush(() => last.resolve(okEnvelopeResponse([
                     model("A", false), model("B", false), model("C"),
                 ])));
                 expect(toggle("C")).not.toBeNull();
-                expect(ctx.host.textContent).toContain("已停用并取消默认");
+                expect(ctx.document.body.textContent).toContain("已停用并取消默认");
             }
             for (const id of ["A", "B"]) {
                 expect(toggle(id).closest('[data-pending="true"]')).toBeNull();
@@ -271,7 +271,7 @@ test("批量操作只刷新一次用途策略，不阻塞其他服务商的更�
         const beforeBatch = policies;
         await ctx.actFlush(() => otherRead.resolve(okEnvelopeResponse(batch)));
         expect(otherToggle().getAttribute("aria-checked")).toBe("false");
-        expect(ctx.host.textContent).toContain("已禁用“Other”");
+        expect(ctx.document.body.textContent).toContain("已禁用“Other”");
         await ctx.actFlush(() => b.resolve(okEnvelopeResponse(batch.map(m => model(m.id, false)))));
         expect(writes).toHaveLength(1);
         expect(policies).toBe(beforeBatch + 1);

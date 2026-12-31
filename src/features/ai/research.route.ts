@@ -3,7 +3,7 @@ import { checkConnectionConditions } from "./cost-consent.ts";
 import type { TaskBudget } from "@shared/ai/tasks.ts";
 import type { TaskTarget } from "./task-executor.ts";
 import type { Routes } from "@internal/hono/routes.ts";
-import { validator, param, jsonFields } from "@internal/validator/hono.ts";
+import { validator, param, jsonFields, queryFields } from "@internal/validator/hono.ts";
 import * as v from "valibot";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import type { AiService } from "./service.ts";
@@ -24,7 +24,7 @@ import {
     saveReport,
 } from "./research-state.ts";
 import type { DatabaseSync } from "node:sqlite";
-import type { ResearchScope } from "@shared/ai/research.ts";
+import type { ResearchScope, ResearchProgressSnapshot } from "@shared/ai/research.ts";
 
 export function controlResearch(
     db: DatabaseSync,
@@ -93,22 +93,37 @@ export function registerResearchRoutes(
         (c, d) => {
             c.header("Cache-Control", "private, no-store");
             return aiResponse(c, () =>
-                store.nativeTransaction((db) =>
-                    db
+                store.nativeTransaction((db) => {
+                    const userId = c.get("user").id;
+                    const rows = db
                         .prepare(
-                            `select r.task_id taskId,r.created_at createdAt from ai_research r
+                            `select r.task_id taskId,r.created_at createdAt,
+                                    json_extract(r.state,'$.request') request,
+                                    substr(json_extract(r.state,'$.request.plan'),1,60) plan from ai_research r
                              join ai_conversations c on c.id=r.conversation_id and c.user_id=r.user_id
                              join ai_tasks t on t.id=r.task_id and t.user_id=r.user_id and t.conversation_id=c.id
                              where r.user_id=? and r.conversation_id=? and c.deleted_at is null and c.history_enabled=1
                              and t.payload_json is not null and (t.terminal_at is null or t.terminal_at>?)
                              order by r.created_at desc,r.rowid desc`,
                         )
-                        .all(c.get("user").id, d.conversationId, now() - retentionMs),
-                ),
+                        .iterate(userId, d.conversationId, now() - retentionMs);
+                    const history = [];
+                    for (const { taskId, createdAt, plan, request } of rows) {
+                        try {
+                            scopeOf(db, userId, JSON.parse(String(request)), false);
+                        } catch (error) {
+                            if (error instanceof AiServiceError &&
+                                [403, 404, 409, 423].includes(error.statusCode)) continue;
+                            throw error;
+                        }
+                        history.push({ taskId, createdAt, plan });
+                    }
+                    return history;
+                }),
             );
         },
     );
-    routes.get(`${base}/:taskId`, validator({ taskId }), (c, d) =>
+    routes.get(`${base}/:taskId`, validator({ taskId, ...queryFields({ view: v.optional(v.literal("progress")) }) }), (c, d) =>
         aiResponse(c, async () => {
             c.header("Cache-Control", "private, no-store");
             const userId = c.get("user").id;
@@ -121,6 +136,15 @@ export function registerResearchRoutes(
                     now(),
                 );
                 scopeOf(db, userId, state.request, false);
+                if (d.view === "progress") return {
+                    revision,
+                    paused: state.paused,
+                    status: task.status,
+                    step: (task.progress as { step?: string } | null)?.step,
+                    evidenceCount: state.evidence.length,
+                    hasSources: !!state.request.sources.length,
+                    inSpace: !!state.request.spaceId,
+                } satisfies ResearchProgressSnapshot;
                 return {
                     ...state,
                     taskId: d.taskId,

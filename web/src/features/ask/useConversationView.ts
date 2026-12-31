@@ -115,8 +115,8 @@ export function useConversationView({
         setLoading(false);
     }
     const live = useCommittedRef(data);
-    const followed = useRef<string | null>(null);
-    const followedLeaf = useRef<string | null>(null);
+    const liveRoute = useCommittedRef(routeId);
+    const followed = useRef<{ conversationId: string; answerId: string; image: boolean } | null>(null);
     const viewport = useRef<HTMLDivElement | null>(null);
     const at = useRef<VisiblePosition | undefined>(undefined);
     const resumeTop = useRef<number | undefined>(undefined);
@@ -159,7 +159,6 @@ export function useConversationView({
         setNotice("");
         setFull(false);
         followed.current = null;
-        followedLeaf.current = null;
         at.current = undefined;
         resumeTop.current = undefined;
     }
@@ -261,7 +260,8 @@ export function useConversationView({
         } = {},
     ) {
         const requested = options.conversationId ?? id;
-        if (!requested) return;
+        // Closing the previous conversation can broadcast while the next route is loading.
+        if (!requested || (routeId && routeId !== requested)) return;
         const seq = ++ticket.current;
         if (options.locate || options.restore) {
             navigation.current++;
@@ -335,8 +335,11 @@ export function useConversationView({
                 );
             }
             let preferred = pending.current.path ?? current;
+            const pendingResult = followed.current?.conversationId === requested ? followed.current : null;
+            const ownImage = pendingResult?.image && pendingResult.answerId === next.conversation.activeLeafMessageId;
+            if (ownImage) followed.current = null;
             if (
-                previous && !restore && !options.afterTask && !preferred?.side &&
+                previous && !restore && !options.afterTask && !ownImage && !preferred?.side &&
                 (!preferred || preferred.leaf === previous.conversation.activeLeafMessageId) &&
                 previous.conversation.branchRevision !== next.conversation.branchRevision &&
                 previous.conversation.activeLeafMessageId !== next.conversation.activeLeafMessageId &&
@@ -358,11 +361,10 @@ export function useConversationView({
                     onError("消息已不可用。");
                 } else choose(next, anchor, !selectLeaf, preferred, block);
             } else if (options.afterTask) {
-                if (followed.current === requested) {
-                    const result = followedLeaf.current;
+                if (pendingResult) {
+                    const result = pendingResult.answerId;
                     if (
                         !side &&
-                        result &&
                         result !== next.conversation.activeLeafMessageId &&
                         next.messages.some((m) => m.id === result)
                     ) {
@@ -370,7 +372,6 @@ export function useConversationView({
                         setNotice("结果保留在原分支，未切换续写位置。");
                     } else if (!side) setView(undefined);
                     followed.current = null;
-                    followedLeaf.current = null;
                 }
             } else if (
                 preferred?.leaf && !next.messages.some((m) => m.id === preferred.leaf)
@@ -409,19 +410,19 @@ export function useConversationView({
         if (!data) return;
         followed.current = null;
         const target = data.messages.find((m) => m.id === messageId);
-        if (target?.unloaded) {
+        if (!target || target.unloaded) {
             await refresh({ anchor: messageId, locate: readingCursor(data), selectLeaf: true });
             return;
         }
         cancelNavigation();
         choose(data, messageId, false);
     }
-    function follow(conversationId: string, answerId: string) {
+    function follow(conversationId: string, answerId: string, image = false) {
         cancelNavigation();
         setFocus(undefined);
-        followed.current = conversationId;
-        followedLeaf.current = answerId;
-        setView({ conversationId, leaf: answerId, side });
+        followed.current = { conversationId, answerId, image };
+        // Staged images are overlaid on the reading path, never a write target.
+        setView(image ? undefined : { conversationId, leaf: answerId, side });
     }
     function startSide(parentId: string) {
         if (!id) return;
@@ -464,20 +465,6 @@ export function useConversationView({
         );
         return true;
     }
-    function continueComparison(row: ConversationFullData["conversation"]) {
-        const messageId = row.activeLeafMessageId;
-        if (!messageId || !applyBranch(row)) return;
-        cancelNavigation();
-        followed.current = null;
-        setNotice("");
-        setView(undefined);
-        if (live.current?.messages.some((m) => m.id === messageId && !m.unloaded)) {
-            setFocus({ messageId, block: "end" });
-        } else {
-            pending.current.accepted = row;
-            void refresh({ anchor: messageId, selectLeaf: true, afterTask: true });
-        }
-    }
     async function accept() {
         if (!conv || !leaf || side || isStreaming) return;
         const write = Symbol();
@@ -486,10 +473,13 @@ export function useConversationView({
         try {
             const row = await api<typeof conv>(
                 conversationUrl(conv.id),
-                json("PATCH", {
-                    activeLeafMessageId: leaf,
-                    expectedBranchRevision: conv.branchRevision ?? 0,
-                }),
+                {
+                    ...json("PATCH", {
+                        activeLeafMessageId: leaf,
+                        expectedBranchRevision: conv.branchRevision ?? 0,
+                    }),
+                    expectedUserId: conv.userId,
+                },
             );
             if (!accepts.current?.has(write) || !applyBranch(row)) return;
             if (intent !== navigation.current) {
@@ -506,11 +496,17 @@ export function useConversationView({
             }
             setView(undefined);
             setNotice("");
+            return row;
         } catch (error) {
-            if (intent !== navigation.current || live.current?.conversation.id !== conv.id) return;
-            onError(errorMessage(error));
-            if (error instanceof ApiError && error.code === 409)
+            const stillCurrent = () => intent === navigation.current &&
+                live.current?.conversation.id === conv.id &&
+                (!liveRoute.current || liveRoute.current === conv.id);
+            if (!stillCurrent()) return;
+            if (error instanceof ApiError && error.code === 409) {
                 await refresh();
+                if (!stillCurrent()) return;
+                setNotice("分支已更新，草稿已保留。请核对后再发送。");
+            } else onError(errorMessage(error));
         } finally {
             if (accepts.current?.delete(write) && !accepts.current.size) {
                 const activeId = live.current?.conversation.activeLeafMessageId;
@@ -576,7 +572,6 @@ export function useConversationView({
         startSide,
         back,
         accept,
-        continueComparison,
         discard,
         reviewing,
         segmented: reading.segmented,

@@ -164,6 +164,35 @@ test("AI Route: HTTP POST /api/ai/providers creates provider & /models endpoint 
     );
 });
 
+test("AI Route: response header allows explicit stop before chat meta and dispatch", async () => {
+    let calls = 0;
+    await withRouteApp(TEST_USER, createOpenAIMockFetch({
+        models: ["early-stop"],
+        onChat() { calls++; return new Response(null, { status: 500 }); },
+    }), async ({ app, service }) => {
+        await createTestProvider(service, TEST_USER.id);
+        const gate = Promise.withResolvers<void>();
+        const execute = service.chat.execute.bind(service.chat);
+        const spy = vi.spyOn(service.chat, "execute").mockImplementation(async (ctx) => {
+            await gate.promise;
+            return execute(ctx);
+        });
+        try {
+            const response = await reqJson(app, "POST", "/api/ai/chat/stream", { message: "立即停止" });
+            const id = response.headers.get("X-Ai-Task-Id");
+            expect(id).toBeTruthy();
+            expect((await app.request(`/api/ai/tasks/${id}/cancel`, { method: "POST" })).status).toBe(200);
+            gate.resolve();
+            expect(await response.text()).not.toContain("event: meta");
+            expect(await service.tasks.wait(TEST_USER.id, id!)).toMatchObject({ status: "cancelled", attempts: [] });
+            expect(calls).toBe(0);
+        } finally {
+            gate.resolve();
+            spy.mockRestore();
+        }
+    });
+});
+
 test("AI Route: HTTP POST /api/ai/chat/stream returns SSE stream without leaking browser key", async () => {
     await withRouteApp(
         TEST_USER,
@@ -198,10 +227,12 @@ test("AI Route: HTTP POST /api/ai/chat/stream returns SSE stream without leaking
                 ["meta", "token", "token", "done"],
             );
             const meta = events[0].data as {
+                taskId: string;
                 conversationId: string;
                 messageId: string;
                 modelId: string;
             };
+            expect(chatRes.headers.get("X-Ai-Task-Id")).toBe(meta.taskId);
             assertEquals(
                 [
                     typeof meta.conversationId,
@@ -349,7 +380,7 @@ test("AI Route: HTTP POST /api/ai/chat/stream emits meta, token, and error event
     });
 });
 
-test("AI Route: real HTTP client disconnect stops /api/ai/chat/stream provider generation", async () => {
+test("AI Route: real HTTP inline client disconnect stops /api/ai/chat/stream provider generation", async () => {
     let providerSignal: AbortSignal | undefined;
     let providerAborted = false;
     let providerStreamStopped = false;
@@ -430,6 +461,7 @@ test("AI Route: real HTTP client disconnect stops /api/ai/chat/stream provider g
                     headers: { "Content-Type": "application/json", ...headers },
                     body: JSON.stringify({
                         requestKey: "tcp-disconnect",
+                        entry: "inline",
                         providerId: provider.id,
                         modelId: "tcp-disconnect-model",
                         message: "Disconnect after the first token",

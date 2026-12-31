@@ -1,7 +1,7 @@
-import type { ImageResultPart } from "@shared/ai/image-studio.ts";
+import type { ImageResultPart, ImageSpecItem } from "@shared/ai/image-studio.ts";
 export function imageUrl(
     id: string,
-    view: "thumb" | "original" | "icon" | "download" = "thumb",
+    view: "thumb" | "grid" | "original" | "icon" | "download" = "thumb",
 ) {
     return "/api/ai/images/" + encodeURIComponent(id) + "/file?view=" + view;
 }
@@ -25,6 +25,7 @@ export interface ImageDraft {
     sourceLabel?: string;
     modelPk?: string;
     size?: string;
+    items?: ImageSpecItem[];
 }
 export function reusable(part: ImageResultPart): ImageDraft {
     return {
@@ -40,5 +41,4 @@ export interface ImageActions {
     conversationId: string | null;
     compose: (draft: ImageDraft) => void;
     open: (conversationId: string, messageId: string) => void;
-    save: (part: ImageResultPart) => void;
 }

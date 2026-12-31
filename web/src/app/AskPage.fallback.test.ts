@@ -98,6 +98,10 @@ for (const unloaded of [false, true]) {
         );
         assertEquals(anchors, unloaded ? ["image"] : []);
         assertEquals(resolveConversationModelFallback({ models: MODELS, activeMessage }).modelId, "m-1");
+        for (const type of ["image-pending", "image-failed"] as const) {
+            const staged = { ...image, parts: [{ type, taskId: "task", position: 1, prompt: "画", size: "auto" }] };
+            assertEquals(await latestChatReply([chat, staged], staged.id, async () => []), chat);
+        }
         const deleted = { ...image, parts: [{ type: "image-deleted" as const }] };
         assertEquals(await latestChatReply([chat, deleted], deleted.id, async () => []), chat);
         const text = { ...image, content: "图片已删除", parts: [] };

@@ -39,6 +39,7 @@ const prefixes = (text: string) =>
 
 async function ask(page: Page, text: string) {
     await composer(page).fill(text);
+    await aiWindow(page).locator('[data-ask-action="send"]:not([disabled], [data-empty], [aria-disabled="true"])').waitFor();
     await composer(page).press("Enter");
 }
 
@@ -237,47 +238,28 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
     );
 
     await runE2eStep(
-        "closing a generating conversation asks first and keeps what was written",
+        "closing a history conversation detaches without cancelling the provider",
         async () => {
             await withAiPage({}, async (page) => {
-                fake.hold();
+                const release = fake.hold();
                 try {
-                    const id = await askAndWait(
-                        page,
-                        "会被中断的问题",
-                        FIRST_WORDS,
-                    );
+                    const id = await askAndWait(page, "关闭后继续的问题", FIRST_WORDS);
                     const aborts = fake.abortCount();
-
                     await closeAiBtn(page).click();
-                    await dismissDialog(
-                        page,
-                        "取消",
-                        "已生成内容会保留",
-                    );
-                    assertEquals(page.url(), `${origin}/ask/${id}`);
-                    assert(await aiWindow(page).isVisible());
-                    assertEquals(fake.abortCount(), aborts);
-
-                    await closeAiBtn(page).click();
-                    // e2e-copy-ok: legacy UI control pending dedicated hook
-                    await dialog(page).getByRole("button", { name: "关闭" })
-                        .click();
                     await page.waitForURL(origin + "/");
                     await aiWindow(page).waitFor({ state: "hidden" });
-                    await fake.abortedSince(aborts);
-                    await page.waitForFunction(async (url) => {
+                    assertEquals(await dialog(page).count(), 0);
+                    release();
+                    await page.waitForFunction(async ({ url, expected }) => {
                         const response = await fetch(url);
                         if (!response.ok) return false;
                         const { data } = await response.json();
-                        const reply = data.messages.findLast((
-                            message: { role: string },
-                        ) => message.role === "assistant");
-                        return reply?.status === "interrupted" &&
-                            reply.content.includes("你好，");
-                    }, `${origin}/api/ai/conversations/${id}`);
+                        const answer = data.messages.findLast((message: { role: string }) => message.role === "assistant");
+                        return answer?.status === "complete" && answer.content.includes(expected);
+                    }, { url: origin + "/api/ai/conversations/" + id, expected: LAST_WORDS });
+                    assertEquals(fake.abortCount(), aborts);
                 } finally {
-                    fake.release();
+                    release();
                 }
             });
         },
@@ -385,51 +367,62 @@ test("AI 窗口：后台保活、关闭 / 切换保护、临时会话与后台�
     );
 
     await runE2eStep(
-        "replacing a generating conversation asks, for the sidebar and for history moves",
+        "sidebar navigation restores the same live answer; only explicit stop cancels it",
         async () => {
             await withAiPage({ viaDock: true }, async (page) => {
-                fake.release();
+                const first = await askAndWait(page, "第一轮问题");
+                const release = fake.hold();
                 try {
-                    await askAndWait(page, "第一轮问题");
-                    fake.hold();
-                    await page.locator('[data-ask-action="new"]:visible')
-                        .click();
+                    await page.locator('[data-ask-action="new"]:visible').click();
                     await page.waitForURL(origin + "/ask");
-                    await page.waitForFunction(() =>
-                        !document.querySelector(
-                            '[data-window-id="ai"] .ask-assistant-body',
-                        )
-                    );
-                    await askAndWait(page, "正在生成的问题", FIRST_WORDS);
-                    const streaming = page.url();
+                    await aiWindow(page).locator(".ask-empty-composer-wrap .ask-composer__textarea").waitFor();
+                    const id = await askAndWait(page, "正在生成的问题", FIRST_WORDS);
+                    const answers = aiWindow(page).locator(".ask-assistant-msg-container");
+                    const answerId = await answers.filter({ hasText: FIRST_WORDS }).getAttribute("data-message-id");
+                    assert(answerId);
                     const aborts = fake.abortCount();
-
-                    // e2e-copy-ok: dynamic fixture entity text
-                    await aiWindow(page).locator(".ask-sidebar").getByRole(
-                        "button",
-                        { name: "第一轮问题", exact: true },
-                    ).click();
-                    await dismissDialog(page, "取消", "切换对话？");
-                    assertEquals(page.url(), streaming);
+                    const row = (value: string) => aiWindow(page).locator('[data-ask-conversation="' + value + '"]');
+                    await row(first).click();
+                    await page.waitForURL(origin + "/ask/" + first);
+                    await answers.filter({ hasText: LAST_WORDS }).waitFor();
+                    assertEquals(await dialog(page).count(), 0);
+                    await aiWindow(page).locator('.ask-sidebar__item[data-streaming="true"]').filter({ has: page.locator('[data-ask-conversation="' + id + '"]') }).waitFor();
+                    await row(id).click();
+                    await page.waitForURL(origin + "/ask/" + id);
+                    await aiWindow(page).locator('[data-message-id="' + answerId + '"]').filter({ hasText: FIRST_WORDS }).waitFor();
+                    assertEquals(await answers.count(), 1);
                     assertEquals(fake.abortCount(), aborts);
-
-                    // Back to the earlier conversation is also a replacement.
-                    await page.goBack();
-                    await dismissDialog(page, "取消");
-                    assertEquals(page.url(), streaming);
-                    assertEquals(fake.abortCount(), aborts);
-
-                    await page.goBack();
-                    await dialog(page).waitFor();
-                    // e2e-copy-ok: legacy UI control pending dedicated hook
-                    await dialog(page).getByRole("button", { name: "切换" })
-                        .click();
-                    await page.waitForURL((url) =>
-                        url.toString() !== streaming
-                    );
-                    await fake.abortedSince(aborts);
+                    const previousRead = (url: URL) => url.pathname === "/api/ai/conversations/" + first && url.searchParams.has("window");
+                    const gate = Promise.withResolvers<void>();
+                    await page.route(previousRead, async (route) => {
+                        await gate.promise;
+                        await route.continue();
+                    }, { times: 1 });
+                    const stop = aiWindow(page).locator('[data-ask-action="stop"]');
+                    const previous = page.waitForRequest((request) => previousRead(new URL(request.url())));
+                    try {
+                        await page.goBack();
+                        await page.waitForURL(origin + "/ask/" + first);
+                        await previous;
+                        await aiWindow(page).locator('[data-ask-state="opening"]').waitFor();
+                        assertEquals(await dialog(page).count(), 0);
+                        await page.goForward();
+                        await page.waitForURL(origin + "/ask/" + id);
+                        await stop.waitFor();
+                    } finally {
+                        gate.resolve();
+                    }
+                    const response = await (await previous).response();
+                    assert(response?.ok());
+                    await response.finished();
+                    await settlePresentation(page);
+                    assertEquals(conversationId(page), id);
+                    const beforeStop = fake.abortCount();
+                    assertEquals(beforeStop, aborts);
+                    await stop.click();
+                    await fake.abortedSince(beforeStop);
                 } finally {
-                    fake.release();
+                    release();
                 }
             });
         },

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useAiAccess } from "./ai-access.tsx";
 import { memoryTopicKey, type AiMemory, type MemoryScope } from "@shared/ai/spaces.ts";
 import { useSourceEpoch } from "./SourcePicker.tsx";
@@ -92,10 +92,15 @@ function ScopedMemoryPanel({
     const [topic, setTopic] = useState("");
     const [content, setContent] = useState(initialContent);
     const [expires, setExpires] = useState("");
+    const [expiresOpen, setExpiresOpen] = useState(false);
     const [editing, setEditing] = useState<{
         id: string;
         revision: number;
     } | null>(null);
+    const editingId = editing?.id;
+    useEffect(() => {
+        setExpiresOpen(!!editingId && !!expires);
+    }, [editingId]);
     const [reviewed, setReviewed] = useState<{
         key: string;
         hidden?: Pick<AiMemory, "id" | "revision">;
@@ -116,6 +121,11 @@ function ScopedMemoryPanel({
         String(sourceEpoch),
     );
     const { data, refresh } = list;
+    const currentKey = useRef<string | null>(null);
+    useLayoutEffect(() => {
+        currentKey.current = canWrite ? list.key : null;
+        return () => { currentKey.current = null; };
+    }, [list.key, canWrite]);
     const liveEdit = editing && data?.find((item) => item.id === editing.id);
     const editConflict = !!liveEdit && liveEdit.revision !== editing?.revision;
     const preview = !!data && list.key === reviewed?.key;
@@ -160,21 +170,23 @@ function ScopedMemoryPanel({
         conversationId: scope === "conversation" ? conversationId : null,
     };
     async function review() {
-        if (busy || !data || editConflict) return;
+        if (busy || !data || editConflict || preview || !normalized || !content.trim()) return;
         const key = list.key;
-        const hidden = data.filter((item) =>
-            item.scope === scope && item.status === "unavailable" && item.enabled,
-        );
-        if (editing || visibleConflict || !hidden.length) {
+        if (editing || visibleConflict) {
             setReviewed({ key });
             return;
         }
+        const hidden = data.filter((item) =>
+            item.scope === scope && item.status === "unavailable" && item.enabled,
+        );
+        if (!hidden.length) return save();
         setBusy(true);
         setError("");
         try {
             const result = await api<{
                 conflict: Pick<AiMemory, "id" | "revision"> | null;
             }>(root, json("POST", { ...target, preview: true }));
+            if (currentKey.current !== key) return;
             const match = result.conflict;
             if (match && !hidden.some((item) =>
                 item.id === match.id && item.revision === match.revision,
@@ -183,12 +195,17 @@ function ScopedMemoryPanel({
                 refresh();
                 return;
             }
-            setReviewed({ key, hidden: match ?? undefined });
+            if (match) {
+                setReviewed({ key, hidden: match });
+                return;
+            }
         } catch (e) {
             setError(e instanceof Error ? e.message : "核对失败，请重试");
+            return;
         } finally {
             setBusy(false);
         }
+        return save();
     }
     function reset() {
         setScope(defaultScope);
@@ -335,9 +352,14 @@ function ScopedMemoryPanel({
                             }}
                         />
                     </label>
-                    <label>
-                        有效期（可选）
+                    <details
+                        key={editing?.id}
+                        open={expiresOpen}
+                        onToggle={(event) => setExpiresOpen(event.currentTarget.open)}
+                    >
+                        <summary>有效期（可选）{expires && date(new Date(expires).getTime())}</summary>
                         <Input
+                            aria-label="有效期"
                             disabled={busy}
                             type="datetime-local"
                             value={expires}
@@ -346,7 +368,7 @@ function ScopedMemoryPanel({
                                 setReviewed(undefined);
                             }}
                         />
-                    </label>
+                    </details>
                     {preview && data && (
                         <div className="ask-space-stack">
                             <strong>

@@ -318,8 +318,8 @@ test("explicit scope retains the selected duplicate, its exact range and additio
                 const data =
                     url === "/api/ai/spaces"
                         ? [
-                              { id: "s1", name: "项目" },
-                              { id: "s2", name: "项目" },
+                              { id: "s1", name: "项目", conversationCount: 3 },
+                              { id: "s2", name: "项目", conversationCount: 8 },
                           ]
                         : url.startsWith("/api/documents?")
                           ? { items: docs }
@@ -353,9 +353,14 @@ test("explicit scope retains the selected duplicate, its exact range and additio
                         );
                     button.click();
                 });
-            await click("s2");
+            expect(document.body.textContent).not.toMatch(/s1|s2/);
+            expect(document.body.textContent).toContain("项目 · 空间 1 · 3 个对话");
+            await click("项目 · 空间 2 · 8 个对话");
+            expect(document.body.textContent).toContain("空间：项目 · 空间 2 · 8 个对话");
+            expect(document.body.textContent).not.toContain("s2");
             await click("@文档");
-            await click("d2");
+            expect(document.body.textContent).not.toMatch(/d1|d2/);
+            await click("需求 · 文档 2");
             const area = mustQuery<HTMLTextAreaElement>("textarea[readonly]");
             await actFlush(() => {
                 area.focus();
@@ -364,7 +369,7 @@ test("explicit scope retains the selected duplicate, its exact range and additio
                 area.dispatchEvent(new Event("keyup", { bubbles: true }));
             });
             await click("引用选区");
-            await click("d1");
+            await click("需求 · 文档 1");
             await click("引用文档");
             await click("带入对话");
             expect(result).toMatchObject({
@@ -392,10 +397,10 @@ test("自定义片段里的内容与画面描述可分别填写，预览与带�
         const { default: WorkbenchDialog } = await import("../ask/WorkbenchActions.tsx");
         const snippet = {
             id: "s1", displayTitle: "文图组合", version: 1, kind: "snippet",
-            body: "题目：{{内容}}；插图：{{画面描述}}；落款：{{内容}}",
+            body: "@空间(trip-space)\n题目：{{内容}}；插图：{{画面描述}}；落款：{{内容}}",
         };
         const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (path) => {
-            const data = path === "/api/ai/spaces" ? [] : path === "/api/documents/s1"
+            const data = path === "/api/ai/spaces" ? [{ id: "trip-space", name: "旅行" }] : path === "/api/documents/s1"
                 ? snippet : { items: [snippet] };
             return Response.json({ status: true, data });
         });
@@ -414,6 +419,8 @@ test("自定义片段里的内容与画面描述可分别填写，预览与带�
             });
             await click("/ 片段");
             await click("文图组合");
+            expect(document.body.textContent).toContain("绑定空间：旅行");
+            expect(document.body.textContent).not.toContain("trip-space");
             await click("使用片段");
             const area = mustQuery<HTMLTextAreaElement>("label textarea");
             expect(area.closest("label")?.textContent).toContain("画面描述");
@@ -425,6 +432,6 @@ test("自定义片段里的内容与画面描述可分别填写，预览与带�
             expect(mustQuery('[aria-label="填入预览"]').textContent).toBe(expected);
             await click("填入草稿");
             await click("带入对话");
-            expect(apply).toHaveBeenCalledWith(expect.objectContaining({ draft: expected, image: false }));
+            expect(apply).toHaveBeenCalledWith(expect.objectContaining({ draft: expected, image: false, spaceId: "trip-space" }));
         } finally { fetcher.mockRestore(); }
     }));

@@ -40,9 +40,12 @@ import "../features/ask/ask-workspace.css";
 import { AskNoModelsWorkspace } from "../features/ask/AskNoModelsWorkspace.tsx";
 import { useAiAccess } from "../features/ask/ai-access.tsx";
 import { useAskSession } from "../features/ask/useAskSession.ts";
+import { isDiscardedImageTask } from "../features/ask/useChatTasks.ts";
 import { useConversationInteraction } from "../features/ask/useConversationInteraction.ts";
 import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog.tsx";
-import { TaskTray } from "../features/ask/TaskTray.tsx";
+import { GenerationStatus, RestrictedGenerations } from "../features/ask/GenerationStatus.tsx";
+import { ImageInteractionProvider } from "../features/ask/ImageStudio.tsx";
+import { StopResearch } from "../features/ask/ResearchPanel.tsx";
 import { type ConversationEdit, conversationEdit, useConversationHistory } from "../features/ask/useConversationHistory.ts";
 import { useCommittedRef } from "../lib/use-committed-ref.ts";
 import {
@@ -236,6 +239,7 @@ function AskWorkspaceContent({
     const defaultsAppliedRef = useRef(false);
     const userEditedConfigRef = useRef(false);
     const handedOverRef = useRef(Boolean(conversation));
+    const routeIdRef = useCommittedRef(routeId);
     const openedRouteRef = useRef<string | null>(null);
     useLayoutEffect(() => {
         if (!handedOver) return;
@@ -314,10 +318,7 @@ function AskWorkspaceContent({
     );
     const { tools: toolsConfig } = choice;
     const fixed = choice.value.modelPk;
-    const historical = fixed == null && branchModel &&
-        branchModel.id === conversation?.conversation.id &&
-        branchModel.leaf === conversation?.conversation.activeLeafMessageId
-        ? branchModel.resolution : undefined;
+    const [stopResearchId, setStopResearchId] = useState<string>();
     const imageModels = !models.length && can("images", "send") ? capabilities?.models : undefined;
     const availableImageEntry = imageModels?.some((model) => effectiveCapability(model, "imageGeneration"))
         ? "generate" : imageModels?.some((model) => effectiveCapability(model, "imageEditing")) ? "edit" : undefined;
@@ -340,6 +341,7 @@ function AskWorkspaceContent({
     const {
         isStreaming,
 
+        taskId: localTaskId,
         stop: stopStream,
         reset: resetStream,
         sendChatRequest,
@@ -356,6 +358,7 @@ function AskWorkspaceContent({
         toolsConfig: effectiveToolsConfig,
         generationConfig,
         generationEpochRef,
+        canDetach: can("chat", "send"),
         onTemporaryLease: (id, lease, active) => {
             if (active) void leaseOwner.acquire(id, lease);
             else leaseOwner.discard(id, lease);
@@ -379,6 +382,7 @@ function AskWorkspaceContent({
         loadHistory,
         leaseOwner,
         streaming: isStreaming || handedOverStreaming,
+        localTaskId,
         epoch: generationEpochRef,
         inputRef,
         attachments: attachmentsRef,
@@ -404,9 +408,14 @@ function AskWorkspaceContent({
         manageModels: can("models", "read") ? () => setManagingModels(true) : undefined,
         generation: generationConfig,
         models,
-        model: selectedModel,
-        modelPinned: fixed != null || (!!conversation && (historical?.modelPinned ?? true)),
-        lockedProviderId: historical?.lockedProviderId,
+        recipient(leaf) {
+            if (fixed != null || !conversation)
+                return { model: selectedModel, modelPinned: fixed != null };
+            if (branchModel?.id !== conversation.conversation.id || branchModel.leaf !== leaf)
+                return;
+            const { modelPinned, lockedProviderId } = branchModel.resolution;
+            return { model: selectedModel, modelPinned, lockedProviderId };
+        },
         runtime,
         clearReasoning: () => setGenerationConfig(({ reasoningEffort: _reasoningEffort, ...rest }) => rest),
         onDefault: (id) => {
@@ -419,6 +428,11 @@ function AskWorkspaceContent({
         },
     });
     const { draft } = session.editor;
+    const researchTask = session.liveTask?.kind === "research" ? session.liveTask.taskId : undefined;
+    if (stopResearchId && stopResearchId !== researchTask) setStopResearchId(undefined);
+    function cancelTask(taskId: string) {
+        void session.tasks.cancel(taskId).catch((error) => setError(errorMessage(error)));
+    }
     // Catalog updates must not switch the surface that owns an unsent draft or file.
     const noTextEditor = session.imageSurface
         ? session.imageSurface !== "inline"
@@ -443,13 +457,17 @@ function AskWorkspaceContent({
         const current = convRef.current;
         const live = sessionRef.current;
         return {
-            streaming: streamingRef.current,
+            streaming: streamingRef.current || live.streaming,
+            backgroundWork: live.tasks.hasActiveWork,
+            cancelOnLeave: !live.can("chat", "send") || !!handedOverStopRef.current,
             temporary:
                 !live.historyEnabled &&
                 !!(
-                    current ||
+                    (current && !live.tasks.tasks.some((task) =>
+                        task.taskId === current.conversation.id && isDiscardedImageTask(task))) ||
                     inputRef.current.trim() ||
-                    live.editor.draft.current
+                    live.editor.draft.current ||
+                    streamingRef.current
                 ),
             attachments: attachmentsRef.current > 0,
             imageDraft: live.imageDraft.current,
@@ -518,7 +536,8 @@ function AskWorkspaceContent({
             const row = conv.conversation;
             if (!row.historyEnabled)
                 sessionRef.current.editor.draft.forget(row.id);
-            else if (!row.closedAt && sessionRef.current.can("chat", "write"))
+            else if (!row.closedAt && sessionRef.current.can("chat", "write") &&
+                !streamingRef.current && !sessionRef.current.activeConversationIds.has(row.id))
                 void api(conversationPath(row.id), {
                     ...json("PATCH", { closed: true }),
                     keepalive: true,
@@ -531,7 +550,7 @@ function AskWorkspaceContent({
     useEffect(() => {
         const handlePageHide = () => {
             generationEpochRef.current += 1;
-            stopStream();
+            resetStream();
             purgeTemporaryIfNeeded(convRef.current);
         };
         const handlePageShow = (event: PageTransitionEvent) => {
@@ -550,7 +569,7 @@ function AskWorkspaceContent({
             globalThis.removeEventListener("pageshow", handlePageShow);
             globalThis.removeEventListener("pagehide", handlePageHide);
             generationEpochRef.current += 1;
-            stopStream();
+            resetStream();
             purgeTemporaryIfNeeded(convRef.current);
         };
     }, []);
@@ -777,7 +796,7 @@ function AskWorkspaceContent({
 
     // The displayed window may be anchored far from the sending branch.
     // Resolve only on a branch change, never on each streamed text update.
-    const activeLeaf = conversation?.conversation.activeLeafMessageId;
+    const readingLeaf = fixed == null ? session.view.leaf : null;
     const receiving = isStreaming || handedOverStreaming;
     useLayoutEffect(() => {
         if (!loaded || receiving || (routeId && routeId !== shownConversationId)) return;
@@ -795,35 +814,36 @@ function AskWorkspaceContent({
         setSelectedModelId(null);
         void latestChatReply(
             conversation.messages,
-            activeLeaf,
+            readingLeaf,
             async (anchor) => (await readConversation(shownConversationId, anchor)).messages,
         ).then((activeMessage) => {
             if (!current) return;
             const resolution = resolveConversationModelFallback({ models, activeMessage });
-            setBranchModel({ id: shownConversationId, leaf: activeLeaf, resolution });
+            setBranchModel({ id: shownConversationId, leaf: readingLeaf, resolution });
             if (resolution.modelId) handleSelectModel(resolution.modelId, { automatic: true });
             setModelNotice(resolution.fallbackNotice);
         }, (error) => {
             if (current) setError(errorMessage(error));
         });
         return () => { current = false; };
-    }, [loaded, shownConversationId, activeLeaf, receiving, routeId, fixed, models]);
+    }, [loaded, shownConversationId, readingLeaf, receiving, routeId, fixed, models]);
 
     // Open existing conversation
     async function openConversation(id: string) {
         generationEpochRef.current += 1;
         const epoch = generationEpochRef.current;
+        // Back → forward can show the current conversation without starting another read.
+        const stillOpening = () => epoch === generationEpochRef.current && id === routeIdRef.current;
         resetStream();
         if (conversation?.conversation.id !== id) {
             purgeTemporaryIfNeeded(conversation);
         }
         resetView();
 
-
         try {
             const live = aiHandoff?.getLive(id);
             const data = live?.conversation ?? await readConversation(id, session.routeMessage);
-            if (epoch !== generationEpochRef.current) return;
+            if (!stillOpening()) return;
             if (live) {
                 setHandedOverStreaming(live.isStreaming);
                 handedOverStopRef.current = live.stop ?? null;
@@ -843,7 +863,7 @@ function AskWorkspaceContent({
             if (!keepDrawerOpenOnSelectRef.current) setDrawerOpen(false);
             setError(null);
         } catch (e) {
-            if (epoch !== generationEpochRef.current) return;
+            if (!stillOpening()) return;
             setConversation(null);
             setError(errorMessage(e));
         }
@@ -981,7 +1001,6 @@ function AskWorkspaceContent({
             })),
         [models, providers, session.incompatibility],
     );
-    const routeIdRef = useCommittedRef(routeId);
     const startNewConversationRef = useCommittedRef(() => requestDraftSwitch(startNewConversation));
     const renameConversationRef = useCommittedRef(renameConversation);
     const deleteConversationRef = useCommittedRef(deleteConversation);
@@ -1135,6 +1154,7 @@ function AskWorkspaceContent({
                     </Tooltip>,
                     windowLeading,
                 )}
+            <RestrictedGenerations state={session.tasks} />
             <div
                 ref={workspaceRef}
                 className="ask-workspace-layout"
@@ -1143,30 +1163,22 @@ function AskWorkspaceContent({
                 <ConversationSidebar
                     onLocateMessage={session.open}
                     onHistoryChange={session.refreshHistory}
+                    onOpenGallery={can("images", "read") ? () => {
+                        session.setHome(null);
+                        setDrawerOpen(false);
+                        session.openImage("gallery");
+                    } : undefined}
                     spacesSlot={
-                        <>
-                        <div className="ask-library">
-                            <TaskTray state={session.tasks} onOpen={session.open}
-                                owner={accountId} conversation={session.conversation} viewedLeaf={session.view.leaf}
-                                spaceId={session.spaceId} historyEnabled={session.historyEnabled}
-                                imageResults={session.view.side || session.home ? undefined : session.messages} />
-                            {!!models.length && can("images", "read") && (
-                                <Button variant="ghost" data-ask-action="image-gallery" onClick={() => {
-                                    session.setHome(null);
-                                    setDrawerOpen(false);
-                                    session.openImage("gallery");
-                                }}>图库</Button>
-                            )}
-                        </div>
                         <SpaceNavigator
                             state={session.spaces}
+                            activeId={session.conversation?.id ?? null}
+                            streamingConversationIds={session.activeConversationIds}
                             onOpenSpace={(id) => {
                                 session.setHome(id);
                                 setDrawerOpen(false);
                             }}
                             onOpenConversation={session.open}
                         />
-                        </>
                     }
                     onMoveConversation={
                         session.can("spaces", "write")
@@ -1180,11 +1192,7 @@ function AskWorkspaceContent({
                     history={history}
                     historyLoaded={baseLoaded}
                     activeId={conversation?.conversation.id ?? null}
-                    streamingConversationId={
-                        isStreaming || handedOverStreaming
-                            ? (conversation?.conversation.id ?? null)
-                            : null
-                    }
+                    streamingConversationIds={session.activeConversationIds}
                     drawerOpen={drawerOpen}
                     onDrawerOpenChange={setDrawerOpen}
                     narrow={host.narrow}
@@ -1209,6 +1217,7 @@ function AskWorkspaceContent({
                             session.create({
                                 spaceId: space.id,
                                 draft: prompt,
+                                autoSend: !!prompt?.trim(),
                                 notes: [],
                             })
                         }
@@ -1231,6 +1240,7 @@ function AskWorkspaceContent({
                         onMoved={session.moved}
                     />
                 )}
+                <ImageInteractionProvider>
                 <AnswerActions session={session}>
                     {modelsLoaded && noTextEditor && !conversation && !routeId ? (
                         <AskNoModelsWorkspace
@@ -1263,11 +1273,15 @@ function AskWorkspaceContent({
                                 conversation?.conversation.id ?? null
                             }
                             allMessages={conversation?.messages ?? []}
-                            isStreaming={isStreaming || handedOverStreaming}
+                            isStreaming={isStreaming || handedOverStreaming || !!session.liveTask}
                             draftCommand={draftCommand}
                             draftKey={draftKey}
                             view={session.view}
-                            navigation={<SessionNavigation session={session} />}
+                            navigation={<>
+                                <GenerationStatus key={accountId} owner={accountId} conversationId={session.conversation?.id ?? null}
+                                    state={session.tasks} onRecover={session.recoverQuestion} />
+                                <SessionNavigation session={session} />
+                            </>}
                             mentions={session.editor.mentions}
                             onMentionsChange={session.editor.changeMentions}
                             imageOnlyActions={modelsLoaded && imageEntry && noTextEditor ? (
@@ -1312,8 +1326,10 @@ function AskWorkspaceContent({
                             capabilities={capabilities}
                             onSend={session.delivery.send}
                             onStop={() => {
-                                stopStream();
-                                handedOverStopRef.current?.();
+                                if (isStreaming) stopStream();
+                                else if (handedOverStreaming) handedOverStopRef.current?.();
+                                else if (researchTask) setStopResearchId(researchTask);
+                                else if (session.liveTask) cancelTask(session.liveTask.taskId);
                             }}
                             onRegenerate={async (msgId) => {
                                 const targetMsg = conversation?.messages.find(
@@ -1375,6 +1391,7 @@ function AskWorkspaceContent({
                         />
                     )}
                 </AnswerActions>
+                </ImageInteractionProvider>
             </div>
 
             <Dialog open={managingModels} onOpenChange={(open) => {
@@ -1395,6 +1412,13 @@ function AskWorkspaceContent({
                     </Suspense>}
                 </DialogContent>
             </Dialog>
+            <StopResearch
+                stop={!!stopResearchId && stopResearchId === researchTask}
+                setStop={(open) => setStopResearchId(open ? researchTask : undefined)}
+                onConfirm={() => {
+                    if (stopResearchId && stopResearchId === researchTask) cancelTask(stopResearchId);
+                }}
+            />
             <AlertDialog open={keepingTemporary} onOpenChange={setKeepingTemporary}>
                 <AlertDialogContent>
                     <AlertDialogHeader>

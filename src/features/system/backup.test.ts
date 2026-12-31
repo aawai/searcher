@@ -1180,6 +1180,43 @@ test("backup 2.0.0: pre-custody disk originals retain their IDs and verified hol
     }, { fileDb: true });
 });
 
+test("backup freezes image slots and removes only the copy's empty image conversations", async () => {
+    await withBackupEnv("searcher_backup_image_", async (env) => {
+        const owner = await env.addUser("drawer");
+        await env.store.nativeTransaction(db => {
+            for (const id of ["empty", "partial", "pending"]) {
+                db.prepare("INSERT INTO ai_conversations(id,user_id,title,created_at,updated_at) VALUES(?,?,'image',1,1)")
+                    .run(id, owner);
+                const payload = { conversationId: null, expectedRevision: 0, expectedBranchRevision: 0,
+                    expectedActiveLeafMessageId: null, modelPk: "m", sourceId: null, edit: false };
+                db.prepare(`INSERT INTO ai_tasks(id,user_id,key_hash,kind,payload_json,provider_id,model_id,conversation_id,
+                    budget_json,confirmed,status,created_at,updated_at) VALUES(?,?,?,'image-generation',?,'p','m',?,'{}',1,?,1,1)`)
+                    .run(id, owner, digest(id), JSON.stringify(payload), id, id === "empty" ? "queued" : "running");
+                if (id === "empty") continue;
+                const parts = [{ type: "image-pending", position: id === "partial" ? 2 : 1, taskId: id, prompt: "PC", size: "16:9" }];
+                db.prepare(`INSERT INTO ai_messages(id,conversation_id,task_id,role,content,status,parts_json,created_at)
+                    VALUES(?,?,?,'assistant','','streaming',?,2)`)
+                    .run(id, id, id, JSON.stringify(id === "partial" ? [{ type: "image-deleted", position: 1 }, ...parts] : parts));
+                db.prepare(`INSERT INTO ai_task_attempts(id,task_id,user_id,ordinal,provider_id,model_id,status,currency,images,prepared_at,dispatched_at)
+                    VALUES(?,?,?,1,'p','m','dispatching','USD',1,1,1)`).run(id, id, owner);
+            }
+        });
+        const files = await env.backupFiles();
+        const snapshot = new DatabaseSync(":memory:");
+        try {
+            snapshot.deserialize(files["database.sqlite"]);
+            assertEquals(snapshot.prepare("SELECT id FROM ai_conversations WHERE id='empty'").get(), undefined);
+            assertEquals(snapshot.prepare(`SELECT m.status,c.active_leaf_message_id,m.parts_json->>'$[#-1].type',m.parts_json->>'$[#-1].uncertain'
+                FROM ai_messages m JOIN ai_conversations c ON m.conversation_id=c.id ORDER BY m.id`).all().map(r => Object.values(r)),
+                [["complete", "partial", "image-failed", 1], ["interrupted", null, "image-failed", 1]]);
+        } finally { snapshot.close(); }
+        await env.store.nativeTransaction(db => {
+            assertEquals(db.prepare("SELECT count(*) n FROM ai_messages WHERE status='streaming'").get()?.n, 2);
+            assertEquals(db.prepare("SELECT count(*) n FROM ai_conversations").get()?.n, 3);
+        });
+    });
+});
+
 test("backup and legacy restore freeze paid work before the queue reopens", async () => {
     await withBackupEnv("searcher_backup_queue_", async (env) => {
         const owner = await env.addUser("queueowner");

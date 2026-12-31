@@ -1,11 +1,8 @@
-import { useEffect, useLayoutEffect, useMemo } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useAuiState } from "@assistant-ui/react";
-import { ChevronDown, Slash, X } from "lucide-react";
+import { ScanText, Slash, X } from "lucide-react";
 import type { SourceVersion } from "@shared/ai/sources.ts";
 import { Button } from "../../components/ui/button.tsx";
-import {
-    Popover, PopoverClose, PopoverContent, PopoverTrigger,
-} from "../../components/ui/popover.tsx";
 import {
     Select,
     SelectContent,
@@ -23,7 +20,6 @@ import { ResearchPanel } from "./ResearchPanel.tsx";
 import { ComparisonPanel } from "./ComparisonPanel.tsx";
 import WorkbenchDialog from "./WorkbenchActions.tsx";
 import { SideThreadActions } from "./SelectionActions.tsx";
-import { chatProgress } from "./useChatTasks.ts";
 
 interface Props {
     session: AskSession;
@@ -46,33 +42,12 @@ export function SessionImages({ session: s, entry, onReturn }: Props & { entry?:
             historyEnabled={s.historyEnabled}
             spaceId={s.spaceId}
             onOpen={s.open}
+            onSubmitted={s.imageSubmitted}
         />
     );
 }
 
-export function SendMode({ session: s }: Props) {
-    const d = s.delivery;
-    if (!s.can("chat", "send") || d.inQueue) return null;
-    return (
-        <Popover>
-            <PopoverTrigger render={<Button type="button" variant="ghost" size="icon"
-                disabled={s.streaming || d.busy || s.view.reviewing}
-                className="ask-send-mode" data-ask-action="send-mode" aria-label="发送方式" title="发送方式" />}>
-                <ChevronDown aria-hidden="true" />
-            </PopoverTrigger>
-            <PopoverContent aria-label="发送方式" align="end" className="ask-send-choices">
-                <p>{d.background ? "本轮在后台生成，可在任务中查看或停止。" : "即时生成，关闭对话或切换会停止。"}</p>
-                {!s.historyEnabled && <p>临时对话关闭或到期后，后台内容也会清除。</p>}
-                <PopoverClose render={<Button type="button" variant="outline" data-ask-action="background"
-                    onClick={() => d.setBackground(!d.background)} />}>
-                    {d.background ? "改为即时生成" : "本轮在后台生成"}
-                </PopoverClose>
-            </PopoverContent>
-        </Popover>
-    );
-}
-
-export type SessionTool = "workbench" | "research" | "compare";
+export type SessionTool = "workbench" | "research" | "compare" | "context";
 
 export function SessionToolActions({ session: s, select, text }: Props & {
     select: (panel: SessionTool | null) => void;
@@ -100,7 +75,10 @@ export function SessionToolActions({ session: s, select, text }: Props & {
                     </Button>
                 </>
             )}
-            <DraftNotice draft={s.editor.draft} />
+            <Button type="button" variant="ghost" data-ask-action="context" onClick={() => select("context")}>
+                <ScanText size="1em" /> 高级上下文
+            </Button>
+            <DraftNotice draft={s.editor.draft} mode="action" onClear={() => select(null)} />
         </div>
     );
 }
@@ -113,8 +91,13 @@ export function SessionToolPanel({ session: s, active, close, text }: Props & {
     text: string;
 }) {
     const { conversation, spaceId } = s;
+    const research = active === "research" || !!s.researchId;
+    function closeResearch() {
+        s.setResearchId(undefined);
+        close();
+    }
     const materials = useSpaceResource<SourceVersion[]>(
-        conversation?.historyEnabled && (active === "research" || active === "compare") ? "/api/ai/sources" : null,
+        conversation?.historyEnabled && (research || active === "compare") ? "/api/ai/sources" : null,
         s.spaces.epoch,
         s.owner ?? "",
     );
@@ -133,21 +116,26 @@ export function SessionToolPanel({ session: s, active, close, text }: Props & {
             )}
             {conversation?.historyEnabled && (
                 <>
-                    {active === "research" && (
+                    {research && (
                         <ResearchPanel conversation={conversation} spaceId={spaceId} models={s.models}
-                            sources={sources} sourceError={retry} onClose={close}
-                            onOpen={(id, message) => { close(); s.open(id, message); }} />
+                            initialTaskId={s.researchId} toolPreference={s.space?.toolPreference} onSubmitted={s.tasks.track}
+                            sources={sources} sourceError={retry} onClose={closeResearch}
+                            onOpen={(id, message) => { closeResearch(); s.open(id, message); }} />
                     )}
                     <ComparisonPanel open={active === "compare"} onClose={close}
                         conversation={conversation} messages={s.messages} models={s.models}
-                        sources={sources} sourceError={retry}
-                        onContinue={(row) => { close(); s.view.continueComparison(row); }} />
+                        sources={sources} sourceError={retry} onSubmitted={s.tasks.track}
+                        onContinue={(id) => { close(); void s.view.readLeaf(id); }} />
                 </>
             )}
         </>
     );
 }
-export function SessionContext({ session: s }: Props) {
+export function SessionContext({ session: s, open, onOpenChange, fallbackFocus }: Props & {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    fallbackFocus: RefObject<HTMLElement | null>;
+}) {
     const text = useAuiState((state) => state.composer.text);
     const attachments = useAuiState((state) => state.composer.attachments);
     const inputs = useMemo(
@@ -160,13 +148,15 @@ export function SessionContext({ session: s }: Props) {
     );
     useLayoutEffect(() => s.setVision(vision), [s.setVision, vision]);
     const { editor, delivery: d, view } = s;
+    const request = d.build(text, inputs);
     return (
         <ContextInspector
+            open={open} onOpenChange={onOpenChange} hideWhenEmpty fallbackFocus={fallbackFocus}
             conversation={s.conversation}
             messages={s.messages}
-            request={d.build(text, inputs)}
+            request={request}
             epoch={s.spaces.epoch}
-            onPreview={(preview) => d.preview(preview, text)}
+            onPreview={(preview) => d.preview(preview, request)}
             onChange={editor.update}
             onRefresh={() => void view.refresh()}
             onOpenMessage={s.open}
@@ -178,9 +168,10 @@ export function SessionContext({ session: s }: Props) {
 }
 
 export function AskComposerTools({ session: s, onReturn }: Props & { onReturn: () => void }) {
-    const { editor, delivery: d, tasks, choice } = s;
+    const { editor, choice } = s;
     const draft = editor.draft;
     const showDraft =
+        draft.canUndoClear ||
         draft.failed ||
         draft.invalid ||
         draft.missing ||
@@ -257,62 +248,30 @@ export function AskComposerTools({ session: s, onReturn }: Props & { onReturn: (
                         )}
                 </div>
             )}
-            {showDraft && <DraftNotice draft={draft} />}
-            {d.background && !d.inQueue && (
-                <div className="ask-scope-status">
-                    本轮在后台生成
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => d.setBackground(false)}
-                    >
-                        改为即时
-                    </Button>
-                </div>
-            )}
-            {d.inQueue && !s.streaming && (
-                <div className="ask-scope-status">
-                    <span role="status">
-                        {tasks.running ? "后台生成中" : "等待上一轮完成"}
-                    </span>
-                    {d.canQueue && <span>输入追问后可直接加入队列。</span>}
-                    {tasks.running && (
-                        <Button
-                            size="sm"
-                            variant="ghost"
-                            data-ask-action="cancel-task"
-                            onClick={() =>
-                                void tasks.cancel(tasks.running!.taskId)
-                            }
-                        >
-                            停止生成
-                        </Button>
-                    )}
-                </div>
-            )}
+            {showDraft && <DraftNotice draft={draft} mode="status" />}
         </div>
     );
 }
 export function SessionNavigation({ session: s }: Props) {
-    const { view, conversation, space, messages, tasks } = s;
+    const { view, conversation, space, messages } = s;
     const sides = useMemo(() => {
         const entries = new Map<string, string>();
         for (const item of messages)
             if (item.sideThreadId) entries.set(item.sideThreadId, item.id);
         return [...entries.values()];
     }, [messages]);
-    const progress =
-        tasks.running && !s.streaming ? chatProgress(tasks.running) : null;
+    const [dismissed, dismiss] = useState<typeof view.focus>();
+    const showBottom = view.focus && !view.focus.restore && !view.side && view.leaf &&
+        view.focus.messageId !== view.leaf && view.focus !== dismissed;
     const side = view.side;
     if (
         !side &&
         !sides.length &&
         !space &&
         !view.notice &&
-        !view.reviewing &&
+        !showBottom &&
         !view.loading &&
-        !view.segmented &&
-        !progress?.text
+        !view.segmented
     )
         return null;
     return (
@@ -357,25 +316,12 @@ export function SessionNavigation({ session: s }: Props) {
                     </Button>
                 )
             )}
-            {view.reviewing && (
+            {showBottom && (
                 <>
-                    <span>仅查看此分支</span>
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={!view.leaf}
-                        data-ask-action="continue-here"
-                        onClick={() => void view.accept()}
-                    >
-                        从这里继续
-                    </Button>
-                    <Button
-                        size="sm"
-                        variant="ghost"
-                        data-ask-action="back-to-active"
-                        onClick={view.back}
-                    >
-                        返回续写位置
+                    <Button variant="ghost" size="sm" data-ask-action="return-latest"
+                        onClick={() => view.locate(view.leaf!, "end")}>回到底部</Button>
+                    <Button variant="ghost" size="icon" aria-label="关闭定位提示" onClick={() => dismiss(view.focus)}>
+                        <X size="1em" />
                     </Button>
                 </>
             )}
@@ -434,12 +380,6 @@ export function SessionNavigation({ session: s }: Props) {
                         <X size="1em" />
                     </Button>
                 </>
-            )}
-            {progress?.text && (
-                <details className="ask-progress-text">
-                    <summary>后台回答预览</summary>
-                    <p>{progress.text}</p>
-                </details>
             )}
         </div>
     );

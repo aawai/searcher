@@ -52,6 +52,38 @@ export function registerImageStudioRoutes(
     deps: AppDeps,
     service: AiService,
 ) {
+    // Acquire before reading the original: queued previews should not retain large files.
+    const previews = new Set<() => void>();
+    let available = 2;
+    const cancelled = () => new AiServiceError("图片预览已取消", 499);
+    async function withPreviewSlot<T>(signal: AbortSignal, work: () => Promise<T>) {
+        if (available) available--;
+        else {
+            if (signal.aborted) throw cancelled();
+            const { promise, resolve, reject } = Promise.withResolvers<void>();
+            const abort = () => {
+                if (previews.delete(resolve)) reject(cancelled());
+            };
+            previews.add(resolve);
+            signal.addEventListener("abort", abort, { once: true });
+            try {
+                await promise;
+            } finally {
+                signal.removeEventListener("abort", abort);
+            }
+        }
+        try {
+            // Hand the slot on even if cancellation raced with the wake-up.
+            if (signal.aborted) throw cancelled();
+            return await work();
+        } finally {
+            const next = previews.values().next().value;
+            if (next) {
+                previews.delete(next);
+                next();
+            } else available++;
+        }
+    }
     const { store } = deps;
     const now = deps.now ?? Date.now;
     service.tasks.register(
@@ -81,6 +113,7 @@ export function registerImageStudioRoutes(
         "/api/ai/images",
         validator(
             queryFields({
+                q: opt,
                 from: time,
                 to: time,
                 cursor: opt,
@@ -121,7 +154,14 @@ export function registerImageStudioRoutes(
                 throw new AiServiceError("图片过大", 413);
             const data = await c.req.formData();
             const file = data.get("file");
-            const payload = JSON.parse(String(data.get("payload")));
+            let payload: unknown;
+            try {
+                payload = JSON.parse(String(data.get("payload")));
+            } catch {
+                throw new AiServiceError("参考图参数无效");
+            }
+            if (!payload || typeof payload !== "object" || Array.isArray(payload))
+                throw new AiServiceError("参考图参数无效");
             const p = parseImageRequest({ spaceId: null, ...payload });
             if (
                 !(file instanceof File) ||
@@ -177,7 +217,7 @@ export function registerImageStudioRoutes(
                 conversationId: opt,
                 spaceId: opt,
                 view: v.optional(
-                    v.picklist(["thumb", "icon", "original", "download"]),
+                    v.picklist(["thumb", "grid", "icon", "original", "download"]),
                 ),
             }),
         }),
@@ -200,30 +240,34 @@ export function registerImageStudioRoutes(
                 );
                 if (!source || (q.reference && q.view !== "thumb"))
                     return missing();
-                const file = await readAiAsset(
-                    store,
-                    service.aiBlobs,
-                    userId,
-                    source.assetId,
-                    source.holder,
-                );
-                if (!file) return missing();
-                let { bytes, mimeType } = file;
-                if (q.view === "thumb" || q.view === "icon") {
-                    const edge = q.view === "thumb" ? 360 : 512;
-                    const converted = await sharp(bytes, {
+                const preview = q.view === "thumb" || q.view === "grid" || q.view === "icon";
+                const load = async () => {
+                    const file = await readAiAsset(
+                        store,
+                        service.aiBlobs,
+                        userId,
+                        source.assetId,
+                        source.holder,
+                    );
+                    if (!file) return missing();
+                    if (!preview) return file;
+                    const icon = q.view === "icon";
+                    const edge = icon ? 512 : q.view === "grid" ? 640 : 360;
+                    const bytes = await sharp(file.bytes, {
                         limitInputPixels: 4096 ** 2,
                     })
                         .rotate()
                         .resize(edge, edge, {
-                            fit: q.view === "thumb" ? "inside" : "cover",
-                            withoutEnlargement: q.view === "thumb",
+                            fit: icon ? "cover" : "inside",
+                            withoutEnlargement: !icon,
                         })
                         .webp({ quality: 85 })
                         .toBuffer();
-                    bytes = new Uint8Array(converted);
-                    mimeType = "image/webp";
-                }
+                    return { bytes, mimeType: "image/webp" };
+                };
+                const { bytes, mimeType } = await (preview
+                    ? withPreviewSlot(c.req.raw.signal, load)
+                    : load());
                 const headers = new Headers({
                     "Content-Type": mimeType,
                     "Cache-Control": "private, no-store",

@@ -16,6 +16,7 @@ import {
     shouldApplyCanonicalConversation,
     type StreamAccumulator,
     type UseAskStreamOptions,
+    type UseAskStreamResult,
     useAskStream,
 } from "./useAskStream.ts";
 import type { ConversationFullData, StreamMeta } from "./types.ts";
@@ -27,7 +28,6 @@ import {
 import { makeAiMessage } from "./test-helpers.ts";
 import { useAskDelivery, type AskDelivery } from "./useAskDelivery.ts";
 import { useChatTasks } from "./useChatTasks.ts";
-import type { TaskSnapshot } from "@shared/ai/tasks.ts";
 
 function makeConversation(
     messages: AiMessageDto[],
@@ -824,21 +824,12 @@ test("useAskStream: M4.4 createTokenFrameBatcher batches rAF tokens, cancels on 
     assertEquals(noRafBatcher.hasPending(), false);
 });
 
-for (const queue of [false, true]) {
-    test(queue ? "direct queue rejects changed branch during preview" : "immediate turn rejects changed tools during preview", async () => {
+for (const existing of [false, true]) {
+    test(existing ? "rejects a changed branch during preview" : "rejects changed tools during preview", async () => {
         const requests: string[] = [];
-        const predecessor: TaskSnapshot = {
-            taskId: "prev", conversationId: "c-1", kind: "chat", status: "running",
-            generation: 1, seq: 1, createdAt: 1, updatedAt: 1, resultId: null,
-            modelId: "gpt-test", providerId: "p1", progress: null, reason: null,
-            attempts: [], budget: {
-                maxCalls: 1, maxImages: 0, maxDurationMs: 30000,
-                maxCostMicros: null, currency: "USD",
-            },
-        };
         const preview = Promise.withResolvers<Response>();
         await withMockFetch(async (input, init) => {
-            if (requestPath(input) === "/api/ai/rollout") return okEnvelopeResponse(aiStage(queue ? "send" : "write"));
+            if (requestPath(input) === "/api/ai/rollout") return okEnvelopeResponse(aiStage(existing ? "send" : "write"));
             if (init?.method !== "POST") return okEnvelopeResponse([]);
             requests.push(requestPath(input));
             if (requestPath(input) === "/api/ai/context/preview") return preview.promise;
@@ -855,18 +846,18 @@ for (const queue of [false, true]) {
                 const stream = useAskStream({ ...options, generationEpochRef: signalEpoch });
                 const tasks = useChatTasks({ accountId: "u1", conversationId: null, epoch: 0,
                     onSettled: () => {}, onLease: () => {} });
-                const conversation = queue ? makeConversation([], { branchRevision: changed ? 3 : 1 }).conversation : null;
+                const conversation = existing ? makeConversation([], { branchRevision: changed ? 3 : 1 }).conversation : null;
                 delivery = useAskDelivery({
                     accountId: "u1", conversation, messages: [], model: options.models[0]!,
                     spaceId: null, historyEnabled: true, systemInstruction: null,
-                    tools: { documents: !queue && changed }, generation: {}, context, isCurrent,
+                    tools: { documents: !existing && changed }, generation: {}, context, isCurrent,
                     interaction: { modelPk: "m1" }, guard: null, historyGuard: null,
                     view: {
-                        reviewing: false, side: undefined, leaf: null,
+                        side: undefined, leaf: null, accept: async () => undefined,
                         refresh: async () => {}, follow: () => {},
                     },
-                    tasks: { ...tasks, active: queue ? predecessor : null },
-                    signalEpoch, onError: () => {}, onPendingTask: () => {},
+                    tasks,
+                    signalEpoch, onError: () => {},
                     sendImmediate: stream.sendChatRequest, capture: () => () => {},
                     expectsAttachments: () => false, restricted: () => null, draftIdentity: "draft",
                 });
@@ -874,9 +865,8 @@ for (const queue of [false, true]) {
             }
             const tree = () => createElement(AccountContext.Provider, { value: account }, createElement(Harness));
             await ctx.render(tree());
-            assertEquals(delivery.build("question").interaction, queue ? undefined : { modelPk: "m1" });
+            assertEquals(delivery.build("question").interaction, existing ? undefined : { modelPk: "m1" });
             assertEquals(delivery.disabled, false);
-            if (queue) assertEquals(delivery.label, "加入队列");
             let pending!: Promise<boolean>;
             await ctx.actFlush(() => { pending = delivery.send("question"); });
             assertEquals(requests, ["/api/ai/context/preview"]);
@@ -890,6 +880,175 @@ for (const queue of [false, true]) {
         }));
     });
 }
+
+for (const mode of ["临时", "请求禁用历史", "inline", "editor", "只读"] as const) {
+    test(mode + "在响应头返回前停止会立即中止连接", async () => {
+        const gate = Promise.withResolvers<Response>();
+        let signal: AbortSignal | null | undefined;
+        await withMockFetch(async (_input, init) => {
+            signal = init?.signal;
+            return gate.promise;
+        }, () => withMounted(async (ctx) => {
+            let stream!: UseAskStreamResult;
+            function Harness() {
+                stream = useAskStream({
+                    ...streamOptions(),
+                    newConvHistoryEnabled: mode !== "临时",
+                    canDetach: mode !== "只读",
+                });
+                return null;
+            }
+            const tree = createElement(Harness);
+            await ctx.render(mode === "只读"
+                ? createElement(AccountContext.Provider, { value: { owner: "u1" } }, tree)
+                : tree);
+            let sent!: Promise<boolean>;
+            await ctx.actFlush(() => {
+                sent = stream.sendChatRequest("早停", undefined,
+                    mode === "inline" ? { entry: mode } :
+                    mode === "editor" ? { request: { message: "早停", entry: mode } } :
+                    mode === "请求禁用历史" ? { request: { message: "早停", historyEnabled: false } } : {});
+            });
+            await ctx.actFlush(async () => {
+                stream.stop();
+                assertEquals(signal?.aborted, true);
+                gate.reject(new DOMException("aborted", "AbortError"));
+                assertEquals(await sent, true);
+            });
+            assertEquals(stream.isStreaming, false);
+        }));
+    });
+}
+
+for (const idSource of ["header", "meta"]) {
+    test("stop before the " + idSource + " cancels exactly once, even when leaving first", async () => {
+        const gate = Promise.withResolvers<Response>();
+        const requests: string[] = [];
+        await withMockFetch(async (input, init) => {
+            const path = requestPath(input);
+            requests.push(path);
+            if (path === "/api/ai/chat/stream") return gate.promise;
+            assertEquals(init?.method, "POST");
+            assertEquals(new Headers(init?.headers).get("X-Expected-User-Id"), "u1");
+            return okEnvelopeResponse({ taskId: "early", status: "cancel_requested" });
+        }, () => withMounted(async (ctx) => {
+            const updates: string[] = [];
+            let stream!: ReturnType<typeof useAskStream>;
+            function Harness() {
+                stream = useAskStream({
+                    ...streamOptions(),
+                    setConversation: () => { updates.push("conversation"); },
+                    setError: (value) => { if (value) updates.push(value); },
+                });
+                return null;
+            }
+            await ctx.render(createElement(Harness));
+            let sent!: Promise<boolean>;
+            await ctx.actFlush(() => {
+                sent = stream.sendChatRequest("early", undefined, {
+                    onMeta: () => { updates.push("meta"); },
+                });
+            });
+            await ctx.actFlush(() => {
+                stream.stop();
+                stream.stop();
+                stream.reset();
+            });
+            await ctx.actFlush(async () => {
+                gate.resolve(new Response('event: meta\ndata: {"taskId":"early","conversationId":"c","assistantMessageId":"a","userMessageId":"u"}\n\n', {
+                    headers: idSource === "header" ? { "X-Ai-Task-Id": "early" } : {},
+                }));
+                await sent;
+            });
+            assertEquals(requests, ["/api/ai/chat/stream", "/api/ai/tasks/early/cancel"]);
+            assertEquals(updates, []);
+            assertEquals(stream.isStreaming, false);
+        }));
+    });
+}
+
+test("stop before meta without reset skips onMeta and suppresses errors on HTTP failure", async () => {
+    const gate = Promise.withResolvers<Response>();
+    const requests: string[] = [];
+    const updates: string[] = [];
+    await withMockFetch(async (input) => {
+        const path = requestPath(input);
+        requests.push(path);
+        if (path === "/api/ai/chat/stream") return gate.promise;
+        return okEnvelopeResponse({ taskId: "early-meta", status: "cancel_requested" });
+    }, () => withMounted(async (ctx) => {
+        let stream!: ReturnType<typeof useAskStream>;
+        function Harness() {
+            stream = useAskStream({
+                ...streamOptions(),
+                setConversation: () => { updates.push("conversation"); },
+                setError: (value) => { if (value) updates.push("error:" + value); },
+            });
+            return null;
+        }
+        await ctx.render(createElement(Harness));
+        let sent!: Promise<boolean>;
+        await ctx.actFlush(() => {
+            sent = stream.sendChatRequest("early-meta", undefined, {
+                onMeta: () => { updates.push("meta"); },
+            });
+        });
+        await ctx.actFlush(() => {
+            stream.stop();
+        });
+        await ctx.actFlush(async () => {
+            gate.resolve(new Response('event: meta\ndata: {"taskId":"early-meta","conversationId":"c","assistantMessageId":"a","userMessageId":"u"}\n\n'));
+            await sent;
+        });
+        assertEquals(requests, ["/api/ai/chat/stream", "/api/ai/tasks/early-meta/cancel"]);
+        assertEquals(updates, []);
+        assertEquals(stream.isStreaming, false);
+    }));
+
+    const errorGate = Promise.withResolvers<Response>();
+    const errors: string[] = [];
+    await withMockFetch(() => errorGate.promise, () => withMounted(async (ctx) => {
+        let stream!: ReturnType<typeof useAskStream>;
+        function Harness() {
+            stream = useAskStream({
+                ...streamOptions(),
+                setError: (value) => { if (value) errors.push(value); },
+            });
+            return null;
+        }
+        await ctx.render(createElement(Harness));
+        let sent!: Promise<boolean>;
+        await ctx.actFlush(() => {
+            sent = stream.sendChatRequest("early-500");
+        });
+        await ctx.actFlush(() => {
+            stream.stop();
+        });
+        await ctx.actFlush(async () => {
+            errorGate.resolve(new Response(JSON.stringify({ message: "boom" }), { status: 500 }));
+            await sent;
+        });
+        assertEquals(errors, []);
+        assertEquals(stream.isStreaming, false);
+    }));
+});
+
+test("a lost stream is never replayed as a paid background submission", async () => {
+    const paths: string[] = [];
+    await withMockFetch(async (input) => {
+        paths.push(requestPath(input));
+        throw new TypeError("offline");
+    }, () => withMounted(async (ctx) => {
+        let stream!: ReturnType<typeof useAskStream>;
+        function Harness() {
+            stream = useAskStream(streamOptions());
+            return null;
+        }
+        await ctx.render(createElement(Harness));
+        await ctx.actFlush(async () => { assertEquals(await stream.sendChatRequest("one"), false); });
+        assertEquals(paths, ["/api/ai/chat/stream"]);
+    }));
+});
 
 function streamOptions(): UseAskStreamOptions {
     return {
@@ -917,6 +1076,7 @@ function streamOptions(): UseAskStreamOptions {
         setConversation: () => {},
         setError: () => {},
         newConvHistoryEnabled: true,
+        canDetach: true,
         newConvSystemInstruction: null,
         toolsConfig: {
             documents: false,
@@ -961,8 +1121,8 @@ test("只读即时对话命名后继续使用手选模型和关闭联网的覆�
                 accountId: "u1", conversation: data?.conversation ?? null, messages: data?.messages ?? [], model,
                 spaceId: null, historyEnabled: true, systemInstruction: null, onAdopt: choice.adopt,
                 tools: choice.tools, generation: {}, context, isCurrent, guard: null, historyGuard: null,
-                view: { reviewing: false, side: undefined, leaf: null, refresh: async () => {}, follow: () => {} },
-                tasks, signalEpoch, onError: () => {}, onPendingTask: () => {},
+                view: { side: undefined, leaf: null, accept: async () => undefined, refresh: async () => {}, follow: () => {} },
+                tasks, signalEpoch, onError: () => {},
                 sendImmediate: stream.sendChatRequest, capture: () => () => {},
                 expectsAttachments: () => false, restricted: () => null, draftIdentity: "draft",
             });
@@ -1144,7 +1304,8 @@ for (const scenario of ["offline", "server error", "stop"] as const) {
                 reader = controller;
                 controller.enqueue(new TextEncoder().encode(
                     'event: meta\ndata: {"conversationId":"c-1","userMessageId":"u1","assistantMessageId":"a1"}\n\n' +
-                    'event: token\ndata: "部分回答"\n\n',
+                    'event: token\ndata: "部分回答"\n\n' +
+                    (scenario === "stop" ? 'event: token\ndata: "未结束' : ""),
                 ));
             },
         });

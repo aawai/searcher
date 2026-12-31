@@ -1,5 +1,5 @@
 import { Checkbox } from "../../components/ui/checkbox.tsx";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAiAccess } from "./ai-access.tsx";
 import { sourceAiRange } from "../documents/editor-ai-range.ts";
 import type { MessageContext } from "@shared/ai/context.ts";
@@ -64,12 +64,30 @@ interface Template {
 const row = "flex flex-wrap items-center gap-1";
 const column = "flex min-w-0 flex-col gap-2";
 const muted = "text-[var(--muted)] text-sm";
+function duplicateNumbers<T extends { id: string }>(items: readonly T[], key: (item: T) => string) {
+    const last = new Map<string, string>();
+    const numbers = new Map<string, number>();
+    for (const item of items) {
+        const name = key(item);
+        const previous = last.get(name);
+        if (previous !== undefined) {
+            const position = numbers.get(previous) ?? 1;
+            if (position === 1) numbers.set(previous, position);
+            numbers.set(item.id, position + 1);
+        }
+        last.set(name, item.id);
+    }
+    return numbers;
+}
+
 function SpaceChoice({
     spaces,
+    labels,
     value,
     onChange,
 }: {
     spaces: AiSpace[];
+    labels: ReadonlyMap<string, string>;
     value?: string;
     onChange: (value?: string) => void;
 }) {
@@ -87,10 +105,11 @@ function SpaceChoice({
                     key={space.id}
                     variant="ghost"
                     className="min-h-11 h-auto whitespace-normal break-all"
+                    data-ask-space-id={space.id}
                     aria-pressed={value === space.id}
                     onClick={() => onChange(space.id)}
                 >
-                    {space.name} · {space.id}
+                    {labels.get(space.id) ?? space.name}
                     {space.id === value ? " ✓" : ""}
                 </Button>
             ))}
@@ -131,6 +150,7 @@ function DocumentChoices({
         (item) => !item.isLocked && !item.locked,
     );
     const next = list.data?.nextCursor;
+    const duplicates = duplicateNumbers(items ?? [], (doc) => doc.displayTitle);
     return (
         <div className={column}>
             {!snippets && (
@@ -166,13 +186,14 @@ function DocumentChoices({
                     onClick={() => onChoose(doc.id)}
                     className="h-auto min-h-11 flex-col items-start text-left gap-0"
                 >
-                    <span className="max-w-full truncate">
+                    <span className="max-w-full whitespace-normal break-all">
                         {doc.displayTitle}
+                        {duplicates.has(doc.id) && " · 文档 " + duplicates.get(doc.id)}
                     </span>
                     <span className={muted + " max-w-full truncate"}>
                         {doc.notebookName ??
-                            (doc.kind === "snippet" ? "片段库" : "文档库")}{" "}
-                        · {doc.id}
+                            (doc.kind === "snippet" ? "片段库" : "文档库")}
+                        {duplicates.has(doc.id) && doc.snippet && " · " + doc.snippet}
                     </span>
                 </Button>
             ))}
@@ -303,11 +324,10 @@ function Workbench({
         canChooseSpace ? "/api/ai/spaces" : null,
         0,
     );
-    const availableSpaces = !canChooseSpace
-        ? undefined
-        : canUseKnowledge
-          ? spaces.data
-          : spaces.data?.filter((s) => s.sourceCount === 0);
+    const availableSpaces = useMemo(() => {
+        if (!canChooseSpace) return;
+        return canUseKnowledge ? spaces.data : spaces.data?.filter((s) => s.sourceCount === 0);
+    }, [canChooseSpace, canUseKnowledge, spaces.data]);
     const [current] = useState(workbenchDocument);
     const docId = panel === "current" ? current : selected;
     const doc = useSpaceResource<DocumentDto>(
@@ -339,6 +359,17 @@ function Workbench({
         const stopLock = events.subscribeLock(({ documentId }) => withdraw(documentId));
         return () => { stopUpdate(); stopLock(); };
     }, [docId, events]);
+    const labels = useMemo(() => {
+        const items = availableSpaces ?? [];
+        const numbers = duplicateNumbers(items, (s) => s.name);
+        const result = new Map<string, string>();
+        for (const item of items) {
+            const number = numbers.get(item.id);
+            if (number) result.set(item.id, `${item.name} · 空间 ${number} · ${item.conversationCount} 个对话`);
+        }
+        return result;
+    }, [availableSpaces]);
+    const noteNumbers = useMemo(() => duplicateNumbers(refs, (note) => note.displayTitle), [refs]);
     const activeSpace = availableSpaces?.find((s) => s.id === space);
     const source = doc.data;
     const snippet =
@@ -450,9 +481,8 @@ function Workbench({
                     {space && (
                         <p className="break-all">
                             空间：
-                            {activeSpace?.name ??
-                                (spaces.loading ? "加载中…" : "不可用")}{" "}
-                            · {space}
+                            {(activeSpace && (labels.get(activeSpace.id) ?? activeSpace.name)) ??
+                                (spaces.loading ? "加载中…" : "不可用")}
                         </p>
                     )}
                     {refs.map((note) => (
@@ -465,6 +495,7 @@ function Workbench({
                             }
                         >
                             移除 {note.displayTitle}
+                            {noteNumbers.has(note.id) && " · 引用 " + noteNumbers.get(note.id)}
                             {note.version ? " · v" + note.version : ""}
                             {note.start !== undefined
                                 ? " · 选区 " + (note.start + 1) + "–" + note.end
@@ -482,6 +513,7 @@ function Workbench({
                     {panel === "spaces" && availableSpaces && (
                         <SpaceChoice
                             spaces={availableSpaces}
+                            labels={labels}
                             value={space}
                             onChange={(id) => {
                                 setSpace(id);
@@ -571,9 +603,7 @@ function Workbench({
                                                 {binding && (
                                                     <p>
                                                         绑定空间：
-                                                        {bound?.name ??
-                                                            "不可用"}{" "}
-                                                        · {binding}
+                                                        {(bound && (labels.get(bound.id) ?? bound.name)) ?? (spaces.loading ? "加载中…" : "不可用")}
                                                         {unavailable
                                                             ? "。请在对应空间使用。"
                                                             : ""}

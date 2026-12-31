@@ -1,12 +1,11 @@
 import { useAiSubmission } from "../../lib/use-ai-submission.ts";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type {
     AiConversationDto,
     AiMessageDto,
     AiModelDto,
 } from "@shared/ai/types.ts";
 import type { SourceVersion } from "@shared/ai/sources.ts";
-import { modelCapacity } from "@shared/ai/model-capabilities.ts";
 import {
     comparisonModes,
     type ComparisonMode,
@@ -44,7 +43,8 @@ interface Props {
     models: readonly AiModelDto[];
     messages: readonly AiMessageDto[];
     sources: readonly SourceVersion[];
-    onContinue: (conversation: AiConversationDto) => void;
+    onContinue: (answerId: string) => void;
+    onSubmitted?: (task: TaskSnapshot) => void;
 }
 export function ComparisonPanel({ open, onClose, sourceError, ...props }: Props & {
     open: boolean;
@@ -143,49 +143,12 @@ function Questions(props: ComparisonSession) {
                     ))}
                 </SelectContent>
             </Select>
-            <SelectedQuestion key={id} {...props} questionId={id} snapshotKey={snapshotKey} />
+            <Comparison key={snapshotKey} {...props} questionId={id} />
         </>
     );
 }
 type QuestionProps = ComparisonSession & { questionId: string };
 
-// Source refreshes invalidate forwarding consent, not a branch selection already in flight.
-function SelectedQuestion({ snapshotKey, ...props }: QuestionProps & { snapshotKey: string }) {
-    const pending = useRef<AbortController | null>(null);
-    const [switching, setSwitching] = useState(false);
-    const [error, setError] = useState("");
-    useLayoutEffect(() => () => pending.current?.abort(), []);
-    async function choose(answerId: string, expectedBranchRevision: number) {
-        if (pending.current) return;
-        const control = new AbortController();
-        pending.current = control;
-        setSwitching(true);
-        setError("");
-        try {
-            const row = await api<AiConversationDto>(
-                "/api/ai/conversations/" + encodeURIComponent(props.conversation.id), {
-                    ...json("PATCH", { activeLeafMessageId: answerId, expectedBranchRevision }),
-                    signal: control.signal,
-                },
-            );
-            if (!control.signal.aborted) props.onContinue(row);
-        } catch (e) {
-            if (control.signal.aborted) return;
-            if (e instanceof ApiError && (e.code === 403 || e.code === 404))
-                props.onDenied(props.questionId, failure(e));
-            else setError(failure(e));
-        } finally {
-            pending.current = null;
-            if (!control.signal.aborted) setSwitching(false);
-        }
-    }
-    return (
-        <>
-            {error && <p role="alert">{error}</p>}
-            <Comparison key={snapshotKey} {...props} switching={switching} choose={choose} />
-        </>
-    );
-}
 function toggle(ids: string[], id: string) {
     return ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id];
 }
@@ -257,35 +220,29 @@ function Comparison({
     conversation,
     models,
     sources,
-    choose,
-    switching,
+    onContinue,
+    onSubmitted,
     questionId,
     retryKeys,
     denial,
     dismissDenial,
     onDenied,
-}: QuestionProps & {
-    switching: boolean;
-    choose: (answer: string, revision: number) => Promise<void>;
-}) {
+}: QuestionProps) {
     const [view, setView] = useState<ComparisonView>();
     const can = useAiAccess();
     const canSend =
         can("comparison", "send") &&
         (!conversation.spaceId || can("spaces", "send"));
     const submissionSignal = useAiSubmission(canSend);
-    const canContinue = can("chat", "write");
     const [requestedMode, setMode] = useState<ComparisonMode | "local">(
         "local",
     );
-    const [advanced, setAdvanced] = useState(false);
-    const mode = canSend && advanced ? requestedMode : "local";
+    const mode = canSend ? requestedMode : "local";
     const [targets, setTargets] = useState<string[]>([]);
     const [answers, setAnswers] = useState<string[]>([]);
     const [selection, setSelected] = useState<string[]>([]);
     const canUseSources = can("knowledge", "send");
     const selected = canUseSources ? selection : [];
-    const [consent, setConsent] = useState("");
     const [actionError, setActionError] = useState("");
     const [loadError, setLoadError] = useState("");
     const error = actionError || (denial?.questionId === questionId ? denial.message : "");
@@ -293,8 +250,7 @@ function Comparison({
         setActionError("");
         if (denial?.questionId === questionId && denial.message) dismissDenial();
     }
-    const [working, setBusy] = useState(false);
-    const busy = working || switching;
+    const [busy, setBusy] = useState(false);
     const [refresh, setRefresh] = useState(0);
     const path = `/api/ai/comparisons/${encodeURIComponent(conversation.id)}/${encodeURIComponent(questionId)}`;
     const active = view?.tasks.find((t) => isTaskActive(t.status));
@@ -377,7 +333,7 @@ function Comparison({
             onClick={() => {
                 clearActionError();
                 setLoadError("");
-                setConsent("");
+                reset();
                 setRefresh((n) => n + 1);
             }}
         >
@@ -440,7 +396,6 @@ function Comparison({
                   })),
                   allowForwarding: forwarding,
               };
-    const signature = JSON.stringify(payload);
     const ready =
         recipients.length >= (mode === "parallel" ? 2 : 1) &&
         recipients.length === targets.length &&
@@ -451,10 +406,10 @@ function Comparison({
         setTargets([]);
         setAnswers([]);
         setSelected([]);
-        setConsent("");
     }
     async function send() {
-        if (!payload || !ready || consent !== signature) return;
+        if (!payload || !ready || busy || active) return;
+        const signature = JSON.stringify(payload);
         const requestKey = retryKeys.get(signature) ?? createRandomId();
         retryKeys.set(signature, requestKey);
         const task = await api<TaskSnapshot>(
@@ -465,9 +420,9 @@ function Comparison({
             },
         );
         if (retryKeys.get(signature) === requestKey) retryKeys.delete(signature);
+        onSubmitted?.(task);
         reset();
         setMode("local");
-        setAdvanced(false);
         setView((current) => current && ({
             ...current,
             tasks: [task, ...current.tasks.filter((t) => t.taskId !== task.taskId)],
@@ -481,22 +436,6 @@ function Comparison({
                 <p className="comparison-text">{question.text}</p>
             </details>
             {canSend && (
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    data-ask-action="comparison-advanced"
-                    aria-expanded={advanced}
-                    disabled={busy}
-                    onClick={() => {
-                        reset();
-                        setMode("local");
-                        setAdvanced(!advanced);
-                    }}
-                >
-                    {advanced ? "收起并返回并排查看" : "调用模型比较（可能产生费用）"}
-                </Button>
-            )}
-            {canSend && advanced && (
                 <Tabs
                     value={mode}
                     onValueChange={(next) => {
@@ -525,21 +464,11 @@ function Comparison({
             )}
             {mode === "local" && (
                 <p>
-                    仅查看同一问题的回答，不发送给模型。
-                    {canContinue && "选定后，下一轮沿该分支继续。"}
+                    选择回答只切换视图，下次发送时沿该分支继续。
                     {reload}
                 </p>
             )}
-            {payload && (
-                <p>
-                    {mode === "parallel"
-                        ? "每个模型独立回答同一问题，不转发已有回答。"
-                        : mode === "review"
-                          ? "勾选要转发的回答。每个接收模型独立审阅同一组回答。"
-                          : "勾选要转发的回答，由一个接收模型综合作答。"}
-                    各次调用可能单独计费，不自动追加审阅或综合。
-                </p>
-            )}
+            {mode === "parallel" && <p>各模型独立回答本次问题，不转发已有回答。</p>}
             {view.tasks[0] && renderTask(view.tasks[0])}
             {view.tasks.length > 1 && (
                 <details>
@@ -552,7 +481,7 @@ function Comparison({
                     {!view.answers.length && (
                         <p>
                             还没有可比较的文字回答。
-                            {canSend && "展开「调用模型比较」，选择「并行回答」生成候选。"}
+                            {canSend && "选择「并行回答」生成候选。"}
                         </p>
                     )}
                     {view.answers.map((a, i) => (
@@ -568,7 +497,6 @@ function Comparison({
                                                 !answers.includes(a.id))
                                         }
                                         onCheckedChange={() => {
-                                            setConsent("");
                                             setAnswers(toggle(answers, a.id));
                                         }}
                                     />
@@ -603,11 +531,11 @@ function Comparison({
                                 <p>缺席：{a.missing.join("、")}</p>
                             )}
                             <p className="comparison-text">{a.text}</p>
-                            {canContinue && !forwarding && (
+                            {!forwarding && (
                                 <Button
                                     data-ask-action="comparison-continue"
                                     disabled={busy}
-                                    onClick={() => void choose(a.id, view.branchRevision)}
+                                    onClick={() => onContinue(a.id)}
                                 >
                                     沿回答 {i + 1} 继续
                                 </Button>
@@ -642,7 +570,6 @@ function Comparison({
                                         !targets.includes(m.id)
                                     }
                                     onCheckedChange={() => {
-                                        setConsent("");
                                         setTargets(
                                             mode === "synthesis" &&
                                                 !targets.includes(m.id)
@@ -668,7 +595,6 @@ function Comparison({
                                             !selected.includes(s.sourceId)
                                         }
                                         onCheckedChange={() => {
-                                            setConsent("");
                                             setSelected(
                                                 toggle(selected, s.sourceId),
                                             );
@@ -700,37 +626,17 @@ function Comparison({
                                 {chosen.map(
                                     (s) => `、${s.title}（第 ${s.version} 版）`,
                                 )}
-                                。模型容量：
-                                {modelCapacity(m.metadataJson) ?? "未知"}
-                                。独立调用 1 次，最多 120 秒。
                             </p>
                         ))}
-                        <label>
-                            <Checkbox
-                                data-ask-action="comparison-approve"
-                                disabled={!ready || busy || !!active}
-                                checked={ready && consent === signature}
-                                onCheckedChange={(yes) =>
-                                    setConsent(yes ? signature : "")
-                                }
-                            />
-                            {forwarding
-                                ? "允许将所选回答转发给上述模型（可能跨服务商）"
-                                : "确认上述发送范围"}
-                        </label>
+                        {forwarding && <p>所选回答将转发给上述模型，可能跨服务商。</p>}
                         <Button
                             variant="default"
-                            disabled={
-                                !ready ||
-                                consent !== signature ||
-                                busy ||
-                                !!active
-                            }
+                            disabled={!ready || busy || !!active}
                             data-ask-action="comparison-send"
-                            data-agent-confirm="向上述模型发送所选内容"
+                            data-agent-confirm={forwarding ? "向所选模型转发回答（可能跨服务商）" : "向所选模型发送问题和资料"}
                             onClick={() => void act(send)}
                         >
-                            开始{comparisonModes[payload.mode]}
+                            {forwarding ? "转发并开始" : "开始"}{comparisonModes[payload.mode]}
                         </Button>
                     </section>
                 </>

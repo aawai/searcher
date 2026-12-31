@@ -1,7 +1,4 @@
-import {
-    ConversationPager,
-    useConversationPage,
-} from "./ConversationPager.tsx";
+import { useVisibleConversations } from "./useVisibleConversations.tsx";
 import { useAiAccess } from "./ai-access.tsx";
 import {
     type KeyboardEvent as ReactKeyboardEvent,
@@ -9,12 +6,14 @@ import {
     type RefObject,
     type ReactNode,
     useCallback,
+    useEffect,
     useLayoutEffect,
     useMemo,
     useRef,
     useState,
 } from "react";
 import {
+    Images,
     MoreHorizontal,
     PanelLeftClose,
     Pencil,
@@ -68,7 +67,8 @@ interface ConversationSidebarProps {
     history: AiConversationDto[];
     historyLoaded?: boolean;
     activeId: string | null;
-    streamingConversationId?: string | null;
+    streamingConversationIds: ReadonlySet<string>;
+    onOpenGallery?: () => void;
     drawerOpen: boolean;
     onDrawerOpenChange: (open: boolean) => void;
     narrow?: boolean;
@@ -354,17 +354,21 @@ const ConversationSidebarItem = memo(function ConversationSidebarItem({
                             className="icon-sm"
                         />
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                        sideOffset={4}
-                        aria-label={`操作 ${item.title}`}
-                    >
-                        {renderMenuItems("dropdown")}
-                    </DropdownMenuContent>
+                    {dropdownMenuOpen && (
+                        <DropdownMenuContent
+                            sideOffset={4}
+                            aria-label={`操作 ${item.title}`}
+                        >
+                            {renderMenuItems("dropdown")}
+                        </DropdownMenuContent>
+                    )}
                 </DropdownMenu>
             </ContextMenuTrigger>
-            <ContextMenuContent aria-label={`操作 ${item.title}`}>
-                {renderMenuItems("context")}
-            </ContextMenuContent>
+            {contextMenuOpen && (
+                <ContextMenuContent aria-label={`操作 ${item.title}`}>
+                    {renderMenuItems("context")}
+                </ContextMenuContent>
+            )}
         </ContextMenu>
     );
 });
@@ -374,14 +378,18 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
     filter,
     onFilterChange,
     grouped,
-    page,
+    boundary,
+    expand,
+    activeIndex,
     filteredCount,
     historyLoaded,
     activeId,
-    streamingConversationId,
+    streamingConversationIds,
+    onOpenGallery,
     renamingId,
     onRenamingIdChange,
     keepDrawerOpenOnSelect,
+    drawerOpen,
     onDrawerOpenChange,
     onCollapse,
     onSelectConversation,
@@ -407,14 +415,18 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
     filter: string;
     onFilterChange: (next: string) => void;
     grouped: Partial<Record<Group, AiConversationDto[]>>;
-    page: ReturnType<typeof useConversationPage>;
+    boundary: ReactNode;
+    expand?: () => void;
+    activeIndex: number;
     filteredCount: number;
     historyLoaded: boolean;
     activeId: string | null;
-    streamingConversationId: string | null;
+    streamingConversationIds: ReadonlySet<string>;
+    onOpenGallery?: () => void;
     renamingId: string | null;
     onRenamingIdChange: (id: string | null) => void;
     keepDrawerOpenOnSelect: boolean;
+    drawerOpen: boolean;
     onDrawerOpenChange: (open: boolean) => void;
     onCollapse?: () => void;
     onSelectConversation: (id: string) => void;
@@ -423,21 +435,27 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
     onDeleteConversation: (id: string, title: string) => Promise<void>;
 }) {
     const listRef = useRef<HTMLDivElement>(null);
-    const focusEdge = useRef<"start" | "end" | null>(null);
-    useScrollEdges(listRef, [filteredCount, page.index]);
-    function turnPage(to: number, edge: "start" | "end" = "start") {
-        focusEdge.current = edge;
-        page.change(to);
-    }
+    useScrollEdges(listRef, [filteredCount, grouped]);
+    const advanceFrom = useRef<HTMLButtonElement | null>(null);
     useLayoutEffect(() => {
-        const edge = focusEdge.current;
-        if (!edge) return;
-        focusEdge.current = null;
-        const rows = listRef.current?.querySelectorAll<HTMLButtonElement>(
-            ".ask-sidebar__item-title",
-        );
-        if (rows?.length) rows[edge === "end" ? rows.length - 1 : 0].focus();
-    }, [page.index]);
+        const list = listRef.current;
+        if (!list || activeIndex < 0 || !activeId) return;
+        const current = list.querySelector<HTMLElement>('[data-ask-conversation][aria-current="page"]');
+        if (!current) return;
+        const row = current.getBoundingClientRect();
+        const bounds = list.getBoundingClientRect();
+        if (row.top < bounds.top) list.scrollTop += row.top - bounds.top;
+        else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
+    }, [activeId, activeIndex]);
+    useLayoutEffect(() => {
+        const from = advanceFrom.current;
+        if (!from) return;
+        advanceFrom.current = null;
+        if (from.ownerDocument.activeElement !== from) return;
+        const buttons = listRef.current!.querySelectorAll<HTMLButtonElement>(".ask-sidebar__item-title");
+        const index = Array.prototype.indexOf.call(buttons, from);
+        if (index >= 0) buttons[index + 1]?.focus();
+    }, [grouped]);
 
     const handleItemSelect = useCallback(
         (id: string) => {
@@ -476,7 +494,7 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
             key={item.id}
             item={item}
             isSelected={item.id === activeId}
-            isStreaming={item.id === streamingConversationId}
+            isStreaming={streamingConversationIds.has(item.id)}
             filter={filter}
             renaming={renamingId === item.id}
             onSelect={handleItemSelect}
@@ -508,31 +526,14 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
         );
         const currentIndex = buttons.indexOf(rowTitle);
         if (currentIndex < 0) return;
-        if (page.last && !search.remote) {
-            if (
-                page.index < page.last &&
-                (event.key === "End" ||
-                    (event.key === "ArrowDown" &&
-                        currentIndex === buttons.length - 1))
-            ) {
-                event.preventDefault();
-                if (event.key === "End") turnPage(page.last, "end");
-                else turnPage(page.index + 1);
-                return;
-            }
-            if (
-                page.index &&
-                (event.key === "Home" ||
-                    (event.key === "ArrowUp" && currentIndex === 0))
-            ) {
-                event.preventDefault();
-                if (event.key === "Home") turnPage(0);
-                else turnPage(page.index - 1, "end");
-                return;
-            }
-        }
         let nextIndex = -1;
         if (event.key === "ArrowDown") {
+            if (currentIndex === buttons.length - 1 && expand) {
+                event.preventDefault();
+                advanceFrom.current = rowTitle;
+                expand();
+                return;
+            }
             nextIndex = Math.min(currentIndex + 1, buttons.length - 1);
         } else if (event.key === "ArrowUp") {
             nextIndex = Math.max(currentIndex - 1, 0);
@@ -578,7 +579,10 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
                                         variant="ghost"
                                         size="icon"
                                         className="ask-sidebar__collapse-btn shrink-0 text-[var(--muted)]"
-                                        onClick={onCollapse}
+                                        onClick={() => {
+                                            search.closeFilters();
+                                            onCollapse();
+                                        }}
                                         aria-label="收起历史侧栏"
                                     />
                                 }
@@ -596,23 +600,46 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
                     )}
                 </div>
 
-                <div
-                    onKeyDown={(event) => {
-                        if (event.key === "Escape" && filter.length > 0) {
-                            event.preventDefault();
-                            event.stopPropagation();
-                            onFilterChange("");
-                        }
-                    }}
-                >
-                    <SearchField
-                        wrapperClassName="ask-sidebar__search"
-                        value={filter}
-                        onValueChange={onFilterChange}
-                        clearLabel="清空搜索"
-                        placeholder="搜索"
-                        aria-label="搜索历史对话"
-                    />
+                {onOpenGallery && (
+                    <Button
+                        variant="ghost"
+                        data-ask-action="image-gallery"
+                        className="ask-sidebar__nav-item"
+                        onClick={() => {
+                            onDrawerOpenChange(false);
+                            onOpenGallery();
+                        }}
+                    >
+                        <ChromeIcon
+                            name="image"
+                            fallback={Images}
+                            className="icon-md"
+                            aria-hidden="true"
+                        />
+                        图库
+                    </Button>
+                )}
+                <div className="flex min-w-0 items-center gap-1">
+                    <div
+                        className="min-w-0 flex-1"
+                        onKeyDown={(event) => {
+                            if (event.key === "Escape" && filter.length > 0) {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                onFilterChange("");
+                            }
+                        }}
+                    >
+                        <SearchField
+                            wrapperClassName="ask-sidebar__search"
+                            value={filter}
+                            onValueChange={onFilterChange}
+                            clearLabel="清空搜索"
+                            placeholder="搜索"
+                            aria-label="搜索历史对话"
+                        />
+                    </div>
+                    {search.renderControls(isSheet ? drawerOpen : !drawerOpen)}
                 </div>
             </div>
 
@@ -624,7 +651,6 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
                 onKeyDown={handleListKeyDown}
             >
                 {spacesSlot}
-                {search.controls}
                 {error && <div role="alert">{error}</div>}
                 {search.remote
                     ? search.results((id, message) => {
@@ -668,8 +694,8 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
                             {filter ? "无匹配对话" : "暂无对话"}
                         </div>
                     )}
+                {boundary}
             </div>
-            <ConversationPager {...page} change={turnPage} />
         </div>
     );
 });
@@ -678,7 +704,8 @@ export const ConversationSidebar = memo(function ConversationSidebar({
     history,
     historyLoaded = true,
     activeId,
-    streamingConversationId = null,
+    streamingConversationIds,
+    onOpenGallery,
     drawerOpen,
     onDrawerOpenChange,
     narrow = false,
@@ -702,7 +729,10 @@ export const ConversationSidebar = memo(function ConversationSidebar({
 
     const [error, setError] = useState("");
     const search = useHistorySearch(filter, spaceId, spaceNames, history);
-    const { view, remote } = search;
+    const { view, remote, closeFilters } = search;
+    useEffect(() => {
+        closeFilters();
+    }, [drawerOpen]);
     const onOrganize = useCallback<Organize>(
         (item, field, value) => {
             setError("");
@@ -755,14 +785,14 @@ export const ConversationSidebar = memo(function ConversationSidebar({
                       b.updatedAt - a.updatedAt,
         );
     }, [history, view, spaceId, remote]);
-    const page = useConversationPage(
+    const { items, boundary, expand, activeIndex } = useVisibleConversations(
         ordered,
         view + ":" + (spaceId ?? ""),
         activeId,
     );
     const grouped = useMemo(() => {
         const groups: Partial<Record<Group, AiConversationDto[]>> = {};
-        for (const item of page.items ?? []) {
+        for (const item of items ?? []) {
             const group =
                 view === "closed"
                     ? "最近关闭"
@@ -772,7 +802,7 @@ export const ConversationSidebar = memo(function ConversationSidebar({
             (groups[group] ??= []).push(item);
         }
         return groups;
-    }, [page.items, view]);
+    }, [items, view]);
 
     const sharedProps = {
         search,
@@ -785,14 +815,18 @@ export const ConversationSidebar = memo(function ConversationSidebar({
         filter,
         onFilterChange: setFilter,
         grouped,
-        page,
+        boundary,
+        expand,
+        activeIndex,
         filteredCount: ordered.length,
         historyLoaded,
         activeId,
-        streamingConversationId,
+        streamingConversationIds,
+        onOpenGallery,
         renamingId,
         onRenamingIdChange: setRenamingId,
         keepDrawerOpenOnSelect,
+        drawerOpen,
         onDrawerOpenChange,
         onCollapse,
         onSelectConversation,

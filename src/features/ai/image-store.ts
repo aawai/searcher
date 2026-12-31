@@ -3,6 +3,8 @@ import { freezeSources } from "./source-read.ts";
 import type { DatabaseSync } from "node:sqlite";
 import type {
     ImageRequest,
+    ImagePendingPart,
+    ImageFailedPart,
     ImageResultPart,
 } from "../../shared/ai/image-studio.ts";
 import { projectMessage, questionTitle } from "../../shared/ai/projection.ts";
@@ -172,13 +174,13 @@ export function guardImage(
 ) {
     const { userId, taskId } = input;
     if (p.spaceId) requireSpaceNative(db, userId, p.spaceId);
-    sourceOf(db, userId, p, now);
+    const source = sourceOf(db, userId, p, now);
     const id = p.conversationId ?? taskId;
     if (
         !p.conversationId &&
         !db.prepare("SELECT 1 FROM ai_conversations WHERE id=?").get(id)
     )
-        return;
+        return source;
     assertVisible(db, userId, id, now);
     const branch = requireBranch(db, userId, id);
     if (
@@ -189,8 +191,9 @@ export function guardImage(
         branch.activeLeafMessageId !== p.expectedActiveLeafMessageId
     )
         conflict();
+    return source;
 }
-export function finishImageBranch(
+function finishImageBranch(
     db: DatabaseSync,
     userId: string,
     taskId: string,
@@ -236,65 +239,108 @@ export function createImageConversation(
             "INSERT INTO ai_temporary_leases(id,conversation_id,user_id,expires_at) VALUES(?,?,?,?)",
         ).run(crypto.randomUUID(), id, userId, now + TEMP_LEASE_TTL_MS);
 }
+export function stageImageTurn(
+    db: DatabaseSync,
+    input: TaskIdentity,
+    p: ImageRequest,
+    pending: ImagePendingPart[],
+    modelId: string,
+    providerId: string,
+    now: number,
+) {
+    const { userId, taskId } = input;
+    const id = p.conversationId ?? taskId;
+    const source = guardImage(db, input, p, now);
+    // Previously queued history requests may predate submit-time binding.
+    if (!p.conversationId && !db.prepare("SELECT 1 FROM ai_conversations WHERE id=?").get(id))
+        bindImageConversation(db, userId, taskId, p, now);
+    const parent = source?.holder.conversationId === id && source.messageId
+        ? source.messageId : p.expectedActiveLeafMessageId;
+    const question = crypto.randomUUID();
+    const text = (p.edit ? "编辑图片：" : "生成图片：") + p.prompt;
+    db.prepare(
+        `INSERT INTO ai_messages(id,conversation_id,parent_message_id,role,content,projection,created_at)
+         VALUES(?,?,?,'user',?,?,?)`,
+    ).run(question, id, parent, text, projectMessage("user", text), now);
+    db.prepare(
+        `INSERT INTO ai_messages(id,conversation_id,parent_message_id,role,content,projection,parts_json,model_id,provider_id,created_at,task_id,status)
+         VALUES(?,?,?,'assistant','','',?,?,?,?,?,'streaming')`,
+    ).run(taskId, id, question, JSON.stringify(pending), modelId, providerId, now + 1, taskId);
+}
+
+function stagedParts(db: DatabaseSync, taskId: string, conversationId: string) {
+    const row = db.prepare(
+        `SELECT parts_json FROM ai_messages WHERE id=? AND task_id=? AND conversation_id=? AND status='streaming'`,
+    ).get(taskId, taskId, conversationId);
+    return row ? JSON.parse(String(row.parts_json)) as MessageContentPart[] : undefined;
+}
+
+function failedPart(p: ImageRequest, slot: ImagePendingPart, reason: string, uncertain = false): ImageFailedPart {
+    return {
+        ...slot, type: "image-failed", modelPk: p.modelPk, sourceId: p.sourceId, edit: p.edit,
+        reason, ...(uncertain && { uncertain }),
+    };
+}
+
+export function replaceImageSlot(
+    db: DatabaseSync, p: ImageRequest, part: ImageResultPart | ImagePendingPart,
+) {
+    const { taskId, position } = part;
+    const parts = stagedParts(db, taskId, p.conversationId ?? taskId);
+    const slot = parts?.[position - 1];
+    if (!parts || slot?.type !== "image-pending" || slot.position !== position) conflict();
+    parts[position - 1] = part.type === "image-result" ? part : failedPart(p, slot, "未返回有效图片");
+    db.prepare("UPDATE ai_messages SET parts_json=? WHERE id=?").run(JSON.stringify(parts), taskId);
+}
+
+export function finishImageTurn(
+    db: DatabaseSync,
+    input: Pick<TaskIdentity, "taskId" | "userId">,
+    p: ImageRequest,
+    now: number,
+    mode: "commit" | "interrupt" | "backup" = "commit",
+) {
+    const { taskId, userId } = input;
+    const id = p.conversationId ?? taskId;
+    const parts = stagedParts(db, taskId, id);
+    if (!parts) return;
+    // The original instance could still dispatch after the private snapshot was taken.
+    const interrupted = mode !== "commit";
+    const uncertain = mode === "backup" || !!db.prepare(
+        interrupted
+            ? "SELECT 1 FROM ai_task_attempts WHERE task_id=? AND (status IN ('unknown','dispatching') OR receipt_conflict=1)"
+            : "SELECT 1 FROM ai_task_attempts WHERE task_id=? AND (status='unknown' OR receipt_conflict=1)",
+    ).get(taskId);
+    let saved = 0, remaining = 0;
+    for (const [index, part] of parts.entries()) {
+        if (part.type === "image-result") remaining++;
+        if (part.type === "image-result" || part.type === "image-deleted") saved++;
+        if (part.type === "image-pending")
+            parts[index] = failedPart(p, part, uncertain ? "结果未知，请先核实用量，勿重复提交" : "生成未完成", uncertain);
+        else if (uncertain && part.type === "image-failed") part.uncertain = true;
+    }
+    const status = saved ? "complete" : interrupted ? "interrupted" : "failed";
+    const content = remaining ? "已生成 " + remaining + " 张图片" : saved ? "图片已删除" : "图片生成未完成";
+    db.prepare("UPDATE ai_messages SET parts_json=?,content=?,projection=?,status=? WHERE id=?")
+        .run(JSON.stringify(parts), content, projectMessage("assistant", content), status, taskId);
+    // Interrupts can run after a concurrent branch change. Never overwrite a newer leaf.
+    if (saved && db.prepare(`SELECT 1 FROM ai_conversations WHERE id=? AND user_id=? AND deleted_at IS NULL
+        AND temporary_delete_pending=0 AND revision=? AND branch_revision=? AND active_leaf_message_id IS ?`)
+        .get(id, userId, p.expectedRevision, p.expectedBranchRevision, p.expectedActiveLeafMessageId))
+        finishImageBranch(db, userId, taskId, p, now);
+}
+
 export function storeImage(
     db: DatabaseSync,
     userId: string,
     p: ImageRequest,
     part: ImageResultPart,
     asset: StagedAsset,
-    providerId: string,
     now: number,
 ) {
     const { taskId, imageId } = part;
     const id = p.conversationId ?? taskId;
-    const prior = db
-        .prepare(
-            "SELECT parts_json FROM ai_messages WHERE id=? AND conversation_id=?",
-        )
-        .get(taskId, id);
-    // A previous result can be deleted while the next position is running.
-    const parts: MessageContentPart[] = prior ? JSON.parse(String(prior.parts_json)) : [];
-    const deleted = parts.findIndex((p) => p.type === "image-deleted");
-    if (deleted === -1) parts.push(part);
-    else parts[deleted] = part;
-    const count = parts.reduce((n, p) => n + Number(p.type === "image-result"), 0);
-    const content = "已生成 " + count + " 张图片";
-    if (!prior) {
-        if (!p.conversationId && p.historyEnabled)
-            bindImageConversation(db, userId, taskId, p, now);
-        const branch = requireBranch(db, userId, id);
-        const question = crypto.randomUUID();
-        const source = sourceOf(db, userId, p, now);
-        const parent =
-            source?.holder.conversationId === id && source.messageId
-                ? source.messageId
-                : branch.activeLeafMessageId;
-        const text = (p.edit ? "编辑图片：" : "生成图片：") + p.prompt;
-        db.prepare(
-            `INSERT INTO ai_messages(id,conversation_id,parent_message_id,role,content,projection,created_at) VALUES(?,?,?,'user',?,?,?)`,
-        ).run(question, id, parent, text, projectMessage("user", text), now);
-        db.prepare(
-            `INSERT INTO ai_messages(id,conversation_id,parent_message_id,role,content,projection,parts_json,model_id,provider_id,created_at) VALUES(?,?,?,'assistant',?,?,?,?,?,?)`,
-        ).run(
-            taskId,
-            id,
-            question,
-            content,
-            projectMessage("assistant", content),
-            JSON.stringify(parts),
-            part.modelId,
-            providerId,
-            now + 1,
-        );
-    } else
-        db.prepare(
-            "UPDATE ai_messages SET parts_json=?,content=?,projection=? WHERE id=?",
-        ).run(
-            JSON.stringify(parts),
-            content,
-            projectMessage("assistant", content),
-            taskId,
-        );
+    replaceImageSlot(db, p, part);
     insertAsset(db, userId, asset, {
         kind: "image",
         id: imageId,
@@ -314,8 +360,8 @@ export function storeImage(
         p.modelPk,
         part.modelId,
         part.providerName,
-        p.size,
-        p.prompt,
+        part.size,
+        part.prompt,
         asset.size,
         asset.mimeType,
         now,

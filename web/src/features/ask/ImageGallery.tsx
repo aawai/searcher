@@ -1,19 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type {
     GalleryItem,
     GalleryPage,
     ImageResultPart,
 } from "@shared/ai/image-studio.ts";
-import type { AiSpace } from "@shared/ai/spaces.ts";
+import { SearchField, StatusBanner } from "../../components/searcher/semantic.tsx";
+import { ImageSave, useApplyImageAsWallpaper } from "./ImageSave.tsx";
+import "./image-gallery.css";
 import { api, json } from "../../lib/api.ts";
 import { Button } from "../../components/ui/button.tsx";
 import {
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from "../../components/ui/select.tsx";
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from "../../components/ui/dropdown-menu.tsx";
 import {
     AlertDialog,
     AlertDialogContent,
@@ -55,6 +57,18 @@ export function ImageDetail({
     removed: () => void;
 }) {
     const can = useAiAccess();
+    const canWrite = can("images", "write");
+    const canSource = canWrite && can("spaces", "write") && can("knowledge", "write");
+    const [save, setSave] = useState<"source" | "icon" | "document">();
+    const [showVersions, setShowVersions] = useState(false);
+    const [applying, setApplying] = useState(false);
+    const applyImageAsWallpaper = useApplyImageAsWallpaper();
+    const [notice, setNotice] = useState("");
+    useEffect(() => {
+        if (!notice) return;
+        const timer = setTimeout(() => setNotice(""), 3000);
+        return () => clearTimeout(timer);
+    }, [notice]);
     const [versions, setVersions] = useState<Version[]>([]);
     const [choosing, setChoosing] = useState(false);
     const [compare, setCompare] = useState("");
@@ -100,6 +114,16 @@ export function ImageDetail({
             setError(e instanceof Error ? e.message : "删除失败");
         }
     }
+    if (save && canWrite && (save !== "source" || canSource))
+        return (
+            <div className="image-studio-panel">
+                <Button onClick={() => setSave(undefined)}>返回当前图片</Button>
+                <ImageSave kind={save} part={part} done={() => {
+                    setSave(undefined);
+                    setNotice("已保存");
+                }} />
+            </div>
+        );
     if (choosing)
         return (
             <>
@@ -125,7 +149,7 @@ export function ImageDetail({
                         onClick={() => setPreview(index)}
                     >
                         <img
-                            src={imageUrl(item.id)}
+                            src={imageUrl(item.id, "grid")}
                             alt={names.get(item.id) ?? "预览图片"}
                         />
                         {names.get(item.id)}
@@ -138,64 +162,79 @@ export function ImageDetail({
                 {storage(part.bytes)}
             </p>
             <div className="image-studio-tools">
-                {can("images", "send") && <>
-                <Button
-                    variant="default"
-                    onClick={() =>
-                        actions.compose({
-                            edit: true,
-                            prompt: "",
-                            sourceId: part.imageId,
-                            sourceLabel: names.get(part.imageId) ?? `第 ${part.position} 张`,
-                            count: 1,
-                        })
-                    }
-                >
-                    编辑此图
-                </Button>
-                {origin && part.sourceId?.startsWith("attachment:") &&
-                origin.conversationId !== actions.conversationId ? (
-                    <Button onClick={() => actions.open(origin.conversationId, origin.messageId)}>
-                        回原对话重新生成
-                    </Button>
-                ) : (
-                    <Button onClick={() => actions.compose(reusable(part))}>
-                        重新生成
+                {can("images", "send") && (
+                    <Button variant="default" onClick={() => actions.compose({
+                        edit: true, prompt: "", sourceId: part.imageId,
+                        sourceLabel: names.get(part.imageId) ?? `第 ${part.position} 张`, count: 1,
+                    })}>
+                        编辑此图
                     </Button>
                 )}
-                <Button
-                    onClick={() =>
-                        actions.compose({
-                            prompt: part.prompt,
-                            count: 1,
-                            edit: false,
-                        })
-                    }
-                >
-                    仅复用提示词
-                </Button>
-                </>}
-                <Button
-                    onClick={() =>
-                        compare ? setCompare("") : setChoosing(true)
-                    }
-                >
-                    {compare ? "结束比较" : "与图库图片比较"}
-                </Button>
-                {can("images", "write") && (
-                    <Button onClick={() => actions.save(part)}>另存</Button>
+                <a href={imageUrl(part.imageId, "download")} download={fileName(part)}>下载</a>
+                {canWrite && (
+                    <Button disabled={applying} data-agent-confirm="设为壁纸" onClick={async () => {
+                        setApplying(true);
+                        setError("");
+                        setNotice("");
+                        try {
+                            await applyImageAsWallpaper(part.imageId, part.bytes);
+                            setNotice("已设为壁纸");
+                        } catch (e) {
+                            setError(e instanceof Error ? e.message : "设置壁纸失败");
+                        } finally {
+                            setApplying(false);
+                        }
+                    }}>
+                        {applying ? "设置中…" : "设为壁纸"}
+                    </Button>
                 )}
-                <a
-                    href={imageUrl(part.imageId, "download")}
-                    download={fileName(part)}
-                >
-                    下载原图
-                </a>
+                <DropdownMenu>
+                    <DropdownMenuTrigger render={<Button variant="ghost" data-ask-action="image-more" aria-label="更多图片操作" />}>
+                        更多
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" aria-label="图片操作">
+                        {canWrite && <>
+                            <DropdownMenuItem onClick={() => setSave("icon")}>设为应用图标</DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => setSave("document")}>插入文档</DropdownMenuItem>
+                            {canSource && <DropdownMenuItem onClick={() => setSave("source")}>存为空间参考图</DropdownMenuItem>}
+                        </>}
+                        {can("images", "send") && <>
+                            {origin && part.sourceId?.startsWith("attachment:") && origin.conversationId !== actions.conversationId ? (
+                                <DropdownMenuItem onClick={() => actions.open(origin.conversationId, origin.messageId)}>
+                                    回原对话重新生成
+                                </DropdownMenuItem>
+                            ) : (
+                                <DropdownMenuItem onClick={() => actions.compose(reusable(part))}>重新生成</DropdownMenuItem>
+                            )}
+                            <DropdownMenuItem onClick={() => actions.compose({ prompt: part.prompt, count: 1, edit: false })}>
+                                仅复用提示词
+                            </DropdownMenuItem>
+                        </>}
+                        <DropdownMenuItem data-ask-action="image-versions" onClick={() => {
+                            if (showVersions) setCompare("");
+                            setShowVersions(!showVersions);
+                        }}>
+                            {showVersions ? "收起版本比较" : "版本比较"}
+                        </DropdownMenuItem>
+                        {origin && <DropdownMenuItem onClick={() => actions.open(origin.conversationId, origin.messageId)}>
+                            回原对话
+                        </DropdownMenuItem>}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem variant="destructive" data-ask-action="image-remove" onClick={() =>
+                            api<Impact>(path + "/impact").then(setImpact).catch((e) => setError(e.message))
+                        }>
+                            删除
+                        </DropdownMenuItem>
+                    </DropdownMenuContent>
+                </DropdownMenu>
             </div>
+            <StatusBanner presentation="floating" tone="success" open={!!notice}>{notice}</StatusBanner>
             {can("images", "send") && <p className="image-studio-meta">修改会保留原图并创建新版本。重新生成是新任务，可能再次收费。</p>}
-            {versions.length > 1 && (
-                <details open>
-                    <summary>版本关系与比较</summary>
+            {showVersions && (
+                <div className="image-studio-panel">
+                    <Button onClick={() => compare ? setCompare("") : setChoosing(true)}>
+                        {compare ? "结束比较" : "与图库图片比较"}
+                    </Button>
                     {versions.map((version) => (
                         <div className="image-studio-tools" key={version.id}>
                             <span>
@@ -241,19 +280,8 @@ export function ImageDetail({
                             </Button>
                         </div>
                     ))}
-                </details>
+                </div>
             )}
-            <Button
-                variant="ghost-danger"
-                data-ask-action="image-remove"
-                onClick={() =>
-                    api<Impact>(path + "/impact")
-                        .then(setImpact)
-                        .catch((e) => setError(e.message))
-                }
-            >
-                删除图片
-            </Button>
             {error && <p role="alert">{error}</p>}
             <AlertDialog
                 open={!!impact}
@@ -295,31 +323,76 @@ export function ImageDetail({
         </div>
     );
 }
+function groupDays(items: GalleryItem[]) {
+    const days = new Map<string, { date: Date; items: GalleryItem[]; offset: number }>();
+    for (const item of items) {
+        const date = new Date(item.createdAt);
+        const key = date.toDateString();
+        const group = days.get(key);
+        if (group) group.items.push(item);
+        else days.set(key, { date, items: [item], offset: 0 });
+    }
+    let offset = 0;
+    for (const day of days.values()) {
+        day.offset = offset;
+        offset += day.items.length;
+    }
+    return Array.from(days.values());
+}
+
+function dayLabel(date: Date, today: Date) {
+    if (date.toDateString() === today.toDateString()) return "今天";
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1);
+    if (date.toDateString() === yesterday.toDateString()) return "昨天";
+    const year = date.getFullYear() === today.getFullYear() ? "" : date.getFullYear() + " 年 ";
+    return year + (date.getMonth() + 1) + " 月 " + date.getDate() + " 日";
+}
+
+function GalleryTile({ item, ordinal, select }: {
+    item: GalleryItem;
+    ordinal: number;
+    select: (item: GalleryItem) => void;
+}) {
+    const [actual, setActual] = useState<number>();
+    const dimensions = /^(\d+)[x:](\d+)$/.exec(item.size);
+    const ratio = actual ?? (dimensions ? Number(dimensions[1]) / Number(dimensions[2]) : 1);
+    return (
+        <Button
+            variant="content"
+            className="image-gallery__tile"
+            aria-label={item.prompt + "，第 " + ordinal + " 张"}
+            onClick={() => select(item)}
+        >
+            <img
+                loading="lazy"
+                decoding="async"
+                src={imageUrl(item.imageId, "grid")}
+                alt={item.prompt}
+                style={{ aspectRatio: String(ratio) }}
+                onLoad={({ currentTarget }) => {
+                    const { naturalWidth, naturalHeight } = currentTarget;
+                    if (naturalHeight && naturalWidth / naturalHeight !== ratio)
+                        setActual(naturalWidth / naturalHeight);
+                }}
+            />
+            <span aria-hidden="true">{item.prompt}</span>
+        </Button>
+    );
+}
+
 export function ImageGallery({
     actions,
+    close,
     pick,
+    title,
 }: {
     actions: ImageActions;
+    close?: React.ReactNode;
     pick?: (item: GalleryItem) => void;
+    title?: React.ReactNode;
 }) {
-    const filters = useRef<HTMLFieldSetElement>(null);
-    function filter() {
-        const q = new URLSearchParams();
-        for (const field of filters.current!.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input,select")) {
-            const key = field.name;
-            const val = field.value.trim();
-            if (!val) continue;
-            if (key === "from" || key === "to") {
-                const date = new Date(val + "T00:00");
-                if (key === "to") date.setDate(date.getDate() + 1);
-                q.set(key, String(date.getTime()));
-            } else q.set(key, val);
-        }
-        setQuery(q.toString());
-        refresh();
-    }
-    const [spaces, setSpaces] = useState<AiSpace[]>([]);
-    const [spaceFilter, setSpaceFilter] = useState("");
+    const [input, setInput] = useState("");
     const [query, setQuery] = useState("");
     const [cursor, setCursor] = useState("");
     const [loadingMore, setLoadingMore] = useState(false);
@@ -327,28 +400,30 @@ export function ImageGallery({
     const [error, setError] = useState("");
     const [selected, setSelected] = useState<GalleryItem>();
     const [version, setVersion] = useState(0);
+    const more = useRef<HTMLButtonElement>(null);
+    const days = useMemo(() => page ? groupDays(page.items) : [], [page]);
+    const today = new Date();
     useEffect(() => {
-        const ctl = new AbortController();
-        api<AiSpace[]>("/api/ai/spaces", { signal: ctl.signal })
-            .then(setSpaces)
-            .catch((e) => {
-                if (!ctl.signal.aborted) setError(e.message);
-            });
-        return () => ctl.abort();
-    }, []);
+        if (input.trim() === query) return;
+        const timer = setTimeout(() => {
+            setQuery(input.trim());
+            setPage(undefined);
+            setCursor("");
+        }, 250);
+        return () => clearTimeout(timer);
+    }, [input, query]);
     useEffect(() => {
         const ctl = new AbortController();
         setError("");
-        const params = new URLSearchParams(query);
+        const params = new URLSearchParams();
+        if (query) params.set("q", query);
         if (cursor) params.set("cursor", cursor);
         api<GalleryPage>("/api/ai/images?" + params, { signal: ctl.signal })
             .then((next) => {
                 if (!ctl.signal.aborted)
-                    setPage((last) =>
-                        cursor && last
-                            ? { ...next, items: last.items.concat(next.items) }
-                            : next,
-                    );
+                    setPage((last) => cursor && last
+                        ? { ...next, items: last.items.concat(next.items) }
+                        : next);
             })
             .catch((e) => {
                 if (!ctl.signal.aborted) setError(e.message);
@@ -358,142 +433,77 @@ export function ImageGallery({
             });
         return () => ctl.abort();
     }, [query, cursor, version]);
-    function refresh() {
-        setPage(undefined);
-        setSelected(undefined);
-        setCursor("");
-        setVersion((v) => v + 1);
-    }
+    const next = page?.next;
+    useEffect(() => {
+        const button = more.current;
+        if (!button || selected || !next || error || loadingMore || typeof IntersectionObserver === "undefined") return;
+        const observer = new IntersectionObserver(([entry]) => {
+            if (entry.isIntersecting) button.click();
+        });
+        observer.observe(button);
+        return () => observer.disconnect();
+    }, [next, selected, error, loadingMore]);
     if (selected)
         return (
-            <>
+            <div className="image-studio-panel">
+                {title && <div className="sr-only">{title}</div>}
                 <div className="image-studio-tools">
-                    <Button onClick={() => setSelected(undefined)}>
-                        返回图库
-                    </Button>
-                    <Button
-                        variant="link"
-                        onClick={() =>
-                            actions.open(
-                                selected.conversationId,
-                                selected.messageId,
-                            )
-                        }
-                    >
-                        回原消息 · {selected.title}
-                    </Button>
+                    <Button onClick={() => setSelected(undefined)}>返回图库</Button>
+                    {close}
                 </div>
                 <ImageDetail
                     part={selected}
                     origin={selected}
                     actions={actions}
-                    removed={refresh}
+                    removed={() => {
+                        setSelected(undefined);
+                        setPage(undefined);
+                        setCursor("");
+                        setVersion((v) => v + 1);
+                    }}
                 />
-            </>
+            </div>
         );
     return (
-        <div className="image-studio-panel">
-            <fieldset className="image-studio-fields" ref={filters} aria-label="筛选图库"
-                onKeyDown={(event) => {
-                    if (event.key !== "Enter" || event.nativeEvent.isComposing ||
-                        !(event.target instanceof HTMLInputElement)) return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    filter();
-                }}>
-                <label>
-                    起始日期
-                    <input type="date" name="from" />
-                </label>
-                <label>
-                    结束日期
-                    <input type="date" name="to" />
-                </label>
-                <label>
-                    模型
-                    <input name="model" maxLength={200} />
-                </label>
-                <label>
-                    对话标题
-                    <input name="conversation" maxLength={200} />
-                </label>
-                {!!spaces.length && (
-                    <div className="flex flex-col gap-1">
-                        <span className="text-sm font-medium">空间</span>
-                        <input type="hidden" name="spaceId" value={spaceFilter} />
-                        <Select
-                            items={[
-                                { value: "__all__", label: "全部空间" },
-                                ...spaces.map((s) => ({ value: s.id, label: s.name })),
-                            ]}
-                            value={spaceFilter || "__all__"}
-                            onValueChange={(value) =>
-                                setSpaceFilter(value === "__all__" ? "" : (value ?? ""))
-                            }
-                        >
-                            <SelectTrigger aria-label="空间">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="__all__">全部空间</SelectItem>
-                                {spaces.map((s) => (
-                                    <SelectItem key={s.id} value={s.id}>
-                                        {s.name}
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                    </div>
-                )}
-                <Button type="button" onClick={filter}>筛选</Button>
-            </fieldset>
-            {error && <p role="alert">{error}</p>}
-            {page ? (
-                <>
-                    <p className="image-studio-meta">
-                        {page.total
-                            ? page.total + " 张 · 占用 " + storage(page.bytes)
-                            : query ? "没有符合条件的图片，请调整筛选条件。" : "图库暂无图片。生成成功后可在这里查看。"}
-                    </p>
-                    <div className="image-studio-grid">
-                        {page.items.map((item) => (
-                            <Button
-                                variant="content"
-                                key={item.imageId}
-                                onClick={() =>
-                                    pick ? pick(item) : setSelected(item)
-                                }
-                            >
-                                <img
-                                    loading="lazy"
-                                    decoding="async"
-                                    src={imageUrl(item.imageId)}
-                                    alt={item.prompt}
-                                />
-                                <span>
-                                    {new Date(
-                                        item.createdAt,
-                                    ).toLocaleDateString()}{" "}
-                                    · 第 {item.position} 张
-                                </span>
-                            </Button>
+        <div className="image-gallery">
+            <header className="image-gallery__header">
+                {title ?? <h2>图库</h2>}
+                {page && <span className="image-studio-meta">{page.total} 张 · {storage(page.bytes)}</span>}
+                <SearchField
+                    wrapperClassName="image-gallery__search"
+                    value={input}
+                    maxLength={200}
+                    onValueChange={setInput}
+                    clearLabel="清空搜索"
+                    placeholder="搜索提示词或对话标题"
+                    aria-label="搜索提示词或对话标题"
+                />
+                {close}
+            </header>
+            {!page && !error && <p role="status">加载中…</p>}
+            {page?.total === 0 && <p role="status">{query ? "没有匹配的图片" : "图库暂无图片"}</p>}
+            {days.map(({ date, items, offset }) => (
+                <section key={date.toDateString()}>
+                    <h3 className="image-gallery__day">
+                        {dayLabel(date, today)} <span className="image-studio-meta">{items.length} 张</span>
+                    </h3>
+                    <div className="image-gallery__wall">
+                        {items.map((item, index) => (
+                            <GalleryTile key={item.imageId} item={item} ordinal={offset + index + 1} select={pick ?? setSelected} />
                         ))}
                     </div>
-                    {page.next && (
-                        <Button
-                            disabled={loadingMore}
-                            onClick={() => {
-                                setLoadingMore(true);
-                                setCursor(page.next!);
-                                setVersion((v) => v + 1);
-                            }}
-                        >
-                            加载更多
-                        </Button>
-                    )}
-                </>
-            ) : (
-                !error && <p role="status">加载中…</p>
+                </section>
+            ))}
+            {error && <p role="alert">{error}</p>}
+            {!page && error && <Button onClick={() => setVersion((v) => v + 1)}>重试</Button>}
+            {next && (
+                <Button ref={more} disabled={loadingMore} onClick={() => {
+                    setLoadingMore(true);
+                    setCursor(next);
+                    setVersion((v) => v + 1);
+                }}>
+                    {loadingMore ? "加载中…" : "加载更多"}
+                </Button>
             )}
         </div>
     );

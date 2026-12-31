@@ -15,6 +15,9 @@ import type {
     AttachmentInput,
 } from "./types.ts";
 import { ConversationHeader } from "./ConversationHeader.tsx";
+import { generationAnnouncement, projectGeneration } from "./generation-overlay.ts";
+import { chatProgress } from "./useChatTasks.ts";
+import { uncertainOutcome, UncertainMessages } from "./GenerationStatus.tsx";
 import { ASK_SHARED_TARGET } from "./shared-target.ts";
 import type { SearcherComposerProps } from "./SearcherComposer.tsx";
 import { SearcherThread } from "./SearcherThread.tsx";
@@ -244,9 +247,24 @@ export function ConversationWorkspace({
         [scrollToMessage],
     );
     const latest = view?.reading.next ? branchMessages.at(-1)?.id : undefined;
-    const latestAssistantMessage = branchMessages.findLast(
-        (message) => message.role === "assistant",
-    );
+    const { session } = composerProps;
+    const task = session?.liveTask;
+    const local = session?.streaming && (!session.localTaskId || session.localTaskId === task?.taskId);
+    const projection = useMemo(() => view ? projectGeneration({
+        all: allMessages, reading: view.reading, leaf: view.leaf,
+        active: conversation?.activeLeafMessageId ?? null,
+        side: view.side?.id, local, progress: task && chatProgress(task),
+    }) : undefined, [view?.reading, view?.leaf, allMessages, conversation?.activeLeafMessageId, view?.side?.id, local, task]);
+    const uncertain = useMemo(() => {
+        let ids: Set<string> | undefined;
+        for (const item of session?.tasks.tasks ?? []) {
+            if (item.conversationId !== conversation?.id || item.kind !== "chat" || !uncertainOutcome(item)) continue;
+            const id = chatProgress(item)?.meta?.assistantMessageId ?? item.resultId;
+            if (id) (ids ??= new Set()).add(id);
+        }
+        return ids;
+    }, [session?.tasks.tasks, conversation?.id]);
+    const announcement = generationAnnouncement(branchMessages, view?.reading, projection);
     const activeModel = composerProps.models.find(
         (m) => m.id === composerProps.selectedModelId,
     );
@@ -265,14 +283,15 @@ export function ConversationWorkspace({
     }, [active, openSearch]);
 
     return (
+        <UncertainMessages.Provider value={uncertain}>
         <SearcherAssistantRuntimeProvider
             isRunning={isStreaming}
             draftCommand={draftCommand}
             draftKey={draftKey}
             onDraftChange={onDraftChange}
             onAttachmentCountChange={onAttachmentCountChange}
-            messages={view?.reading.messages ?? allMessages}
-            activeLeafMessageId={view?.reading.head ?? activeLeafMessageId}
+            messages={projection?.messages ?? allMessages}
+            activeLeafMessageId={projection?.head ?? activeLeafMessageId}
             supportsVision={composerProps.supportsVision ?? activeModel?.supportsVision ?? false}
             onNewMessage={onSend}
             onEditMessage={onEditAndResend}
@@ -356,23 +375,17 @@ export function ConversationWorkspace({
                             onSelectTurn={handleSelectMapTurn}
                             isStreaming={isStreaming}
                             isAwaitingMeta={
-                                isStreaming &&
-                                latestAssistantMessage?.status !== "streaming"
+                                isStreaming && (!task || task.kind === "chat") &&
+                                announcement.status !== "streaming"
                             }
-                            streamingTextLength={
-                                isStreaming &&
-                                latestAssistantMessage?.status === "streaming"
-                                    ? latestAssistantMessage.content.length
-                                    : 0
-                            }
-                            terminalMessageStatus={
-                                latestAssistantMessage?.status ?? null
-                            }
+                            streamingTextLength={isStreaming ? announcement.length : 0}
+                            terminalMessageStatus={announcement.status}
                             modelsLoaded={modelsLoaded}
                         />
                     </>
                 )}
             </section>
         </SearcherAssistantRuntimeProvider>
+        </UncertainMessages.Provider>
     );
 }

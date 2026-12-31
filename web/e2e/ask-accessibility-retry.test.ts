@@ -126,6 +126,7 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
         async (page) => {
             const conversationId = `ask_ux_204_${crypto.randomUUID()}`;
             const requests: ChatStreamRequest[] = [];
+            const stopped: string[] = [];
             let canonicalConversation: ConversationFullData | null = null;
             let citationDocument:
                 | Pick<DocumentDto, "id" | "displayTitle">
@@ -293,11 +294,16 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
                                 controller.close();
                             },
                         }),
-                        { headers: { "Content-Type": "text/event-stream" } },
+                        { headers: { "Content-Type": "text/event-stream", "X-Ai-Task-Id": "turn-" + n } },
                     );
                 };
             }, { conversationId });
 
+            await page.route("**/api/ai/tasks/*/cancel", async (route) => {
+                const request = route.request();
+                stopped.push(request.method() + " " + new URL(request.url()).pathname);
+                await route.fulfill({ json: { status: true, data: { status: "cancel_requested" } } });
+            });
             await page.route(
                 url=>url.pathname===`/api/ai/conversations/${conversationId}`,
                 (route) =>
@@ -549,6 +555,7 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
             await retryButton.click();
             await assertCompletedNoAlert(page, "中断后重试成功");
             assertEquals(requests.length, 4);
+            assertEquals(stopped, ["POST /api/ai/tasks/turn-3/cancel"]);
             assertEquals(requests[3].message, "停下来后继续");
             assertEquals(requests[3].regenerateMessageId, "ask-assistant-3");
             assertEquals(requests[2].tools, {

@@ -1,10 +1,13 @@
 import type { ContextSelection } from "@shared/ai/context.ts";
 import { createRandomId } from "../../lib/random-id.ts";
 import type { ConversationFullData } from "../ask/types.ts";
+import type { ImageDraft } from "../ask/image-ui.ts";
 import type { WorkbenchDraft } from "../omnibox/workbench.ts";
 
 export interface NewDraft extends WorkbenchDraft {
     selection?: ContextSelection;
+    autoSend?: boolean;
+    imageRecovery?: { draft: ImageDraft; reason: string };
     temporary?: boolean;
 }
 

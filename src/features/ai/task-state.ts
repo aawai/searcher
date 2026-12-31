@@ -142,6 +142,21 @@ export function abandon(db: DatabaseSync, id: string) {
         )
         .get(id);
 }
+// Only image tasks creating their own conversation use their task id as its id.
+// Keep an idempotency tombstone but never leave a temporary prompt without a lease.
+export function discardEmptyImageConversation(db: DatabaseSync, userId: string, id: string) {
+    const deleted = db.prepare(`DELETE FROM ai_conversations WHERE id=? AND user_id=?
+        AND EXISTS (SELECT 1 FROM ai_tasks WHERE id=? AND user_id=? AND conversation_id=id
+            AND kind IN ('image-generation','image-editing'))
+        AND NOT EXISTS (SELECT 1 FROM ai_messages WHERE conversation_id=?) RETURNING history_enabled`)
+        .get(id, userId, id, userId, id);
+    if (!deleted) return false;
+    // Backup redaction also recognizes unbound temporary requests.
+    db.prepare("UPDATE ai_tasks SET conversation_id=NULL,payload_json=? WHERE id=?")
+        .run(deleted.history_enabled ? "{}" : '{"historyEnabled":false}', id);
+    return true;
+}
+
 export function redact(db: DatabaseSync, id: string, now?: number) {
     // An execution receipt need not contain a price. Keep authorization
     // for late billing independently of personal declarations.
@@ -150,7 +165,20 @@ export function redact(db: DatabaseSync, id: string, now?: number) {
     ).get(id);
     db.prepare("delete from ai_research where task_id=?").run(id);
     // A revoked worker cannot finish its streaming placeholder on restore.
+    const stagedImages = db.prepare(
+        `select m.id, m.parent_message_id parentId from ai_messages m
+         join ai_tasks t on t.id=m.task_id
+         where m.task_id=? and m.role='assistant' and m.status='streaming'
+         and t.kind in ('image-generation','image-editing')`,
+    ).all(id) as Array<{ id: string; parentId: string | null }>;
     db.prepare("delete from ai_messages where task_id=? and role='assistant' and status='streaming'").run(id);
+    for (const row of stagedImages) {
+        if (!row.parentId) continue;
+        db.prepare(
+            `delete from ai_messages where id=? and role='user'
+             and not exists (select 1 from ai_messages child where child.parent_message_id=ai_messages.id)`,
+        ).run(row.parentId);
+    }
     db.prepare(
         `update ai_tasks set request_hash=null,payload_json=null,
          target_json=case when ? then json_object(
@@ -175,7 +203,11 @@ export function purgeAccountTasks(db: DatabaseSync, userId: string, now: number)
     const rows = db.prepare(
         "select id,status from ai_tasks where user_id=? and payload_json is not null",
     ).all(userId) as Pick<TaskRow, "id" | "status">[];
-    for (const row of rows) redact(db, row.id, now);
+    for (const row of rows) {
+        if (row.status === "queued" || row.status === "running" || row.status === "cancel_requested")
+            discardEmptyImageConversation(db, userId, row.id);
+        redact(db, row.id, now);
+    }
     return rows;
 }
 export function purgeConversationTasks(

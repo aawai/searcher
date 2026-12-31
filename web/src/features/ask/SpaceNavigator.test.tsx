@@ -80,7 +80,7 @@ test.each([["行程", "行程"], ["École", "école"]])("memory replacement %s i
     );
 });
 
-test("仅本次背景与三种持久范围分开，切换范围须重新核对", async () => {
+test("仅本次背景与三种持久范围分开，无冲突按最终范围单步保存", async () => {
     const writes: unknown[] = [];
     await withMockFetch(async (input, init) => {
         if (typeof init?.body === "string")
@@ -105,18 +105,41 @@ test("仅本次背景与三种持久范围分开，切换范围须重新核对",
             setInputValue(content(), "周五出发", ctx.env.win);
             setInputValue(ctx.mustQuery<HTMLInputElement>("input"), "日期", ctx.env.win);
         });
-        await choose("记住这条");
         await choose("所有对话");
         expect(ctx.host.querySelector('[data-ask-action="confirm-memory"]')).toBeNull();
         await choose("本空间");
-        await choose("记住这条");
         expect(writes).toEqual([]);
-        await choose("确认保存");
+        expect(ctx.host.querySelector("form details")?.hasAttribute("open")).toBe(false);
+        await choose("记住这条");
         expect(writes).toEqual([{
             path: "/api/ai/spaces/s/memories", scope: "space", conversationId: null,
             topic: "日期", content: "周五出发", expiresAt: null,
         }]);
         expect(content().value).toBe("一次性资料");
+    }));
+});
+test.each([false, true])("隐藏记忆预检未命中自动保存，修订过期则停止（过期：%s）", async (stale) => {
+    const requests: unknown[] = [];
+    await withMockFetch(async (_input, init) => {
+        if (typeof init?.body === "string") {
+            const body = JSON.parse(init.body);
+            requests.push(body);
+            return okEnvelopeResponse({ conflict: stale ? { id: "old", revision: 8 } : null });
+        }
+        return okEnvelopeResponse([{
+            id: "old", scope: "space", enabled: true, status: "unavailable", revision: 7,
+        }]);
+    }, () => withMounted(async (ctx) => {
+        await ctx.render(<MemoryPanel spaceId="s" epoch={1} initialContent="新决定" />);
+        await ctx.actFlush(() => setInputValue(ctx.mustQuery<HTMLInputElement>("form input"), "预算", ctx.env.win));
+        await click(ctx, 'button[type="submit"]');
+        const target = { topic: "预算", scope: "space", conversationId: null };
+        expect(requests).toEqual([
+            { ...target, preview: true },
+            ...(stale ? [] : [{ ...target, content: "新决定", expiresAt: null }]),
+        ]);
+        expect(ctx.host.querySelector('[data-ask-action="confirm-memory"]')).toBeNull();
+        if (stale) expect(ctx.host.textContent).toContain("记忆已更新");
     }));
 });
 test("失效记忆仅按主题核对，确认后绑定原修订号并锁定提交中的表单", () => {
@@ -250,6 +273,8 @@ test("unresolved response from the previous account cannot refill a cleared navi
                 const state = useSpaces(owner);
                 return (
                     <SpaceNavigator
+                        activeId={null}
+                        streamingConversationIds={new Set()}
                         state={state}
                         onOpenSpace={vi.fn()}
                         onOpenConversation={vi.fn()}
@@ -350,6 +375,50 @@ test("temporary move confirms before saving, uses the returned revision and keep
         }),
     );
 });
+test("空间首页自然展开，空间导航深链可见且标记运行中对话", async ({ onTestFinished }) => {
+    const rows = Array.from({ length: 75 }, (_, i) => ({ id: String(i), title: "行程" + i, updatedAt: 1 }));
+    const state = {
+        userId: "u", loading: false, error: undefined, epoch: 1, refresh: vi.fn(),
+        spaces: [{
+            id: "s", name: "旅行", instruction: "", revision: 1, createdAt: 1, updatedAt: 1,
+            historySearch: false, toolPreference: "ask" as const, conversationCount: rows.length,
+            memoryCount: 0, sourceCount: 0,
+        }],
+    };
+    await withMockFetch(async () => okEnvelopeResponse(rows), () => withMounted(async (ctx) => {
+        let intersect!: () => void;
+        onTestFinished(() => { vi.unstubAllGlobals(); });
+        vi.stubGlobal("IntersectionObserver", class {
+            private callback: IntersectionObserverCallback;
+            constructor(callback: IntersectionObserverCallback) {
+                this.callback = callback;
+            }
+            observe(target: Element) {
+                intersect = () => this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+            }
+            disconnect() {}
+        });
+        const { SpaceHome } = await import("./SpaceHome.tsx");
+        const { SpaceNavigator } = await import("./SpaceNavigator.tsx");
+        const open = vi.fn();
+        await ctx.render(<SpaceHome spaceId="s" state={state} onOpenConversation={open}
+            onNewConversation={vi.fn()} onClose={vi.fn()} />);
+        expect(ctx.host.querySelectorAll(".ask-space-result")).toHaveLength(40);
+        expect(ctx.host.textContent).not.toMatch(/上一页|下一页/);
+        await ctx.actFlush(() => intersect());
+        expect(ctx.host.querySelectorAll(".ask-space-result")).toHaveLength(75);
+        await click(ctx, ".ask-space-result:last-of-type");
+        expect(open).toHaveBeenCalledWith("74");
+        await ctx.render(<SpaceNavigator state={state} activeId="52" streamingConversationIds={new Set(["52", "53"])}
+            onOpenSpace={vi.fn()} onOpenConversation={open} />);
+        await click(ctx, '[aria-label="展开对话：旅行"]');
+        expect(ctx.mustQuery('[aria-current="page"]').textContent).toBe("行程52");
+        expect(ctx.host.querySelectorAll('[aria-label="正在生成"]')).toHaveLength(2);
+        await click(ctx, '.ask-space-toggle');
+        expect(ctx.host.textContent).not.toContain("行程52");
+    }));
+});
+
 test("home search stays inside the chosen space and opens the exact message without creating a new conversation", () => {
     const requests: string[] = [];
     const handler = async (input: RequestInfo | URL) => {
@@ -428,6 +497,12 @@ test("home search stays inside the chosen space and opens the exact message with
             expect(create).not.toHaveBeenCalled();
             await click(ctx, 'button[type="submit"]');
             expect(create).toHaveBeenCalledWith(space, "");
+            const send = ctx.mustQuery<HTMLButtonElement>('[data-ask-action="space-chat"]');
+            expect(send.textContent).toBe("新建对话");
+            await ctx.actFlush(() => setInputValue(ctx.mustQuery<HTMLTextAreaElement>('textarea[aria-label="在空间内新建对话"]'), "  如何取票？  ", ctx.env.win));
+            expect(send.textContent).toBe("发送");
+            await ctx.actFlush(() => send.click());
+            expect(create).toHaveBeenLastCalledWith(space, "如何取票？");
         }),
     );
 });

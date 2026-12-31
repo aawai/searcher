@@ -3,6 +3,7 @@ import * as v from "valibot";
 import type { DatabaseStore } from "../../db/database.ts";
 import type {
     ImageRequest,
+    ImagePendingPart,
     ImageTarget,
 } from "../../shared/ai/image-studio.ts";
 import type { AiService } from "./service.ts";
@@ -13,6 +14,7 @@ import { AiServiceError } from "./errors.ts";
 import { imageArguments } from "./image-proposal.ts";
 import {
     imageSizes,
+    protocolImageSize,
     receiveOriginal,
     requestOriginal,
     validateOriginal,
@@ -20,7 +22,9 @@ import {
 } from "./image-protocol.ts";
 import {
     bindImageConversation,
-    finishImageBranch,
+    finishImageTurn,
+    stageImageTurn,
+    replaceImageSlot,
     guardImage,
     missing,
     sourceOf,
@@ -28,9 +32,6 @@ import {
 } from "./image-store.ts";
 import { publishAiChange } from "./ai-events.ts";
 
-function supportedSizes(protocol: keyof typeof imageSizes) {
-    return imageSizes[protocol];
-}
 const id = v.pipe(v.string(), v.minLength(1), v.maxLength(200));
 const rev = v.pipe(v.number(), v.integer(), v.minValue(0));
 const schema = v.strictObject({
@@ -45,9 +46,12 @@ const schema = v.strictObject({
     expectedBranchRevision: rev,
     expectedActiveLeafMessageId: v.nullable(id),
     size: id,
+    items: v.optional(v.pipe(v.array(v.strictObject({
+        size: id, prompt: v.optional(imageArguments.prompt),
+    })), v.minLength(1), v.maxLength(4))),
     sourceId: v.nullable(id),
 });
-export function parseImageRequest(value: unknown): ImageRequest {
+export function parseImageRequest(value: unknown) {
     const parsed = v.safeParse(schema, value);
     if (!parsed.success)
         throw new AiServiceError("请确认图片描述、数量和对话范围");
@@ -61,7 +65,9 @@ export function parseImageRequest(value: unknown): ImageRequest {
                 p.expectedBranchRevision))
     )
         throw new AiServiceError("请核对原图和目标对话");
-    return p;
+    const items = p.items?.map(({ size, prompt }) => ({ size, prompt: prompt ?? p.prompt })) ??
+        Array.from({ length: p.count }, () => ({ size: p.size, prompt: p.prompt }));
+    return { ...p, items, count: items.length };
 }
 export async function imageTargets(
     service: AiService,
@@ -96,7 +102,8 @@ export async function imageTargets(
             providerName: provider.name,
             configurationId: m.configurationId,
             origin: new URL(provider.baseUrl).origin,
-            sizes: supportedSizes(m.imageProtocol),
+            sizes: imageSizes[m.imageProtocol],
+            supportsCustomSize: m.imageProtocol === "openai",
             edit,
             preferred: m.id === preferred,
         });
@@ -112,7 +119,7 @@ export function imageExecutor(
     edit: boolean,
     now = Date.now,
 ): TaskExecutor {
-    async function resolve(userId: string, p: ImageRequest) {
+    async function resolve(userId: string, p: ReturnType<typeof parseImageRequest>) {
         const t = await service.providers.resolvePurposeModel(
             userId,
             edit ? "imageEditing" : "imageGeneration",
@@ -120,17 +127,15 @@ export function imageExecutor(
         );
         if (p.configurationId !== t.configurationId)
             throw new AiServiceError("模型配置已变化，请重新确认", 409);
-        if (
-            edit !== p.edit ||
-            !supportedSizes(t.imageProtocol)?.includes(p.size)
-        )
+        if (edit !== p.edit || !t.imageProtocol)
             throw new AiServiceError("模型不支持此操作或尺寸");
+        for (const item of p.items) protocolImageSize(t.imageProtocol, item.size);
         return t;
     }
     return {
         queued(db, { userId, taskId, payload }, timestamp) {
             const p = parseImageRequest(payload);
-            if (!p.conversationId && !p.historyEnabled)
+            if (!p.conversationId)
                 bindImageConversation(db, userId, taskId, p, timestamp);
         },
         async authorize({ userId, payload }, phase) {
@@ -151,12 +156,21 @@ export function imageExecutor(
             guardDispatchModel(db, input.userId, p.modelPk, p.configurationId, edit ? "imageEditing" : "imageGeneration");
             guardImage(db, input, p, now());
         },
+        interrupt(db, input) {
+            finishImageTurn(db, input, input.payload as ImageRequest, now(), "interrupt");
+        },
         async execute(ctx) {
             const { userId, taskId, signal } = ctx;
             const p = parseImageRequest(ctx.payload);
             if (p.count > ctx.budget.maxImages || p.count > ctx.budget.maxCalls)
                 throw new AiServiceError("张数超出本次预算");
             const { provider, model, imageProtocol } = await resolve(userId, p);
+            const slots = p.items.map<ImagePendingPart>(({ size, prompt }, index) => ({
+                type: "image-pending", taskId, position: index + 1, size, prompt,
+            }));
+            await ctx.checkpoint({ saved: 0, failed: [], count: p.count }, (db) =>
+                stageImageTurn(db, ctx, p, slots, model.modelId, provider.id, now()));
+            publishAiChange(userId, "conversation", p.conversationId ?? taskId);
             const apiKey = await readProviderKey(
                 provider,
                 service.encryptionKey,
@@ -178,7 +192,8 @@ export function imageExecutor(
             }
             const failed: number[] = [];
             let saved = 0;
-            for (let position = 1; position <= p.count; position++) {
+            for (const slot of slots) {
+                const { position, prompt, size } = slot;
                 signal.throwIfAborted();
                 const attempt = await ctx.reserve({ images: 1 });
                 await ctx.dispatch(attempt);
@@ -188,13 +203,13 @@ export function imageExecutor(
                     modelId: model.modelId,
                     protocol: imageProtocol,
                     providerProtocol: provider.protocol,
-                    prompt: p.prompt,
-                    size: p.size,
+                    prompt,
+                    size,
                     reference,
                     signal,
                     fetchFn: service.fetchFn,
                 });
-                const usage: AttemptUsage = { costMicros: null, size: p.size, inputImages: reference ? 1 : 0 };
+                const usage: AttemptUsage = { costMicros: null, size: protocolImageSize(imageProtocol, size), inputImages: reference ? 1 : 0 };
                 const original = await receiveOriginal(
                     response,
                     service.fetchFn,
@@ -203,7 +218,7 @@ export function imageExecutor(
                     signal,
                 );
                 if (!original || signal.aborted) {
-                    await ctx.settle(attempt, usage);
+                    await ctx.settle(attempt, usage, (db) => replaceImageSlot(db, p, slot));
                     failed.push(position);
                 } else {
                     const imageId = crypto.randomUUID();
@@ -228,25 +243,20 @@ export function imageExecutor(
                                         assetId: asset.id,
                                         mimeType: asset.mimeType,
                                         bytes: asset.size,
-                                        size: p.size,
-                                        prompt: p.prompt,
+                                        size,
+                                        prompt,
                                         modelPk: model.id,
                                         modelId: model.modelId,
                                         providerName: provider.name,
                                     },
                                     asset,
-                                    provider.id,
                                     now(),
                                 ),
                             ),
                     );
                     saved++;
-                    publishAiChange(
-                        userId,
-                        "conversation",
-                        p.conversationId ?? taskId,
-                    );
                 }
+                publishAiChange(userId, "conversation", p.conversationId ?? taskId);
                 await ctx.checkpoint({ saved, failed, count: p.count });
                 if (
                     (usage.images ?? 0) > 1 ||
@@ -268,10 +278,7 @@ export function imageExecutor(
                         ? undefined
                         : "部分请求未完成或未返回有效图片，请核对用量",
                 resultId: saved ? taskId : undefined,
-                commit:
-                    saved === p.count
-                        ? (db) => finishImageBranch(db, userId, taskId, p, now())
-                        : undefined,
+                commit: (db) => finishImageTurn(db, ctx, p, now()),
                 advance: {
                     branchRevision: p.expectedBranchRevision + 1,
                     revision: p.expectedRevision,

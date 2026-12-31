@@ -1,4 +1,5 @@
 import type { GenerationConfig, ReasoningEffort } from "./reasoning.ts";
+import type { ImageFailedPart, ImagePendingPart, ImageProposalPart, ImageResultPart } from "./image-studio.ts";
 import type { ChatSuggestion, ModelFields, ProviderSelection } from "./provider-preview.ts";
 import type { AuthMode, ProtocolChoice, ProviderProtocol } from "./provider-protocol.ts";
 import type {
@@ -304,9 +305,12 @@ export type MessageContentPart =
     | ToolResultPart
     | SourcesPart
     | MetricsPart
-    | { type: "image-deleted" }
-    | import("./image-studio.ts").ImageResultPart
-    | import("./image-studio.ts").ImageProposalPart;
+    | { type: "image-deleted"; position?: number }
+    | { type: "research-report"; taskId: string; title: string; evidenceCount: number }
+    | ImagePendingPart
+    | ImageFailedPart
+    | ImageResultPart
+    | ImageProposalPart;
 export interface AiMessageDto {
     id: string;
     conversationId: string;
@@ -326,6 +330,7 @@ export interface AiMessageDto {
     providerId: string | null;
     modelId: string | null;
     status: MessageStatus;
+    uncertainOutcome?: boolean;
     variantGroupId: string | null;
     inputTokens: number | null;
     outputTokens: number | null;

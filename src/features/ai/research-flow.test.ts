@@ -19,6 +19,7 @@ import { registerResearchRoutes } from "./research.route.ts";
 import { channel } from "./research-executor.ts";
 import { controlResearch } from "./research.route.ts";
 import { readRecord, saveReport, report } from "./research-state.ts";
+import { redact } from "./task-state.ts";
 import { fetchWebpage, WEBPAGE_FETCH_TIMEOUT_MS } from "./webpage-fetch.ts";
 import type { ResearchRequest, ResearchScope } from "@shared/ai/research.ts";
 import type { DatabaseStore } from "../../db/database.ts";
@@ -165,6 +166,7 @@ it("预算耗尽后不再访问下一站，部分证据可幂等保存，隔离�
         expect(result.attempts[0].costMicros).toBeNull();
         await store.nativeTransaction((db) => {
             expect(() => saveReport(db, SECOND_USER.id, t.taskId, 2)).toThrow();
+            expect(readRecord(db, user, t.taskId).messageId).toBeTruthy();
             const mid = saveReport(db, user, t.taskId, 3);
             expect(saveReport(db, user, t.taskId, 4)).toBe(mid);
             const row = db
@@ -474,7 +476,8 @@ it("联合研究只把计划交给全网搜索，冲突双方可核验，保存�
             expect(modelPayload).toContain("内部产量上升");
             expect(modelPayload).not.toContain("不应外发的对话");
             const mid = await store.nativeTransaction((db) => {
-                const mid = saveReport(db, user, taskId, 5);
+                const mid = readRecord(db, user, taskId).messageId!;
+                expect(saveReport(db, user, taskId, 5)).toBe(mid);
                 const row = db
                     .prepare(
                         "select content,context_json from ai_messages where id=?",
@@ -568,7 +571,8 @@ it.each([
             const { taskId } = await tasks.submit(user, request(p));
             expect((await tasks.wait(user, taskId)).status).toBe("partial");
             await store.nativeTransaction((db) => {
-                const mid = saveReport(db, user, taskId, 5);
+                const mid = readRecord(db, user, taskId).messageId!;
+                expect(saveReport(db, user, taskId, 5)).toBe(mid);
                 const row = db.prepare("select status,context_json from ai_messages where id=?").get(mid)!;
                 expect(row.status).toBe("interrupted");
                 expect(JSON.parse(String(row.context_json)).verification).toBe("partial");
@@ -593,7 +597,8 @@ it("部分报告只保存缺口原因，不复制资料标题、网址参数、�
             const { taskId } = await tasks.submit(user, request(p));
             expect((await tasks.wait(user, taskId)).status).toBe("partial");
             await store.nativeTransaction((db) => {
-                const mid = saveReport(db, user, taskId, 5);
+                const mid = readRecord(db, user, taskId).messageId!;
+                expect(saveReport(db, user, taskId, 5)).toBe(mid);
                 const row = db.prepare("select content,projection from ai_messages where id=?").get(mid)!;
                 expect(row.content).toContain("检索 1/2 段");
                 expect(row.content).toContain("正文节选");
@@ -648,16 +653,37 @@ it("限站的跳转逐次计量，虚构引用不能作为核验报告", () =>
                     })
                   : source(),
     ));
-it("独立研究接口在重载后找回进度，非所有者无法读取或保存，分支变化阻止覆盖", () =>
+it("研究历史只隐藏已失效资料对应的计划，保留同对话其他报告", () =>
+    fixture(async (tasks, store, p, _out, service, app) => {
+        const firstTask = await tasks.submit(user, request(p));
+        await tasks.wait(user, firstTask.taskId);
+        const current = await store.nativeTransaction((db) =>
+            db.prepare("select revision,branch_revision from ai_conversations where id='r'").get()!,
+        );
+        await jointSources(service, store, p);
+        const secondTask = await tasks.submit(user, {
+            ...request({ ...p, plan: "保密计划", web: false, search: null, pages: [first],
+                revision: Number(current.revision), branchRevision: Number(current.branch_revision) }),
+            requestKey: "second",
+        });
+        await tasks.wait(user, secondTask.taskId);
+        const history = async () => (await (await app.request("/api/ai/research/history/r")).json()).data;
+        expect(await history()).toHaveLength(2);
+        await store.nativeTransaction((db) => db.exec("delete from ai_source_links where source_id='s'"));
+        expect(await history()).toEqual([{ taskId: firstTask.taskId, plan: "对比两份资料", createdAt: expect.any(Number) }]);
+        expect((await app.request("/api/ai/research/" + firstTask.taskId)).status).toBe(200);
+    }));
+
+it("研究自动写入一次，非所有者不可见，清理运行记录后仍可查看完整报告", () =>
     fixture(async (tasks, store, p, _out, _service, app) => {
         const { taskId } = await tasks.submit(user, request(p));
         await tasks.wait(user, taskId);
         const path = "/api/ai/research/" + taskId;
         const history = "/api/ai/research/history/r";
         const other = { headers: { "x-test-viewer": "other" } };
-        expect((await (await app.request(history)).json()).data[0].taskId).toBe(
-            taskId,
-        );
+        expect((await (await app.request(history)).json()).data[0]).toMatchObject({
+            taskId, plan: p.plan,
+        });
         expect((await (await app.request(history, other)).json()).data).toEqual(
             [],
         );
@@ -668,14 +694,49 @@ it("独立研究接口在重载后找回进度，非所有者无法读取或保�
         ).toBe(404);
         const response = await app.request(path);
         expect(response.status).toBe(200);
-        expect((await response.json()).data.report).toContain("根据证据推断 [W1]");
-        await store.nativeTransaction((db) =>
-            db
-                .prepare(
-                    "update ai_conversations set branch_revision=1 where id='r'",
-                )
-                .run(),
-        );
+        const progress = (await (await app.request(path + "?view=progress")).json()).data;
+        expect(progress).toMatchObject({ status: "succeeded", evidenceCount: 2 });
+        expect(progress).not.toHaveProperty("request");
+        expect(progress).not.toHaveProperty("evidence");
+        expect(progress).not.toHaveProperty("report");
+        const record = (await response.json()).data;
+        expect(record.report).toContain("根据证据推断 [W1]");
+        expect(record.messageId).toBeTruthy();
+        const saved = await app.request(path + "/save", { method: "POST" });
+        expect((await saved.json()).data.messageId).toBe(record.messageId);
+        await store.nativeTransaction((db) => {
+            redact(db, taskId);
+            const rows = db.prepare("select id,content,context_json,parts_json from ai_messages where task_id=?").all(taskId);
+            expect(rows).toHaveLength(1);
+            const [row] = rows;
+            expect(row.id).toBe(record.messageId);
+            expect(row.content).toContain("根据证据推断 [W1]");
+            expect(JSON.parse(String(row.context_json))).toMatchObject({ verification: "verified", expectedCalls: 3 });
+            expect(JSON.parse(String(row.parts_json))).toMatchObject([
+                { type: "research-report", taskId, title: p.plan, evidenceCount: 2 },
+                { type: "sources", sources: [{ url: first }, { url: second }] },
+            ]);
+            expect(db.prepare("select active_leaf_message_id,branch_revision from ai_conversations where id='r'").get())
+                .toMatchObject({ active_leaf_message_id: record.messageId, branch_revision: 1 });
+        });
+        expect((await app.request(path)).status).toBe(404);
+    }));
+
+it("没有成果写入权限时不自动保存，恢复权限后仍禁止覆盖变更后的分支", () =>
+    fixture(async (tasks, store, p, _out, _service, app) => {
+        vi.stubEnv("AI_ROLLOUT", "*=send,artifacts=read");
+        let taskId: string;
+        try {
+            ({ taskId } = await tasks.submit(user, request(p)));
+            expect((await tasks.wait(user, taskId)).status).toBe("succeeded");
+            await store.nativeTransaction((db) => {
+                expect(readRecord(db, user, taskId).messageId).toBeNull();
+                db.exec("update ai_conversations set branch_revision=1 where id='r'");
+            });
+        } finally {
+            vi.unstubAllEnvs();
+        }
+        const path = "/api/ai/research/" + taskId;
         expect(
             (await app.request(path + "/save", { method: "POST" })).status,
         ).toBe(409);

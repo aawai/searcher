@@ -4,6 +4,18 @@ import { projectMessage, projectTitle } from '@shared/ai/projection.ts';
 
 const user = TEST_USER.id;
 const mock = { models:['model'], chatText:'可见的回答' };
+
+test('完整和部分研究报告均不能通过聊天重新生成', async () => {
+    await withAiService({mock}, async ({service, store}) => {
+        const {conversationId, messageId} = (await collectChatStream(service.streamChat(user, {message:'提问'}))).meta!;
+        for (const status of ['interrupted', 'complete']) {
+            await store.nativeTransaction(db => db.prepare('UPDATE ai_messages SET status=?,parts_json=? WHERE id=?')
+                .run(status, JSON.stringify([{type:'research-report', taskId:'research', title:'研究', evidenceCount:1}]), messageId));
+            await expect(collectChatStream(service.streamChat(user, {conversationId, regenerateMessageId:messageId, message:''})))
+                .rejects.toMatchObject({statusCode:409, message:expect.stringContaining('研究报告')});
+        }
+    });
+});
 const quoted = '<referenced_notes>\n[引用笔记 1] 报价\n不能命中的编号 P5529\n</referenced_notes>\n\n费用是多少？';
 
 test('只投影旧协议后的问题，不把不确定片段、隐藏推理和系统消息当作历史正文',()=>{
@@ -57,6 +69,10 @@ test('窗口 A→B→A 不能被旧流覆盖；旧结果仍位于提交时的父
         const start=await service.getConversation(user,cid);
         const stream=service.streamChat(user,{conversationId:cid,message:'在途请求',expectedBranchRevision:1,expectedActiveLeafMessageId:first.messageId});
         const meta=(await stream.next()).value!.data as typeof first;
+        const window = await service.getConversation(user, cid, {limit:1});
+        expect(window.messages.find(m => m.id === meta.userMessageId)).toMatchObject({content:'在途请求'});
+        expect(window.messages.find(m => m.id === meta.messageId)).toMatchObject({status:'streaming'});
+        expect(window.messages.find(m => m.id === meta.messageId)?.unloaded).not.toBe(true);
         await service.updateConversation(user,cid,{activeLeafMessageId:first.userMessageId,expectedBranchRevision:1});
         await service.updateConversation(user,cid,{activeLeafMessageId:first.messageId,expectedBranchRevision:2});
         const result=await collectChatStream(stream);
@@ -68,6 +84,22 @@ test('窗口 A→B→A 不能被旧流覆盖；旧结果仍位于提交时的父
         await expect(service.updateConversation(user,cid,{activeLeafMessageId:meta.messageId,expectedBranchRevision:1})).rejects.toMatchObject({statusCode:409});
         await expect(service.updateConversation(user,cid,{activeLeafMessageId:other.messageId,expectedBranchRevision:3})).rejects.toMatchObject({statusCode:404});
         for(const owner of [SECOND_USER,ADMIN_USER]) await expect(service.getConversation(owner.id,cid)).rejects.toMatchObject({statusCode:404});
+    });
+});
+
+test('切出时不关闭有持久任务的会话，终态后才允许关闭', async () => {
+    await withAiService({mock}, async ({service, store}) => {
+        const { conversationId } = (await collectChatStream(service.streamChat(user,{message:'准备研究'}))).meta!;
+        for (const [kind, status] of [['research','queued'],['image-generation','running'],['chat','cancel_requested']]) {
+            await store.nativeTransaction(db => db.prepare(
+                `INSERT INTO ai_tasks(id,user_id,key_hash,kind,payload_json,provider_id,model_id,conversation_id,budget_json,confirmed,status,created_at,updated_at)
+                 VALUES(?,?,?,?,'{}','p','m',?,'{}',1,?,1,1)`,
+            ).run(kind, user, kind, kind, conversationId, status));
+            expect(await service.updateConversation(user, conversationId, {closed:true, favorite:true}))
+                .toMatchObject({closedAt:null, favoriteAt:expect.any(Number)});
+            await store.nativeTransaction(db => db.prepare("UPDATE ai_tasks SET status='cancelled' WHERE id=?").run(kind));
+        }
+        expect((await service.updateConversation(user, conversationId, {closed:true})).closedAt).not.toBeNull();
     });
 });
 
@@ -120,5 +152,19 @@ test("原始正文与安全投影不同或投影为空时，分段读取和导�
             expect(output.content).toContain('预算 first');
             expect(output.content).not.toMatch(/敏感|"projection"/);
         }
+    });
+});
+
+test("JSON 导出保留 research-report 摘要 part", async () => {
+    await withAiService({ mock }, async ({ service, store }) => {
+        const first = (await collectChatStream(service.streamChat(user, { message: "研究问题" }))).meta!;
+        const id = first.conversationId;
+        const part = { type: "research-report", taskId: "t1", title: "报告", evidenceCount: 2 };
+        await store.nativeTransaction((db) => {
+            db.prepare("UPDATE ai_messages SET parts_json=? WHERE id=?")
+                .run(JSON.stringify([part]), first.messageId);
+        });
+        const exported = await service.exportConversation(user, id, "json");
+        expect(JSON.parse(exported.content).messages.find((m: { id: string }) => m.id === first.messageId).parts).toEqual([part]);
     });
 });

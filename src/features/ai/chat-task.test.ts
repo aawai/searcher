@@ -16,16 +16,56 @@ import {
 } from "./test-helpers.ts";
 import type { TaskRequest } from "@shared/ai/tasks.ts";
 import * as spaces from "./space-service.ts";
+import * as changes from "./ai-events.ts";
 import * as persistence from "./chat-persistence.ts";
 import { DocumentsService } from "../documents/service.ts";
 import { configurationId } from "./capability-policy.ts";
 import { prepareChat } from "./chat-plan.ts";
-import type { ChatProgress } from "./chat-task.ts";
+import type { ChatProgress, ChatTaskExecutor } from "./chat-task.ts";
 import type { ChatStreamRequest } from "./types.ts";
 import { AiTaskService } from "./task-service.ts";
 const owner = TEST_USER.id;
 const reply = (text: string) =>
     sseResponse([sseContent(text), sseUsage(11, 7), SSE_DONE]);
+
+test("任务、调用或回执不确定时，历史窗口和收藏响应保留警示并禁止重生成", async () => {
+    await withAiService({ mock: { models: ["gpt-4o"], chatText: "回答" } }, async ({ service, store }) => {
+        const task = await service.tasks.submit(owner, { kind: "chat", requestKey: "unknown-branch", payload: { message: "提问" } });
+        const result = await service.tasks.wait(owner, task.taskId);
+        const conversationId = result.conversationId!, messageId = result.resultId!;
+        const first = (result.progress as ChatProgress).meta!;
+        const next = (await collectChatStream(service.streamChat(owner, {
+            message: "继续", conversationId, expectedBranchRevision: 1, expectedActiveLeafMessageId: messageId,
+        }))).meta!;
+        for (const reason of ["task", "attempt", "receipt"]) {
+            await store.nativeTransaction((db) => {
+                db.prepare("UPDATE ai_tasks SET status=? WHERE conversation_id=?").run(reason === "task" ? "unknown" : "failed", conversationId);
+                db.prepare("UPDATE ai_task_attempts SET status=?, receipt_conflict=? WHERE task_id IN (SELECT id FROM ai_tasks WHERE conversation_id=?)")
+                    .run(reason === "attempt" ? "unknown" : "settled", Number(reason === "receipt"), conversationId);
+                db.prepare("UPDATE ai_messages SET status=? WHERE id=?").run(reason === "task" ? "interrupted" : reason === "attempt" ? "failed" : "complete", messageId);
+            });
+            for (const window of [undefined, { limit: 1, anchor: messageId }, { limit: 1, anchor: next.messageId }]) {
+                const { messages } = await service.getConversation(owner, conversationId, window);
+                const answer = messages.find((m) => m.id === messageId);
+                expect(answer?.uncertainOutcome).toBe(true);
+                if (window?.anchor === next.messageId) expect(answer?.unloaded).toBe(true);
+                expect(answer).not.toHaveProperty("taskId");
+                expect(messages.find((m) => m.id === first.userMessageId)?.uncertainOutcome).not.toBeTruthy();
+            }
+            const changed = await service.conversations.updateMessage(owner, conversationId, messageId, { favorite: true });
+            expect(changed.uncertainOutcome).toBe(true);
+            await expect(collectChatStream(service.streamChat(owner, { conversationId, regenerateMessageId: messageId, message: "" })))
+                .rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining("结果未知") });
+        }
+        await store.nativeTransaction((db) => {
+            db.prepare("UPDATE ai_task_attempts SET user_id=? WHERE task_id IN (SELECT id FROM ai_tasks WHERE conversation_id=?)")
+                .run(SECOND_USER.id, conversationId);
+        });
+        const thread = await service.getConversation(owner, conversationId);
+        expect(thread.messages.find((m) => m.id === messageId)?.uncertainOutcome).not.toBeTruthy();
+        await expect(service.getConversation(SECOND_USER.id, conversationId)).rejects.toMatchObject({ statusCode: 404 });
+    });
+});
 
 test("只读首发允许普通和临时即时提问，拒绝写入任何对话偏好", async () => {
     await withAiService({ mock: { models: ["gpt-4o"], chatText: "回答" } }, async ({ service }) => {
@@ -42,6 +82,96 @@ test("只读首发允许普通和临时即时提问，拒绝写入任何对话�
             expect((await service.listConversations(owner))[0].interaction).toBeUndefined();
         } finally {
             vi.unstubAllEnvs();
+        }
+    });
+});
+
+function pauseExecution(chat: ChatTaskExecutor) {
+    const gate = Promise.withResolvers<void>();
+    const execute = chat.execute.bind(chat);
+    const spy = vi.spyOn(chat, "execute").mockImplementation(async (ctx) => {
+        await gate.promise;
+        return execute(ctx);
+    });
+    return {
+        resolve: gate.resolve,
+        dispose() {
+            gate.resolve();
+            spy.mockRestore();
+        },
+    };
+}
+
+test("正式历史对话 meta 前断连仍完成，创建即广播，同键重连不重复派发", async () => {
+    let calls = 0;
+    await withAiService({ mock: { models: ["gpt-4o"], onChat() {
+        calls++;
+        return reply("后台完成");
+    } } }, async ({ service }) => {
+        const publish = vi.spyOn(changes, "publishAiChange");
+        const gate = pauseExecution(service.chat);
+        const input = { requestKey: "detach", message: "提问" };
+        try {
+            const stream = await service.chat.immediate(owner, input);
+            await stream.cancel();
+            const observer = await service.chat.immediate(owner, input);
+            expect(observer.taskId).toBe(stream.taskId);
+            await observer.cancel();
+            gate.resolve();
+            const done = await service.tasks.wait(owner, stream.taskId);
+            expect(done).toMatchObject({ status: "succeeded", attempts: [{ status: "settled" }] });
+            expect(publish).toHaveBeenCalledWith(owner, "conversation", done.conversationId);
+            const replay = await service.chat.immediate(owner, input);
+            expect(replay.taskId).toBe(stream.taskId);
+            expect(await new Response(replay).text()).toContain("后台完成");
+            expect(calls).toBe(1);
+        } finally {
+            gate.dispose();
+            publish.mockRestore();
+        }
+    });
+});
+
+test.each([
+    ["send", { entry: "inline" }],
+    ["send", { entry: "editor" }],
+    ["send", { historyEnabled: false }],
+    ["write", {}],
+    ["read", {}],
+] as const)("断连取消：chat=%s %o", async (stage, params) => {
+    await withAiService({ mock: { models: ["gpt-4o"], chatText: "回答" } }, async ({ service }) => {
+        vi.stubEnv("AI_ROLLOUT", `*=send,chat=${stage}`);
+        const gate = pauseExecution(service.chat);
+        try {
+            const stream = await service.chat.immediate(owner, { message: "提问", ...params });
+            await stream.cancel();
+            gate.resolve();
+            expect(await service.tasks.wait(owner, stream.taskId)).toMatchObject({ status: "cancelled", attempts: [] });
+        } finally {
+            gate.dispose();
+            vi.unstubAllEnvs();
+        }
+    });
+});
+
+test.each([true, false])("续问未携带 historyEnabled，断连以原对话历史设置 %s 为准", async (historyEnabled) => {
+    await withAiService({ mock: { models: ["gpt-4o"], chatText: "回答" } }, async ({ service }) => {
+        const first = await service.chat.immediate(owner, { message: "首问", historyEnabled });
+        await new Response(first).text();
+        const previous = await service.tasks.wait(owner, first.taskId);
+        const gate = pauseExecution(service.chat);
+        try {
+            const stream = await service.chat.immediate(owner, {
+                message: "继续", conversationId: previous.conversationId!,
+                expectedRevision: 0, expectedBranchRevision: 1, expectedActiveLeafMessageId: previous.resultId,
+            });
+            await stream.cancel();
+            gate.resolve();
+            const done = await service.tasks.wait(owner, stream.taskId);
+            expect(done.status).toBe(historyEnabled ? "succeeded" : "cancelled");
+            expect(done.attempts).toHaveLength(historyEnabled ? 1 : 0);
+        } finally {
+            gate.dispose();
         }
     });
 });
@@ -852,6 +982,15 @@ test.each(["有效", "文档锁定", "自动路由变化"])(
                     });
                     await ready.promise;
                     const before = await old.get(owner, taskId);
+                    const parts = (before.progress as ChatProgress).parts;
+                    expect(parts).toMatchObject([
+                        { type: "tool-call", callId: "read", toolName: "documents", args: { documentId } },
+                        { type: "tool-result", callId: "read", toolName: "documents" },
+                        { type: "sources", sources: [{ type: "document", documentId }] },
+                    ]);
+                    expect(parts?.[1] && "result" in parts[1] ? parts[1].result : undefined).toBeUndefined();
+                    expect(JSON.stringify(parts)).not.toContain("正文 CHECK-785");
+                    expect(JSON.stringify(parts)).not.toContain("snippet");
                     expect((before.progress as ChatProgress).text).toContain(
                         "CHECK-785",
                     );
@@ -913,6 +1052,7 @@ test.each(["有效", "文档锁定", "自动路由变化"])(
                             {
                                 id: done.resultId,
                                 content: "已读 CHECK-785",
+                                parts: [{ type: "text", text: "已读 CHECK-785" }, ...parts!],
                                 status: "interrupted",
                             },
                         ]);
@@ -1657,4 +1797,38 @@ test("已领取的后台聊天在预占后回退，不能再向上游派发，�
     } finally {
         vi.unstubAllEnvs();
     }
+});
+
+test("工具调用进度写入 progress.parts，documents 结果保持脱敏且中断不丢失", async () => {
+    let documentId = "";
+    let calls = 0;
+    await withAiService(
+        {
+            mock: {
+                models: [toolModel],
+                onChat: () =>
+                    ++calls === 1
+                        ? requestDocument(documentId)
+                        : reply("检索完成"),
+            },
+        },
+        async ({ service, store }) => {
+            const docs = new DocumentsService(store);
+            documentId = (await docs.create(owner, { title: "私密笔记", body: "秘密原文片段" })).id;
+            const task = await service.tasks.submit(owner, {
+                kind: "chat",
+                requestKey: "tool-progress-persist",
+                payload: { message: "查笔记", tools: { documents: true } },
+            });
+            const done = await service.tasks.wait(owner, task.taskId);
+            expect(done.status).toBe("succeeded");
+            const progress = done.progress as ChatProgress;
+            const callPart = progress.parts?.find((p) => p.type === "tool-call");
+            const resultPart = progress.parts?.find((p) => p.type === "tool-result");
+            expect(callPart).toMatchObject({ type: "tool-call", callId: "read", toolName: "documents" });
+            expect(resultPart).toMatchObject({ type: "tool-result", callId: "read", toolName: "documents" });
+            expect(resultPart && "result" in resultPart ? resultPart.result : undefined).toBeUndefined();
+            expect(JSON.stringify(progress)).not.toContain("秘密原文片段");
+        },
+    );
 });

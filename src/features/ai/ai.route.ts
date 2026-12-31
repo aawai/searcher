@@ -581,11 +581,12 @@ export function registerAiRoutes(
         "/api/ai/chat/stream",
         validator(jsonFields({ ...ChatStreamFields, requestKey: IdParamSchema })),
         (c, data) =>
-            aiResponse(c, async () =>
-                sseResponse(
-                    await service.chat.immediate(c.get("user").id, data),
-                ),
-            ),
+            aiResponse(c, async () => {
+                const stream = await service.chat.immediate(c.get("user").id, data);
+                const response = sseResponse(stream);
+                response.headers.set("X-Ai-Task-Id", stream.taskId);
+                return response;
+            }),
     );
 
     routes.post(

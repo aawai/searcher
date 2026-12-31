@@ -5,11 +5,11 @@ import {
     type TaskEvent,
     type TaskCancellation,
     type TaskControl,
-    type TaskRequest,
     type TaskSnapshot,
 } from "@shared/ai/tasks.ts";
+import type { MessageContentPart } from "./types.ts";
 import { watchAiForeground } from "./useAiEvents.ts";
-import { api, ApiError, json } from "../../lib/api.ts";
+import { api, ApiError } from "../../lib/api.ts";
 
 type Lease = { id: string; expiresAt: number };
 interface Callbacks {
@@ -25,50 +25,42 @@ interface Options extends Callbacks {
 interface View {
     tasks: TaskSnapshot[];
     controls: TaskControl[];
-    reminders: ReadonlySet<string>;
+    activeConversationIds: ReadonlySet<string>;
+    hasActiveWork: boolean;
     recovering: readonly string[];
     error: string | null;
 }
+const observedKinds = new Set(["chat", "image-generation", "image-editing", "research", "comparison"]);
 const root = "/api/ai/tasks";
 const route = (id: string) => root + "/" + encodeURIComponent(id);
+export interface ChatProgress {
+    text?: string;
+    parts?: MessageContentPart[];
+    meta?: {
+        taskId?: string;
+        title?: string;
+        conversationId: string;
+        assistantMessageId: string;
+        userMessageId: string;
+        temporaryLease?: Lease;
+    };
+}
 export function chatProgress(task: TaskSnapshot) {
-    if (task.kind !== "chat") return null;
-    return task.progress as {
-        text?: string;
-        meta?: {
-            title?: string;
-            conversationId: string;
-            assistantMessageId: string;
-            userMessageId: string;
-            temporaryLease?: Lease;
-        };
-    } | null;
+    return task.kind === "chat" ? task.progress as ChatProgress | null : null;
+}
+// An empty, task-owned conversation is removed when its first image never starts.
+export function isDiscardedImageTask(task: TaskSnapshot) {
+    return (task.kind === "image-generation" || task.kind === "image-editing") &&
+        (task.status === "failed" || task.status === "cancelled") &&
+        task.conversationId === null && !task.attempts.length;
 }
 function inaccessible(e: unknown) {
     return e instanceof ApiError && [401, 403, 404].includes(e.code);
 }
-function submissionError(e: unknown) {
-    if (e instanceof ApiError && e.code < 500 && e.code >= 400) {
-        const messages: Record<number, string> = {
-            401: "请重新登录。",
-            403: "无权提交任务。",
-            404: "对话或模型已不可用。",
-            409: "分支、授权或预算已变化，请核对后再发送。",
-            423: "内容已锁定。",
-            429: "任务过多，请稍后再试。",
-        };
-        return new ApiError(
-            e.code,
-            messages[e.code] ?? "提交失败，请检查模型和发送内容。",
-        );
-    }
-    return new Error("未能确认是否已提交，请刷新任务核对，避免重复发送。");
-}
-
 // One owner per signed-in account, independent of the visible branch.
 export function createChatObserver(callbacks: Callbacks) {
-    let reminders = new Set<string>();
-    let view: View = { tasks: [], controls: [], reminders, recovering: [], error: null };
+    let conversationId: string | null = null;
+    let view: View = { tasks: [], controls: [], activeConversationIds: new Set(), hasActiveWork: false, recovering: [], error: null };
     let publish = () => {};
     let account = new AbortController();
     account.abort();
@@ -76,7 +68,6 @@ export function createChatObserver(callbacks: Callbacks) {
     const tasks = new Map<string, TaskSnapshot>();
     const controls = new Map<string, TaskControl>();
     // Retain only routing identity during snapshot repair, never stale content.
-    // Images still need snapshot repair but must never block chat delivery.
     const activeIds = new Map<string, string | null>();
     const settled = new Set<string>();
     let foreground = false;
@@ -99,17 +90,21 @@ export function createChatObserver(callbacks: Callbacks) {
     const interrupted = new Set<string>();
     function emit() {
         const recovering: string[] = [];
+        const activeConversationIds = new Set<string>();
         for (const [id, conversation] of activeIds) {
-            if (conversation && !tasks.has(id)) recovering.push(conversation);
+            if (!conversation) continue;
+            activeConversationIds.add(conversation);
+            if (!tasks.has(id)) recovering.push(conversation);
         }
         view = {
             tasks: Array.from(tasks.values()),
             controls: Array.from(controls.values()),
-            reminders,
+            activeConversationIds,
+            hasActiveWork: activeIds.size > 0 || controls.size > 0,
             recovering,
             error:
                 listError || interrupted.size
-                    ? "任务进度暂时中断，请刷新查看最新状态。"
+                    ? "生成进度暂时中断，请刷新查看最新状态。"
                     : null,
         };
         publish();
@@ -133,16 +128,10 @@ export function createChatObserver(callbacks: Callbacks) {
         tasks.delete(id);
         controls.delete(id);
         if (recheck) schedule(id, 0, "reauthorize");
-        else {
-            activeIds.delete(id);
-            if (reminders.has(id)) {
-                reminders = new Set(reminders);
-                reminders.delete(id);
-            }
-        }
+        else activeIds.delete(id);
     }
     function restrict(id: string) {
-        const chat = activeIds.get(id) != null || tasks.get(id)?.kind === "chat";
+        const chat = tasks.get(id)?.kind === "chat" || (!tasks.has(id) && activeIds.has(id));
         remove(id);
         if (chat) schedule(id, 100, "control");
         emit();
@@ -154,7 +143,7 @@ export function createChatObserver(callbacks: Callbacks) {
         if (revoked.has(id) || (old && event.generation < old.generation))
             return;
         const task = mergeTaskEvent(old, event);
-        if (task.kind !== "chat" && task.kind !== "image-generation" && task.kind !== "image-editing") {
+        if (!observedKinds.has(task.kind)) {
             ignored.add(id);
             return;
         }
@@ -172,7 +161,7 @@ export function createChatObserver(callbacks: Callbacks) {
         const active = isTaskActive(task.status);
         const notify =
             !active && (submitted || activeIds.has(id)) && !settled.has(id);
-        if (active) activeIds.set(id, task.kind === "chat" ? task.conversationId : null);
+        if (active) activeIds.set(id, task.conversationId);
         else {
             stop(id);
             activeIds.delete(id);
@@ -195,20 +184,7 @@ export function createChatObserver(callbacks: Callbacks) {
                 callbacks.onLease(meta.conversationId, lease);
             }
         }
-        if (!active && reminders.has(id)) {
-            reminders = new Set(reminders);
-            reminders.delete(id);
-            if (notify && task.status !== "cancelled" &&
-                task.updatedAt - task.createdAt >= 30_000 &&
-                typeof Notification !== "undefined" && Notification.permission === "granted") {
-                try {
-                    new Notification(task.kind === "chat" ? "对话任务已结束" : "图片任务已结束", { body: "请到任务列表查看状态。" });
-                } catch {
-                    // Some browsers only support service worker notifications.
-                }
-            }
-        }
-        if (notify && task.kind === "chat") {
+        if (notify) {
             settled.add(id);
             callbacks.onSettled(task);
         }
@@ -254,6 +230,7 @@ export function createChatObserver(callbacks: Callbacks) {
                 )
                     failures.delete(id);
                 const old = tasks.get(id);
+                const wasActive = activeIds.has(id);
                 accept(task, false, mode === "reauthorize");
                 if (
                     read.mode === "dirty" &&
@@ -262,7 +239,7 @@ export function createChatObserver(callbacks: Callbacks) {
                 )
                     schedule(id, 100);
                 sync();
-                if (recovered || tasks.get(id) !== old) emit();
+                if (recovered || tasks.get(id) !== old || wasActive !== activeIds.has(id)) emit();
             } catch (e) {
                 if (signal.aborted || pending.get(id) !== read) return;
                 pending.delete(id);
@@ -297,7 +274,7 @@ export function createChatObserver(callbacks: Callbacks) {
             if (old !== tasks.get(id)) {
                 failures.delete(id);
                 emit();
-                if (!streams.has(id)) sync();
+                if (!streams.has(id) || old?.conversationId !== tasks.get(id)?.conversationId) sync();
             }
         };
         source.onerror = (e) => {
@@ -314,31 +291,42 @@ export function createChatObserver(callbacks: Callbacks) {
         };
     }
     function sync() {
-        // Reserve HTTP/1 connections for the account channel, mutations and other tools.
-        for (const task of tasks.values()) {
-            const id = task.taskId;
-            if (
-                !isTaskActive(task.status) ||
-                streams.has(id) ||
-                pending.has(id) ||
-                (failures.get(id) ?? 0) > 5
-            )
-                continue;
-            if (foreground && typeof EventSource !== "undefined" && streams.size < 2)
+        // Keep two HTTP/1 slots at most. A new foreground thread may preempt a
+        // poll timer, but never an in-flight read or an authorization check.
+        const live = foreground && typeof EventSource !== "undefined";
+        if (live && conversationId) {
+            for (const [id, conversation] of activeIds) {
+                if (conversation !== conversationId || streams.has(id) || !tasks.has(id)) continue;
+                const waiting = pending.get(id);
+                if (waiting && (waiting.mode !== "poll" || waiting.timer === undefined)) continue;
+                if ((failures.get(id) ?? 0) > 5) continue;
+                if (streams.size >= 2) {
+                    const other = Array.from(streams.keys()).find((key) => activeIds.get(key) !== conversationId);
+                    if (!other) break;
+                    disconnect(other);
+                }
+                clearTimeout(waiting?.timer);
+                pending.delete(id);
                 observe(id);
+            }
+        }
+        for (const id of activeIds.keys()) {
+            if (!tasks.has(id) || streams.has(id) || pending.has(id) || (failures.get(id) ?? 0) > 5) continue;
+            if (live && streams.size < 2) observe(id);
             else schedule(id, 4000, "poll");
         }
     }
-    function invalidateTask(id: string) {
+    function invalidateTask(id: string, source: "notification" | "manual" = "notification") {
         if (ignored.has(id) || streams.has(id)) return;
         const waiting = pending.get(id);
         if (waiting?.mode === "control" || controls.has(id)) return;
         if (waiting && waiting.timer === undefined) {
-            waiting.mode = "dirty";
+            if (source === "notification") waiting.mode = "dirty";
             return;
         }
-        if (failures.has(id)) return;
-        if (waiting?.mode === "poll") {
+        if (source === "notification" && failures.has(id)) return;
+        if (source === "manual") failures.delete(id);
+        if (waiting?.mode === "poll" || (source === "manual" && waiting?.mode === "refresh")) {
             clearTimeout(waiting.timer);
             pending.delete(id);
         }
@@ -384,7 +372,6 @@ export function createChatObserver(callbacks: Callbacks) {
             if (signal.aborted) return;
             if (inaccessible(e)) {
                 activeIds.clear();
-                reminders = new Set();
                 clear();
                 return;
             }
@@ -407,7 +394,6 @@ export function createChatObserver(callbacks: Callbacks) {
     }
     function close() {
         account.abort();
-        reminders = new Set();
         activeIds.clear();
         clear();
         settled.clear();
@@ -432,53 +418,6 @@ export function createChatObserver(callbacks: Callbacks) {
             window.removeEventListener("online", refresh);
             close();
         };
-    }
-    async function setReminder(id: string, enabled: boolean) {
-        const signal = account.signal;
-        if (enabled) {
-            if (typeof Notification === "undefined") return false;
-            if (Notification.permission === "default") await Notification.requestPermission();
-            if (Notification.permission !== "granted") return false;
-        }
-        if (signal.aborted || !activeIds.has(id)) return false;
-        reminders = new Set(reminders);
-        if (enabled) reminders.add(id);
-        else reminders.delete(id);
-        emit();
-        return true;
-    }
-    async function submit(input: TaskRequest) {
-        const signal = account.signal,
-            observation = reads.signal;
-        signal.throwIfAborted();
-        if (input.kind !== "chat") throw new Error("仅支持对话任务");
-        const init = {
-            ...json("POST", input),
-            signal,
-            expectedUserId: callbacks.expectedUserId,
-        };
-        let task: TaskSnapshot;
-        try {
-            task = await api<TaskSnapshot>(root, init);
-        } catch (e) {
-            signal.throwIfAborted();
-            throw submissionError(e);
-        }
-        signal.throwIfAborted();
-        if (revoked.has(task.taskId) || (task.expiresAt !== undefined && task.expiresAt <= Date.now()))
-            throw new Error("任务已不可访问。");
-        if (observation.aborted) {
-            activeIds.set(task.taskId, task.conversationId);
-            schedule(task.taskId, 0);
-        } else {
-            accept(task, true);
-            sync();
-            emit();
-        }
-        const lease = chatProgress(task)?.meta?.temporaryLease;
-        if (!tasks.has(task.taskId) && lease && lease.expiresAt <= Date.now())
-            throw new Error("临时对话已到期，请刷新核对任务。");
-        return tasks.get(task.taskId) ?? task;
     }
     async function cancel(id: string) {
         const signal = account.signal,
@@ -529,15 +468,23 @@ export function createChatObserver(callbacks: Callbacks) {
                 emit();
                 sync();
             }
-            throw new Error("未能确认停止，请刷新查看任务状态。");
+            throw new Error("未能确认停止，请刷新查看最新状态。");
         }
     }
     return {
         start,
         refresh,
-        setReminder,
+        focusConversation(id: string | null) {
+            conversationId = id;
+            sync();
+        },
+        track: (task: TaskSnapshot) => {
+            if (account.signal.aborted) return;
+            accept(task, true);
+            sync();
+            emit();
+        },
         invalidateTask,
-        submit,
         cancel,
         getSnapshot: () => view,
         subscribe: (fn: () => void) => {
@@ -576,6 +523,7 @@ export function useChatTasks({
     useLayoutEffect(() => {
         if (accountId) return observer.start();
     }, [accountId, observer]);
+    useLayoutEffect(() => observer.focusConversation(conversationId), [observer, conversationId]);
     const lastEpoch = useRef(epoch);
     useLayoutEffect(() => {
         if (lastEpoch.current !== epoch) {
@@ -587,7 +535,6 @@ export function useChatTasks({
         running: TaskSnapshot | null = null;
     for (const task of view.tasks) {
         if (
-            task.kind !== "chat" ||
             !conversationId ||
             task.conversationId !== conversationId ||
             !isTaskActive(task.status)
@@ -601,14 +548,13 @@ export function useChatTasks({
             active = task;
         if (task.status !== "queued") running = task;
     }
-    const { submit, cancel, refresh, invalidateTask } = observer;
+    const { track, cancel, refresh, invalidateTask } = observer;
     return {
         ...view,
         active,
         recovering: !!conversationId && view.recovering.includes(conversationId),
-        setReminder: observer.setReminder,
         running,
-        submit,
+        track,
         cancel,
         refresh,
         invalidateTask,

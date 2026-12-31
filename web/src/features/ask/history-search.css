@@ -5,7 +5,31 @@
     gap: 0.5rem;
     min-width: 0;
 }
-.ask-history-tools > [data-slot="native-select-wrapper"],
+.ask-history-tools {
+    gap: 0;
+}
+.ask-history-filter-trigger {
+    position: relative;
+}
+.ask-history-filter-trigger > span {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    min-width: 1rem;
+    padding-inline: 0.2rem;
+    border-radius: var(--radius-pill);
+    color: var(--accent);
+    background: var(--accent-soft);
+    font-size: var(--font-metadata-size);
+    line-height: 1rem;
+}
+.ask-history-filters {
+    width: min(20rem, calc(100vw - 2rem));
+    max-height: min(75dvh, var(--available-height, 75dvh));
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: var(--space-3);
+}
 .ask-history-filters label > * {
     min-width: 0;
     flex: 1;
@@ -64,8 +88,8 @@
 }
 @media (pointer: coarse) {
     .ask-map-header-popover .ask-map-item,
-    .ask-history-tools :is(select, button),
+    .ask-history-tools button,
     .ask-history-filters :is(input, select, button) {
-        min-height: 44px;
+        min-height: var(--row-min-height);
     }
 }

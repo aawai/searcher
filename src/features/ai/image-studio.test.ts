@@ -11,7 +11,7 @@ import { responseMiddleware } from "@internal/hono/middleware/response.ts";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import { registerImageStudioRoutes } from "./image-studio.route.ts";
 import { registerTaskRoutes } from "./task.route.ts";
-import { createImageConversation } from "./image-store.ts";
+import { createImageConversation, finishImageTurn } from "./image-store.ts";
 import type { DatabaseStore } from "../../db/database.ts";
 import type { ImageRequest } from "../../shared/ai/image-studio.ts";
 import { AiBlobStore } from "../../internal/storage/binary-asset-store.ts";
@@ -28,6 +28,9 @@ import { collectAiAssets, readAiAsset } from "./asset-service.ts";
 import { AiSpaceService } from "./space-service.ts";
 import { TEMP_LEASE_TTL_MS } from "./temporary-lease-service.ts";
 import { imageProposalPart } from "./image-proposal.ts";
+import { aiEventStream } from "./ai-events.ts";
+import { managePrice } from "./pricing.ts";
+import { protocolImageSize } from "./image-protocol.ts";
 import {
     TEST_USER,
     SECOND_USER,
@@ -53,6 +56,7 @@ async function setup(
     store: DatabaseStore,
     onRequest: OpenAIMockOptions["onRequest"],
     now = Date.now,
+    shared = false,
 ) {
     const service = new AiService({
         store,
@@ -73,15 +77,16 @@ async function setup(
         "image-editing",
         imageExecutor(store, service, true),
     );
-    const provider = await createTestProvider(service);
-    const [model] = await service.refreshProviderModels(owner, provider.id);
-    await service.updateModel(owner, model.id, {
+    const actor = shared ? ADMIN_USER.id : owner;
+    const provider = await createTestProvider(service, actor, { scope: shared ? "system" : "user" });
+    const [model] = await service.refreshProviderModels(actor, provider.id, shared);
+    await service.updateModel(actor, model.id, {
         supportsText: false,
         supportsTools: false,
         supportsVision: false,
         supportsImageGeneration: true,
         supportsImageEditing: true,
-    });
+    }, shared);
     const [target] = await imageTargets(service, owner, null, false);
     const payload: ImageRequest = {
         conversationId: null,
@@ -111,6 +116,140 @@ async function setup(
     };
     return { service, payload, run };
 }
+test("多规格建议以 items 为准，并严格限制比例、张数和尺寸", () => {
+    const items = [{ prompt: " PC ", aspectRatio: "16:9" }, { aspectRatio: "9:16" }];
+    for (const name of ["generate_image", "edit_image"]) {
+        expect(imageProposalPart(name, { prompt: "壁纸", count: 4, aspectRatio: "1:1", items }))
+            .toMatchObject({ count: 2, items: [{ prompt: "PC", size: "16:9" }, { size: "9:16" }] });
+        for (const invalid of [[], [...items, ...items, ...items], [{ aspectRatio: "1024x1024" }]])
+            expect(imageProposalPart(name, { prompt: "壁纸", items: invalid })).toBeNull();
+    }
+    for (const bad of ["255x256", "4097x256", "256X256", "21:9"])
+        expect(() => protocolImageSize("openai", bad)).toThrow();
+    expect(protocolImageSize("openai", "256x4096")).toBe("256x4096");
+    expect(protocolImageSize("gemini", "21:9")).toBe("21:9");
+    expect(() => protocolImageSize("gemini", "1024x1024")).toThrow();
+});
+
+test("第二轮窗口保留占位和全败卡，逐格发送、计价、落库并广播终态", () =>
+    withAiTestStore(async (store) => {
+        const data = (await png("red")).toBase64();
+        const entered = Promise.withResolvers<void>(), finish = Promise.withResolvers<Response>();
+        const bodies: Record<string, unknown>[] = [];
+        const { service, payload, run } = await setup(store, (_, init) => {
+            bodies.push(JSON.parse(String(init?.body)));
+            if (bodies.length < 3) return openaiImageResponse(1, data);
+            entered.resolve();
+            return finish.promise;
+        }, Date.now, true);
+        const controller = new AbortController();
+        try {
+            await store.nativeTransaction((db) => {
+                const at = Date.now();
+                const { revision } = managePrice(db, ADMIN_USER, payload.modelPk, at);
+                managePrice(db, ADMIN_USER, payload.modelPk, at, { revision, manual: {
+                    kind: "metered", currency: "USD", unit: "1M", prices: { image: "1", call: "0.1" },
+                    rules: [{ size: "1536x1024", prices: { image: "2" } }],
+                } });
+            });
+            const batch = await run({ ...payload, items: [{ size: "16:9", prompt: "PC" }, { size: "auto" }] });
+            expect(batch.attempts).toMatchObject([
+                { estimatePartial: false, estimatedPicos: "2100000000000" },
+                { estimatePartial: true, estimatedPicos: "100000000000" },
+            ]);
+            expect(batch.budget).toMatchObject({ maxCalls: 2, maxImages: 2 });
+            expect(bodies[0]).toMatchObject({ size: "1536x1024", prompt: "PC" });
+            expect(bodies[1]).not.toHaveProperty("size");
+            expect((await readGallery(store, owner, {})).items.sort((a,b) => a.position-b.position))
+                .toMatchObject([{ size: "16:9", prompt: "PC" }, { size: "auto", prompt: "paint" }]);
+            const id = batch.conversationId!;
+            await store.nativeTransaction(db => db.prepare(
+                `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<60)
+                 INSERT INTO ai_messages(id,conversation_id,role,content,created_at)
+                 SELECT 'old-' || i,?,'user','old',i FROM n`,
+            ).run(id));
+            const next = await service.tasks.submit(owner, { kind: "image-generation", requestKey: "window",
+                payload: { ...payload, conversationId: id, expectedBranchRevision: 1, expectedActiveLeafMessageId: batch.taskId } });
+            await entered.promise;
+            const pending = await service.getConversation(owner, id, { limit: 60 });
+            expect(pending.conversation.activeLeafMessageId).toBe(batch.taskId);
+            expect(pending.messages.slice(-2)).toMatchObject([{ content: "生成图片：paint" },
+                { id: next.taskId, status: "streaming", parts: [{ type: "image-pending", taskId: next.taskId, position: 1 }] }]);
+            const regenerate = { conversationId: id, regenerateMessageId: next.taskId, message: "" };
+            await expect(service.chat.preview(owner, regenerate)).rejects.toThrow("请在图片详情中重新生成图片");
+            const stream = aiEventStream(owner, controller.signal);
+            finish.resolve(new Response(null, { status: 400 }));
+            expect((await service.tasks.wait(owner, next.taskId)).status).toBe("failed");
+            controller.abort();
+            expect((await stream.text()).split(`"kind":"conversation","id":"${id}"`)).toHaveLength(3);
+            const failed = await service.getConversation(owner, id, { limit: 60 });
+            expect(failed.conversation.activeLeafMessageId).toBe(batch.taskId);
+            await expect(service.chat.preview(owner, regenerate)).rejects.toThrow("请在图片详情中重新生成图片");
+            expect(failed.messages.at(-1)).toMatchObject({ status: "failed", parts: [{ type: "image-failed", position: 1 }] });
+        } finally {
+            controller.abort();
+            finish.resolve(new Response());
+            await service.tasks.shutdown();
+        }
+    }));
+
+test("共享并发额度为零时不保留空会话", () =>
+    withAiTestStore(async (store) => {
+        const send = vi.fn(() => new Response(null, { status: 400 }));
+        const { service, payload, run } = await setup(store, send, Date.now, true);
+        try {
+            await service.tasks.setSharedPolicy("system", { period: "day", timeZone: "UTC", maxConcurrent: 0 }, 0, ADMIN_USER.id);
+            const failed = await run(payload);
+            expect(failed).toMatchObject({ status: "failed", conversationId: null, attempts: [] });
+            expect(send).not.toHaveBeenCalled();
+            await expect(service.getConversation(owner, failed.taskId)).rejects.toMatchObject({ statusCode: 404 });
+        } finally {
+            await service.tasks.shutdown();
+        }
+    }));
+
+test("生图恢复不重复派发，保留已删除槽、已保存结果与未知状态", () =>
+    withAiTestStore(async (store) => {
+        const data = (await png("red")).toBase64();
+        const second = Promise.withResolvers<void>(), resume = Promise.withResolvers<Response>();
+        const third = Promise.withResolvers<void>(), finish = Promise.withResolvers<Response>();
+        let calls = 0;
+        const { service, payload } = await setup(store, () => {
+            if (++calls === 1) return openaiImageResponse(1, data);
+            if (calls === 2) {
+                second.resolve();
+                return resume.promise;
+            }
+            third.resolve();
+            return finish.promise;
+        });
+        try {
+            const task = await service.tasks.submit(owner, {
+                kind: "image-generation", requestKey: "restart", payload: { ...payload, count: 4 },
+            });
+            await second.promise;
+            const first = (await readGallery(store, owner, {})).items.find(i => i.position === 1)!;
+            await store.nativeTransaction(db => deleteImage(db, owner, first.imageId, Date.now(),
+                imageImpact(db, owner, first.imageId, Date.now())));
+            resume.resolve(openaiImageResponse(1, data));
+            await third.promise;
+            await service.tasks.recover();
+            await service.tasks.recover();
+            expect(await service.tasks.get(owner, task.taskId)).toMatchObject({ status: "unknown" });
+            const view = await service.getConversation(owner, task.conversationId!);
+            expect(view.conversation).toMatchObject({ activeLeafMessageId: task.taskId, branchRevision: 1 });
+            expect(view.messages.at(-1)).toMatchObject({ status: "complete", parts: [
+                { type: "image-deleted", position: 1 }, { type: "image-result", position: 2 },
+                { type: "image-failed", position: 3, uncertain: true }, { type: "image-failed", position: 4, uncertain: true },
+            ] });
+            expect(calls).toBe(3);
+        } finally {
+            resume.resolve(new Response(null, { status: 400 }));
+            finish.resolve(new Response(null, { status: 400 }));
+            await service.tasks.shutdown();
+        }
+    }));
+
 test("G3: proposal is inert, direct calls preserve originals, a second-item edit branches without forwarding the chat", () =>
     withAiTestStore(async (store) => {
         const a = await png("red"),
@@ -169,14 +308,17 @@ test("G3: proposal is inert, direct calls preserve originals, a second-item edit
             const edit = {
                 ...payload,
                 prompt: "edit only",
+                size: "auto",
                 sourceId: second.imageId,
                 edit: true,
                 conversationId: second.conversationId,
-
+                expectedActiveLeafMessageId: batch.taskId,
+                expectedBranchRevision: 1,
             };
             expect((await run(edit)).status).toBe("succeeded");
             const form = requests[3].body as FormData;
             expect(form.get("prompt")).toBe("edit only");
+            expect(form.has("size")).toBe(false);
             expect(form.has("messages")).toBe(false);
             expect(
                 new Uint8Array(await (form.get("image") as File).arrayBuffer()),
@@ -185,7 +327,7 @@ test("G3: proposal is inert, direct calls preserve originals, a second-item edit
             expect(requests).toHaveLength(4);
             const branch = await run({
                 ...edit,
-                expectedBranchRevision: 1,
+                expectedBranchRevision: 2,
                 expectedActiveLeafMessageId: (
                     await readGallery(store, owner, {})
                 ).items[0].messageId,
@@ -244,11 +386,15 @@ test("G3: proposal is inert, direct calls preserve originals, a second-item edit
             const first = gallery.items.find((item) => item.position === 1)!;
             const readReply = async () => (await service.getConversation(owner, first.conversationId))
                 .messages.find((message) => message.id === first.messageId)!;
-            expect((await readReply()).parts).toEqual([expect.objectContaining({ imageId: first.imageId })]);
+            expect((await readReply()).parts).toMatchObject([
+                { imageId: first.imageId }, { type: "image-deleted", position: 2 }, { type: "image-failed", position: 3 },
+            ]);
             await store.nativeTransaction((db) => deleteImage(
                 db, owner, first.imageId, Date.now(), imageImpact(db, owner, first.imageId, Date.now()),
             ));
-            expect((await readReply()).parts).toEqual([{ type: "image-deleted" }]);
+            expect((await readReply()).parts).toMatchObject([
+                { type: "image-deleted", position: 1 }, { type: "image-deleted", position: 2 }, { type: "image-failed", position: 3 },
+            ]);
             await expect(service.chat.preview(owner, {
                 conversationId: first.conversationId,
                 regenerateMessageId: first.messageId,
@@ -308,6 +454,7 @@ test("G3/G4: explicit Gemini reference saved before temporary cleanup remains re
             expect(sent).toBe("");
             const [target] = await imageTargets(service, owner, null, false);
             expect(target.scope).toBe("user");
+            expect(target.supportsCustomSize).toBe(false);
             const task = await run({
                 ...payload,
                 historyEnabled: false,
@@ -369,10 +516,11 @@ test("G3/G4: explicit Gemini reference saved before temporary cleanup remains re
                 sourceId: referenceId,
                 edit: true,
                 spaceId: space.id,
-                size: "1:1",
+                size: "auto",
                 configurationId: target.configurationId,
             });
             expect(reuse.status).toBe("succeeded");
+            expect(JSON.parse(sent).generationConfig).not.toHaveProperty("imageConfig");
             expect(JSON.parse(sent).contents[0].parts[0].inlineData.data).toBe(
                 generated.toBase64(),
             );
@@ -412,7 +560,10 @@ test("G3: uncertain dispatch cannot replay, late cancelled image cannot publish"
             return finish.promise;
         });
         try {
-            expect((await run(payload, "lost")).status).toBe("unknown");
+            const lost = await run(payload, "lost");
+            expect(lost.status).toBe("unknown");
+            expect((await service.getConversation(owner, lost.conversationId!)).messages.at(-1))
+                .toMatchObject({ parts: [{ type: "image-failed", uncertain: true }] });
             expect((await run(payload, "lost")).status).toBe("unknown");
             expect(calls).toBe(1);
             const task = await service.tasks.submit(owner, {
@@ -440,8 +591,9 @@ test("全失败请求只在本人原范围恢复一张草稿，不派发", () =>
         let now = Date.now();
         const upstream = vi.fn(() => new Response(null, { status: 400 }));
         const { service, payload, run } = await setup(store, upstream, () => now);
-        const task = await run({ ...payload, count: 2 });
-        const recover = (user = owner, scope = payload) => service.tasks.originalImage(user, task.taskId, scope);
+        const task = await run({ ...payload, items: [{ size: "300x500", prompt: "手机" }, { size: "16:9" }] });
+        const originalScope = { ...payload, conversationId: task.conversationId };
+        const recover = (user = owner, scope = originalScope) => service.tasks.originalImage(user, task.taskId, scope);
         const app = new Hono<AppEnv>();
         app.use("*", responseMiddleware);
         const routes = new Routes<AppEnv>();
@@ -452,18 +604,18 @@ test("全失败请求只在本人原范围恢复一张草稿，不派发", () =>
         }]);
         const response = await app.request("/api/ai/tasks/" + task.taskId + "/image-draft", {
             method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ conversationId: null, spaceId: null, historyEnabled: true,
+            body: JSON.stringify({ conversationId: task.conversationId, spaceId: null, historyEnabled: true,
                 expectedBranchRevision: 0, expectedRevision: 0, expectedActiveLeafMessageId: null }),
         });
         expect(response.headers.get("Cache-Control")).toContain("no-store");
-        expect(await response.json()).toMatchObject({ status: true, data: { count: 1, prompt: "paint", edit: false,
-            modelPk: payload.modelPk, sourceId: null, size: payload.size } });
-        expect(await recover()).toEqual({ count: 1, prompt: "paint", edit: false, modelPk: payload.modelPk,
-            sourceId: null, size: payload.size });
+        const draft = { count: 1, prompt: "手机", edit: false, modelPk: payload.modelPk, sourceId: null, size: "300x500" };
+        expect(await response.json()).toMatchObject({ status: true, data: draft });
+        expect(await recover()).toEqual(draft);
         for (const user of [SECOND_USER.id, ADMIN_USER.id])
             await expect(recover(user)).rejects.toMatchObject({ statusCode: 404 });
-        await expect(recover(owner, { ...payload, spaceId: "elsewhere" })).rejects.toMatchObject({ statusCode: 404 });
-        await expect(recover(owner, { ...payload, expectedActiveLeafMessageId: "other" })).rejects.toMatchObject({ statusCode: 404 });
+        await expect(recover(owner, payload)).rejects.toMatchObject({ statusCode: 404 });
+        await expect(recover(owner, { ...originalScope, spaceId: "elsewhere" })).rejects.toMatchObject({ statusCode: 404 });
+        await expect(recover(owner, { ...originalScope, expectedActiveLeafMessageId: "other" })).rejects.toMatchObject({ statusCode: 404 });
         vi.stubEnv("AI_ROLLOUT", "*=send,images=read");
         try {
             await expect(recover()).rejects.toMatchObject({ statusCode: 404 });
@@ -513,11 +665,19 @@ test("G3: temporary unknown, rejected and queued cancelled prompts expire with t
                 payload: temporary,
             });
             expect((await tasks.cancel(owner, queued.taskId)).status).toBe("cancelled");
+            const stale = await tasks.submit(owner, { kind: "image-generation", requestKey: "claim", payload });
+            expect(stale.conversationId).toBe(stale.taskId);
+            await service.updateModel(owner, payload.modelPk, { enabled: false });
             finish.resolve(new Response(null, { status: 400 }));
             await blocker;
+            expect(await tasks.wait(owner, stale.taskId)).toMatchObject({ status: "failed", conversationId: null, attempts: [] });
+            await expect(service.getConversation(owner, stale.taskId)).rejects.toMatchObject({ statusCode: 404 });
             expect(calls).toBe(3);
-            const ids = [unknown, failed, queued].map((task) => task.taskId);
+            const ids = [unknown, failed].map((task) => task.taskId);
             await store.nativeTransaction((db) => {
+                expect(db.prepare("SELECT 1 FROM ai_conversations WHERE id=?").get(queued.taskId)).toBeUndefined();
+                expect(db.prepare("SELECT payload_json FROM ai_tasks WHERE id=?").get(queued.taskId)?.payload_json)
+                    .not.toContain("paint");
                 for (const id of ids)
                     expect(db.prepare(`SELECT l.expires_at FROM ai_tasks t
                         JOIN ai_temporary_leases l ON l.conversation_id=t.conversation_id
@@ -526,7 +686,7 @@ test("G3: temporary unknown, rejected and queued cancelled prompts expire with t
             });
             clock += TEMP_LEASE_TTL_MS + 1;
             await expect(tasks.originalImage(owner, failed.taskId, scope)).rejects.toMatchObject({ statusCode: 404 });
-            expect(await service.purgeExpiredTemporaryConversations()).toBe(3);
+            expect(await service.purgeExpiredTemporaryConversations()).toBe(2);
             await store.nativeTransaction((db) => {
                 for (const id of ids)
                     expect(db.prepare("SELECT payload_json,conversation_id FROM ai_tasks WHERE id=?").get(id))
@@ -539,7 +699,7 @@ test("G3: temporary unknown, rejected and queued cancelled prompts expire with t
         }
     }));
 
-test("G3: disabling the model keeps stop available without advancing a cancelled batch", () =>
+test("G3: disabling the model keeps stop available and advances only already persisted results", () =>
     withAiTestStore(async (store) => {
         const entered = Promise.withResolvers<void>();
         const finish = Promise.withResolvers<Response>();
@@ -576,8 +736,8 @@ test("G3: disabling the model keeps stop available without advancing a cancelled
                 prior.conversationId!,
             );
             expect(conversation).toMatchObject({
-                activeLeafMessageId: prior.taskId,
-                branchRevision: 1,
+                activeLeafMessageId: task.taskId,
+                branchRevision: 2,
             });
         } finally {
             finish.resolve(new Response());
@@ -867,3 +1027,61 @@ test("reference uploads gate the actual space before staging and recheck before 
             stage.mockRestore();
         }
     }));
+
+test("finishImageTurn 在回执冲突时标记 uncertain，跨分支失败生图不泄露到较新分支", async () => {
+    await withAiTestStore(async (store) => {
+        const { service } = await setup(store, () =>
+            new Response(JSON.stringify({ error: { message: "bad" } }), { status: 400 }),
+        );
+        const now = Date.now();
+        const convId = "conv-branch-leak";
+        await store.nativeTransaction((db) => {
+            db.prepare(
+                `INSERT INTO ai_conversations(id,user_id,title,history_enabled,active_leaf_message_id,branch_revision,created_at,updated_at)
+                 VALUES(?,?,?,1,'b2',2,?,?)`,
+            ).run(convId, owner, "分支", now, now);
+            db.prepare(`INSERT INTO ai_messages(id,conversation_id,parent_message_id,role,content,projection,created_at,status) VALUES(?,?,?,?,?,?,?,?)`)
+                .run("root", convId, null, "user", "问题", "问题", now, "complete");
+            db.prepare(`INSERT INTO ai_messages(id,conversation_id,parent_message_id,role,content,projection,created_at,status) VALUES(?,?,?,?,?,?,?,?)`)
+                .run("b1", convId, "root", "assistant", "旧分支", "旧分支", now + 1, "complete");
+            db.prepare(`INSERT INTO ai_messages(id,conversation_id,parent_message_id,role,content,projection,created_at,status) VALUES(?,?,?,?,?,?,?,?)`)
+                .run("b2", convId, "root", "assistant", "新分支", "新分支", now + 2, "complete");
+            db.prepare(`INSERT INTO ai_messages(id,conversation_id,parent_message_id,role,content,projection,created_at,status) VALUES(?,?,?,?,?,?,?,?)`)
+                .run("b1-img-q", convId, "b1", "user", "生成图片：旧", "生成图片：旧", now + 3, "complete");
+            db.prepare(
+                `INSERT INTO ai_messages(id,conversation_id,parent_message_id,role,content,projection,parts_json,created_at,task_id,status)
+                 VALUES(?,?,?,'assistant','', '', ?, ?, ?, 'streaming')`,
+            ).run(
+                "t-conflict",
+                convId,
+                "b1-img-q",
+                JSON.stringify([{ type: "image-pending", taskId: "t-conflict", position: 1, size: "1:1", prompt: "旧" }]),
+                now + 4,
+                "t-conflict",
+            );
+            db.prepare(
+                `INSERT INTO ai_tasks(id,user_id,conversation_id,key_hash,kind,status,target_json,budget_json,provider_id,model_id,confirmed,seq,generation,created_at,updated_at)
+                 VALUES(?,?,?,'kh','image-generation','running','{}','{}','p','m',0,1,1,?,?)`,
+            ).run("t-conflict", owner, convId, now, now);
+            db.prepare(
+                `INSERT INTO ai_task_attempts(id,task_id,user_id,ordinal,provider_id,model_id,billing_scope,reserved_tokens,status,currency,images,purpose,receipt_conflict,prepared_at)
+                 VALUES('att-1','t-conflict',?,1,'p','m','personal',0,'settled','USD',1,'imageGeneration',1,?)`,
+            ).run(owner, now);
+            finishImageTurn(
+                db,
+                { taskId: "t-conflict", userId: owner },
+                {
+                    conversationId: convId, prompt: "旧", size: "1:1", count: 1, edit: false,
+                    modelPk: "m", configurationId: "c", spaceId: null, historyEnabled: true,
+                    expectedRevision: 0, expectedBranchRevision: 2, expectedActiveLeafMessageId: "b2", sourceId: null,
+                },
+                now + 5,
+                "commit",
+            );
+            const parts = JSON.parse(String(db.prepare("SELECT parts_json FROM ai_messages WHERE id='t-conflict'").get()?.parts_json));
+            expect(parts[0].uncertain).toBe(true);
+        });
+        const view = await service.getConversation(owner, convId, { limit: 2 });
+        expect(view.messages.find((m) => m.id === "t-conflict")?.unloaded).toBe(true);
+    });
+});

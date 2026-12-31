@@ -36,7 +36,8 @@ import {
 } from "../../components/ui/tooltip.tsx";
 import { AssistantMarkdown } from "./AssistantMarkdown.tsx";
 import { MessageDetailsDialog } from "./MessageDetailsDialog.tsx";
-import { AnswerEvidence, MessageActions, reusable, useAnswerActions } from "./AnswerActions.tsx";
+import { useGenerationNotice } from "./GenerationStatus.tsx";
+import { AnswerEvidence, MessageActions, reusable, SaveAnswerMenu, useAnswerActions } from "./AnswerActions.tsx";
 import { AskBranchPager } from "./SearcherUserMessage.tsx";
 import type { AskMessageDto } from "./types.ts";
 import { orderSources } from "../inline-ai/inline-answer.ts";
@@ -77,8 +78,8 @@ function AssistantActionButton({
                     data-ask-action={action}
                     variant="ghost"
                     size="icon"
-                    disabled={disabled}
-                    onClick={onClick}
+                    aria-disabled={disabled || undefined}
+                    onClick={disabled ? undefined : onClick}
                     className="ask-action-icon-btn text-[var(--muted)]"
                     aria-label={label}
                 />
@@ -89,7 +90,7 @@ function AssistantActionButton({
     );
     return (
         <Tooltip>
-            {wrap ? wrap(trigger) : trigger}
+            {wrap && !disabled ? wrap(trigger) : trigger}
             <TooltipContent>{label}</TooltipContent>
         </Tooltip>
     );
@@ -157,8 +158,11 @@ export const SearcherAssistantMessage = memo(
         // Extract tool calls, tool results, and sources from parts
         const messageParts = rawMessage?.parts;
         const hasImageResult = messageParts?.some((part) =>
-            part.type === "image-result" || part.type === "image-deleted"
+            part.type === "image-result" || part.type === "image-deleted" ||
+            part.type === "image-pending" || part.type === "image-failed"
         );
+        const report = messageParts?.find((part) => part.type === "research-report");
+        const notice = useGenerationNotice(rawMessage);
         const { toolCallParts, toolResultParts, allSources, hasPendingTool } =
             useMemo(() => {
                 const parts = messageParts ?? [];
@@ -191,7 +195,7 @@ export const SearcherAssistantMessage = memo(
         const isInterrupted = rawMessage?.status === "interrupted";
         const isFailed = rawMessage?.status === "failed";
         const hasContent = contentText.trim().length > 0;
-        const isThinking = isStreamingMessage && !hasContent;
+        const isThinking = isStreamingMessage && !hasContent && !hasImageResult;
         const thinkingLabel = hasPendingTool ? "调用工具…" : "思考中…";
         const canSaveToNote =
             !!rawMessage && reusable(rawMessage) && hasContent;
@@ -209,123 +213,13 @@ export const SearcherAssistantMessage = memo(
             justSettled,
         } = useStreamingCadence({
             messageId: rawMessage?.id ?? null,
-            isStreaming: isStreamingMessage,
+            isStreaming: isStreamingMessage && !hasImageResult,
             hasContent,
             thinkingLabel,
         });
 
-        return (
-            <MessagePrimitive.Root
-                className="ask-assistant-msg-container mx-auto flex w-full min-w-0 flex-col gap-3"
-                data-message-id={rawMessage?.id}
-                aria-label="AI 回复"
-            >
-                {/* Tool Calls & Results inspection block */}
-                {hasTools && (
-                    <div className="ask-tools-card flex flex-col items-start gap-2">
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            onClick={() => setToolsExpanded(!toolsExpanded)}
-                            className="ask-tools-card__toggle -ml-2 min-h-[var(--control-compact-height)] gap-1 px-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
-                            aria-expanded={toolsExpanded}
-                        >
-                            <div className="ask-tools-card__summary inline-flex items-center gap-1">
-                                <Wrench size="1em" className="icon-sm" />
-                                <span className="ask-tools-card__label font-medium">
-                                    检索过程（{toolCallParts.length}）
-                                </span>
-                            </div>
-                            <ChromeIcon
-                                name="chevron-down"
-                                fallback={ChevronDown}
-                                size="1em"
-                                className={`icon-sm ask-tools-card__chevron ${
-                                    toolsExpanded ? "is-open" : ""
-                                }`}
-                            />
-                        </Button>
-
-                        {toolsExpanded && (
-                            <div className="ask-tools-card__content flex w-full min-w-0 flex-col gap-3">
-                                {toolCallParts.map((call, idx) => {
-                                    if (call.type !== "tool-call") return null;
-                                    const matchingResult = toolResultParts.find(
-                                        (r) =>
-                                            r.type === "tool-result" &&
-                                            r.callId === call.callId,
-                                    );
-
-                                    return (
-                                        <div
-                                            key={call.callId || `call-${idx}`}
-                                            className="ask-tool-item flex min-w-0 flex-col gap-1"
-                                        >
-                                            <div className="ask-tool-item__head flex items-center justify-between gap-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
-                                                <span className="ask-tool-item__name inline-flex items-center gap-1 font-medium">
-                                                    <ChromeIcon
-                                                        name="terminal"
-                                                        fallback={Terminal}
-                                                        size="1em"
-                                                        className="icon-sm"
-                                                    />
-                                                    {TOOL_LABELS[
-                                                        call.toolName
-                                                    ] ?? "搜索应用"}
-                                                </span>
-                                                <span
-                                                    className={`ask-tool-item__status text-[var(--muted)] ${
-                                                        matchingResult?.error
-                                                            ? "is-error"
-                                                            : ""
-                                                    }`}
-                                                >
-                                                    {matchingResult?.error
-                                                        ? "失败"
-                                                        : matchingResult
-                                                          ? "完成"
-                                                          : "调用中…"}
-                                                    {matchingResult &&
-                                                    typeof matchingResult.durationMs ===
-                                                        "number"
-                                                        ? ` · ${formatDurationMs(
-                                                              matchingResult.durationMs,
-                                                          )}`
-                                                        : ""}
-                                                </span>
-                                            </div>
-                                            <div className="ask-tool-item__payload overflow-x-auto rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface-code-well)] px-3 py-2 font-mono text-[length:var(--font-code-size)] leading-[var(--font-code-line-height)] text-[var(--muted)]">
-                                                <div>
-                                                    参数：
-                                                    {JSON.stringify(call.args)}
-                                                </div>
-                                                {matchingResult?.error && (
-                                                    <div className="ask-tool-item__error mt-1 text-[var(--danger)]">
-                                                        错误：
-                                                        {matchingResult.error}
-                                                    </div>
-                                                )}
-                                                {matchingResult?.result !==
-                                                    undefined && (
-                                                    <div className="ask-tool-item__result mt-1 text-[var(--foreground)]">
-                                                        结果：
-                                                        {typeof matchingResult.result ===
-                                                        "string"
-                                                            ? matchingResult.result
-                                                            : JSON.stringify(
-                                                                  matchingResult.result,
-                                                              )}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </div>
-                                    );
-                                })}
-                            </div>
-                        )}
-                    </div>
-                )}
-
+        const body = hasImageResult && rawMessage ? <AnswerEvidence message={rawMessage} /> : (
+            <>
                 <div className="ask-assistant-body-stage relative min-w-0">
                     {exitingThinkingLabel && (
                         <div
@@ -475,11 +369,131 @@ export const SearcherAssistantMessage = memo(
                         </div>
                     </div>
                 )}
+            </>
+        );
+        return (
+            <MessagePrimitive.Root
+                className="ask-assistant-msg-container mx-auto flex w-full min-w-0 flex-col gap-3"
+                data-message-id={rawMessage?.id}
+                aria-label="AI 回复"
+            >
+                {/* Tool Calls & Results inspection block */}
+                {hasTools && (
+                    <div className="ask-tools-card flex flex-col items-start gap-2">
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            onClick={() => setToolsExpanded(!toolsExpanded)}
+                            className="ask-tools-card__toggle -ml-2 min-h-[var(--control-compact-height)] gap-1 px-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
+                            aria-expanded={toolsExpanded}
+                        >
+                            <div className="ask-tools-card__summary inline-flex items-center gap-1">
+                                <Wrench size="1em" className="icon-sm" />
+                                <span className="ask-tools-card__label font-medium">
+                                    检索过程（{toolCallParts.length}）
+                                </span>
+                            </div>
+                            <ChromeIcon
+                                name="chevron-down"
+                                fallback={ChevronDown}
+                                size="1em"
+                                className={`icon-sm ask-tools-card__chevron ${
+                                    toolsExpanded ? "is-open" : ""
+                                }`}
+                            />
+                        </Button>
 
-                {(isInterrupted || isFailed) && (
+                        {toolsExpanded && (
+                            <div className="ask-tools-card__content flex w-full min-w-0 flex-col gap-3">
+                                {toolCallParts.map((call, idx) => {
+                                    if (call.type !== "tool-call") return null;
+                                    const matchingResult = toolResultParts.find(
+                                        (r) =>
+                                            r.type === "tool-result" &&
+                                            r.callId === call.callId,
+                                    );
+
+                                    return (
+                                        <div
+                                            key={call.callId || `call-${idx}`}
+                                            className="ask-tool-item flex min-w-0 flex-col gap-1"
+                                        >
+                                            <div className="ask-tool-item__head flex items-center justify-between gap-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)]">
+                                                <span className="ask-tool-item__name inline-flex items-center gap-1 font-medium">
+                                                    <ChromeIcon
+                                                        name="terminal"
+                                                        fallback={Terminal}
+                                                        size="1em"
+                                                        className="icon-sm"
+                                                    />
+                                                    {TOOL_LABELS[
+                                                        call.toolName
+                                                    ] ?? "搜索应用"}
+                                                </span>
+                                                <span
+                                                    className={`ask-tool-item__status text-[var(--muted)] ${
+                                                        matchingResult?.error
+                                                            ? "is-error"
+                                                            : ""
+                                                    }`}
+                                                >
+                                                    {matchingResult?.error
+                                                        ? "失败"
+                                                        : matchingResult
+                                                          ? "完成"
+                                                          : "调用中…"}
+                                                    {matchingResult &&
+                                                    typeof matchingResult.durationMs ===
+                                                        "number"
+                                                        ? ` · ${formatDurationMs(
+                                                              matchingResult.durationMs,
+                                                          )}`
+                                                        : ""}
+                                                </span>
+                                            </div>
+                                            <div className="ask-tool-item__payload overflow-x-auto rounded-[var(--control-radius)] border border-[var(--border-subtle)] bg-[var(--surface-code-well)] px-3 py-2 font-mono text-[length:var(--font-code-size)] leading-[var(--font-code-line-height)] text-[var(--muted)]">
+                                                <div>
+                                                    参数：
+                                                    {JSON.stringify(call.args)}
+                                                </div>
+                                                {matchingResult?.error && (
+                                                    <div className="ask-tool-item__error mt-1 text-[var(--danger)]">
+                                                        错误：
+                                                        {matchingResult.error}
+                                                    </div>
+                                                )}
+                                                {matchingResult?.result !==
+                                                    undefined && (
+                                                    <div className="ask-tool-item__result mt-1 text-[var(--foreground)]">
+                                                        结果：
+                                                        {typeof matchingResult.result ===
+                                                        "string"
+                                                            ? matchingResult.result
+                                                            : JSON.stringify(
+                                                                  matchingResult.result,
+                                                              )}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {report ? (
+                    <details className="ask-research-report" data-ask-report={report.taskId}>
+                        <summary>{report.title} <span>· {report.evidenceCount} 条依据</span></summary>
+                        {body}
+                    </details>
+                ) : body}
+
+                {!hasImageResult && (notice || isInterrupted || isFailed) && (
                     <div
                         className="ask-interrupted-banner flex flex-wrap items-center justify-between gap-3 rounded px-4 py-3"
-                        data-ask-status={isFailed ? "failed" : "interrupted"}
+                        data-ask-status={notice?.status ?? (isFailed ? "failed" : "interrupted")}
                         role="alert"
                     >
                         <div className="ask-interrupted-banner__content flex min-w-0 flex-1 items-start gap-3">
@@ -493,9 +507,9 @@ export const SearcherAssistantMessage = memo(
                             />
                             <div className="ask-interrupted-banner__message flex min-w-0 flex-col">
                                 <span className="ask-interrupted-banner__title font-medium">
-                                    {isFailed ? "生成失败" : "生成已中断"}
+                                    {notice?.label ?? (isFailed ? "生成失败" : "生成已中断")}
                                 </span>
-                                {isFailed && (
+                                {isFailed && !notice && (
                                     <p className="m-0 [overflow-wrap:anywhere] text-[var(--muted)]">
                                         {sanitizeFailureReason(
                                             rawMessage?.failureReason,
@@ -504,7 +518,7 @@ export const SearcherAssistantMessage = memo(
                                 )}
                             </div>
                         </div>
-                        {!hasImageResult && <ActionBarPrimitive.Root className="ask-interrupted-banner__actions flex shrink-0 items-center">
+                        {!notice && !report && <ActionBarPrimitive.Root className="ask-interrupted-banner__actions flex shrink-0 items-center">
                             <ActionBarPrimitive.Reload asChild>
                                 <Button
                                     type="button"
@@ -539,6 +553,7 @@ export const SearcherAssistantMessage = memo(
                     />
 
                     <ActionBarPrimitive.Root className="ask-assistant-actions flex items-center gap-1">
+                        {!hasImageResult && <>
                         <AssistantActionButton
                             label={copied ? "已复制" : "复制"}
                             icon={
@@ -569,9 +584,10 @@ export const SearcherAssistantMessage = memo(
                             label="保存到"
                             icon={<FilePlus2 size="1em" className="icon-sm" />}
                             disabled={!canSaveToNote || !actions}
-                            onClick={() => rawMessage && actions?.select("save", rawMessage)}
+                            wrap={(trigger) => rawMessage && actions
+                                ? <SaveAnswerMenu message={rawMessage} trigger={trigger} /> : trigger}
                         />
-                        {!hasImageResult && !isInterrupted && !isFailed && (
+                        {!notice && !report && !isInterrupted && !isFailed && (
                             <AssistantActionButton
                                 action="regenerate"
                                 label="重新生成"
@@ -590,6 +606,7 @@ export const SearcherAssistantMessage = memo(
                                 )}
                             />
                         )}
+                        </>}
                         {rawMessage && <MessageActions message={rawMessage} />}
                         {rawMessage && (
                             <span ref={setDetailsAnchorRef} className="inline-flex">

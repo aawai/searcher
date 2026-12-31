@@ -1,3 +1,5 @@
+import { permitted } from "@shared/ai/rollout.ts";
+import { rollout } from "./rollout.ts";
 import { requireFinalResponse } from "./accepted-response.ts";
 import { guardDispatchModel } from "./dispatch-model.ts";
 import type { DatabaseSync } from "node:sqlite";
@@ -28,6 +30,7 @@ import type { ResolvedExternalWebSearchConfig } from "./web-search/types.ts";
 import { executeExternalWebSearch } from "./web-search/adapters.ts";
 import { AiServiceError } from "./errors.ts";
 import {
+    saveReport,
     parseResearch,
     scopeOf,
     persist,
@@ -598,6 +601,9 @@ export function researchExecutor(
                                 throw changed();
                             s.paused = false;
                             persist(db, userId, taskId, s);
+                            const policy = rollout(userId);
+                            if (s.evidence.length && permitted(policy, "research", "write") && permitted(policy, "artifacts", "write"))
+                                saveReport(db, userId, taskId, now(), "commit");
                         },
                     };
             }

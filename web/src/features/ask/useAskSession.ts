@@ -25,7 +25,10 @@ import {
     type ModelPurpose,
     type PurposePolicy,
 } from "@shared/ai/capability.ts";
-import { isTaskActive } from "@shared/ai/tasks.ts";
+import { isTaskActive, type TaskSnapshot } from "@shared/ai/tasks.ts";
+import type { ImageRequest } from "@shared/ai/image-studio.ts";
+import type { ImageDraft } from "./image-ui.ts";
+import { sanitizeFailureReason } from "./assistant-message-adapter.ts";
 import { api, json } from "../../lib/api.ts";
 import { createRandomId } from "../../lib/random-id.ts";
 import { errorMessage, useOptionalAppState } from "../../app/state.tsx";
@@ -36,7 +39,7 @@ import type { WorkbenchDraft } from "../omnibox/workbench.ts";
 import type { AiHandoff, NewDraft } from "../inline-ai/ai-handoff.ts";
 import type { TemporaryLeaseOwner } from "./temporary-lease.ts";
 import type { UseAskStreamResult } from "./useAskStream.ts";
-import { chatProgress, useChatTasks } from "./useChatTasks.ts";
+import { chatProgress, isDiscardedImageTask, useChatTasks } from "./useChatTasks.ts";
 import { conversationUrl, useConversationView } from "./useConversationView.ts";
 import { conversationRevision } from "./useConversationHistory.ts";
 import { useAskDraft } from "./useAskDraft.ts";
@@ -80,6 +83,7 @@ interface Options {
     loadHistory: () => Promise<void>;
     leaseOwner: TemporaryLeaseOwner;
     streaming: boolean;
+    localTaskId?: string;
     epoch: React.MutableRefObject<number>;
     inputRef: React.MutableRefObject<string>;
     attachments: React.MutableRefObject<number>;
@@ -99,10 +103,11 @@ interface Options {
     manageModels?: () => void;
     generation: GenerationConfig;
     models: AiModelDto[];
-    model: AiModelDto | null;
-    modelPinned: boolean;
-    /** P1-03: restricts automatic capability matching strictly to this provider (e.g. historical conversation's billing owner). */
-    lockedProviderId?: string | null;
+    recipient: (leaf: string | null) => {
+        model: AiModelDto | null;
+        modelPinned: boolean;
+        lockedProviderId?: string | null;
+    } | undefined;
     runtime: ReturnType<typeof useAskCapabilities>;
     clearReasoning: () => void;
     onDefault: (id: string | null) => void;
@@ -167,7 +172,6 @@ export function useAskSession(options: Options) {
         attachments,
         routeId,
         leaseOwner,
-        model,
         onError,
         ready,
     } = options;
@@ -184,7 +188,7 @@ export function useAskSession(options: Options) {
     const imageDraft = useRef(false);
     const [imageSurface, setImageSurface] = useState<"inline" | "generate" | "edit">();
     const [image, setImage] = useState<{
-        id: string; kind: "generate" | "gallery"; prompt?: string;
+        id: string; kind: "generate" | "gallery"; prompt?: string; draft?: ImageDraft;
     }>();
     function openImage(kind: "generate" | "gallery", prompt?: string) {
         if (kind === "generate" && view.side) {
@@ -193,7 +197,16 @@ export function useAskSession(options: Options) {
         }
         setImage({ id: createRandomId(), kind, prompt });
     }
-    const [waiting, setWaiting] = useState<string>();
+    const firstImage = useRef<{ owner: string; taskId: string; payload: ImageRequest } | null>(null);
+    const autoSend = useRef<{
+        owner: string;
+        spaceId: string;
+        text: string;
+        epoch: number;
+        version: unknown;
+        selection: ContextSelection;
+    } | null>(null);
+    const [researchId, setResearchId] = useState<string>();
     const [pending, setPending] = useState<
         Omit<NewDraft, "notes"> & Partial<Pick<NewDraft, "notes">>
     >();
@@ -286,47 +299,25 @@ export function useAskSession(options: Options) {
                 void leaseOwner.acquire(current, lease);
         },
     });
-    const tracked = waiting
-        ? tasks.tasks.find((t) => t.taskId === waiting)
-        : undefined;
-    const binding = useRef<string | null>(null);
     useEffect(() => {
-        if (!tracked) return;
-        const meta = chatProgress(tracked)?.meta;
-        if (id || routeId) {
-            setWaiting(undefined);
-            return;
-        }
-        if (
-            meta?.conversationId &&
-            tracked.conversationId === meta.conversationId
-        ) {
-            if (binding.current === tracked.taskId) return;
-            binding.current = tracked.taskId;
-            options.choice.adopt(meta.conversationId);
-            if (meta.temporaryLease)
-                void leaseOwner.acquire(
-                    meta.conversationId,
-                    meta.temporaryLease,
-                );
-            void view
-                .refresh({
-                    conversationId: meta.conversationId,
-                    anchor: meta.assistantMessageId,
-                })
-                .finally(() => {
-                    if (binding.current === tracked.taskId) {
-                        binding.current = null;
-                        setWaiting(undefined);
-                    }
-                });
-        } else if (!isTaskActive(tracked.status)) {
-            setWaiting(undefined);
-            if (tracked.reason) onError(tracked.reason);
-        }
-    }, [tracked, id, routeId]);
+        if (options.localTaskId) tasks.invalidateTask(options.localTaskId);
+    }, [options.localTaskId, tasks.invalidateTask]);
+    const liveTask = tasks.running ?? tasks.active;
+    const remoteAnswer = !streaming && liveTask ? chatProgress(liveTask)?.meta?.assistantMessageId : undefined;
+    useEffect(() => {
+        if (remoteAnswer && !data?.messages.some((m) => m.id === remoteAnswer && !m.unloaded))
+            void view.refresh();
+    }, [remoteAnswer, id]);
+    const activeConversationIds = useMemo(() => {
+        if (!id || !streaming || tasks.activeConversationIds.has(id)) return tasks.activeConversationIds;
+        return new Set(tasks.activeConversationIds).add(id);
+    }, [streaming, id, tasks.activeConversationIds]);
+    const recipient = options.recipient(view.leaf);
+    const model = recipient?.model ?? null;
+    const automatic = recipient?.modelPinned === false;
+    const lockedProviderId = recipient?.lockedProviderId;
     const policy = useSpaceResource<PurposePolicy>(
-        accountId && spaceId && !options.modelPinned
+        accountId && spaceId && automatic
             ? "/api/ai/model-defaults?spaceId=" + encodeURIComponent(spaceId)
             : null,
         spaces.epoch,
@@ -337,8 +328,8 @@ export function useAskSession(options: Options) {
     // draft must not change the recipient of the already submitted request.
     const [heldVision, setHeldVision] = useState<boolean>();
     const nodes = useMemo(() => new Map(messages.map(m => [m.id, m])), [messages]);
-    const leaf = view.side ? view.leaf : conversation?.activeLeafMessageId;
-    const summary = view.side ? undefined : conversation?.summaryThroughId;
+    const leaf = view.leaf;
+    const summary = view.side || leaf !== conversation?.activeLeafMessageId ? undefined : conversation?.summaryThroughId;
     const toolsBlocked = space?.toolPreference === "off"
         ? "此空间已关闭工具"
         : editor.selection.mode === "strict" ? "仅依据资料时不使用其他工具" : null;
@@ -362,11 +353,10 @@ export function useAskSession(options: Options) {
             : options.models.find(m => m.id === preferred) ?? null;
     }
     const target = defaultFor(purposes);
-    const automatic = !options.modelPinned;
     const choice = options.choice;
     const spacePurpose = purposes.find((key) => scoped?.[key] !== undefined);
     const userPurpose = purposes.find((key) => defaults?.[key] !== undefined);
-    const source = options.lockedProviderId
+    const source = lockedProviderId
         ? choice.value.modelPk === undefined ? "沿用上次模型" : "自动 · 原服务商"
         : !automatic
         ? choice.value.modelPk === undefined ? "沿用上次模型" : "固定在此对话"
@@ -378,7 +368,7 @@ export function useAskSession(options: Options) {
           : capabilities?.withdrawnDefault ? "默认对话模型已下架"
           : "自动 · 可用对话模型";
     function recipientFor(purpose: ModelPurpose) {
-        if (!automatic || options.lockedProviderId) return model;
+        if (!automatic || lockedProviderId) return model;
         const id = preferredChatModel([purpose], policy.data?.defaults, defaults);
         return id !== undefined ? options.models.find((m) => m.id === id) : model;
     }
@@ -388,7 +378,6 @@ export function useAskSession(options: Options) {
     };
     const reasoningModel = recipientFor("reasoning");
     const externalWebSearch = Boolean(capabilities?.webSearch?.externalConfigured ?? capabilities?.tools.webSearch);
-    const lockedProviderId = options.lockedProviderId ?? null;
     function nativeProblem(candidate: AiModelDto, required: ModelPurpose[]) {
         return automatic && required.includes("nativeWebSearch") &&
             (scoped?.nativeWebSearch ?? defaults?.nativeWebSearch) === candidate.id &&
@@ -478,14 +467,12 @@ export function useAskSession(options: Options) {
         : choice.error ? "对话设置未保存，请核对最新设置后重试。"
         : status === "failed"
           ? "请重试读取模型设置。"
-          : status !== "ready" || (automatic && autoTarget && autoTarget.id !== model?.id) || !ready || policy.loading || !!(routeId && routeId !== id)
+          : !recipient || status !== "ready" || (automatic && autoTarget && autoTarget.id !== model?.id) || !ready || policy.loading || !!(routeId && routeId !== id)
           ? "正在读取对话设置…"
           : scopeError ||
             (view.side && !can("chat", "send")
                 ? "旁支已暂停，请返回主线。"
-                : waiting
-                  ? "后台任务正在建立对话…"
-                  : !automatic && (!model || !effectiveCapability(model, "chat"))
+                : !automatic && (!model || !effectiveCapability(model, "chat"))
                     ? "请选择可用的对话模型。"
                     : null);
     const guard =
@@ -518,7 +505,9 @@ export function useAskSession(options: Options) {
             : options.instruction,
         tools: turn.tools,
         interaction: historyEnabled && can("chat", "write") ? choice.value : undefined,
-        automaticModel: automatic,
+        // A historical branch binds the provider. Asking the server to route
+        // by account defaults instead would reject a non-default recipient.
+        automaticModel: automatic && !lockedProviderId,
         draftVision,
         routeHistory(original, previous, attachments) {
             const { tools: historyTools, excerpts } = turnScope(previous, pins,
@@ -549,9 +538,6 @@ export function useAskSession(options: Options) {
         tasks,
         signalEpoch: epoch,
         onError,
-        onPendingTask: (taskId) => {
-            if (!id) setWaiting(taskId);
-        },
         sendImmediate: options.sendImmediate,
         capture: draft.capture,
         expectsAttachments: () => !!draft.current?.attachments,
@@ -582,12 +568,58 @@ export function useAskSession(options: Options) {
                         : ""),
             );
     };
+    function imageSubmitted(task: TaskSnapshot, payload: ImageRequest) {
+        tasks.track(task);
+        refreshHistory();
+        const target = task.conversationId;
+        if (!target) {
+            if (!payload.conversationId && isDiscardedImageTask(task))
+                setImage({ id: createRandomId(), kind: "generate", draft: payload });
+            onError(task.reason ? sanitizeFailureReason(task.reason) : "图片任务未启动。");
+            return;
+        }
+        if (!payload.conversationId && accountId && target === task.taskId)
+            firstImage.current = { owner: accountId, taskId: task.taskId, payload };
+        view.follow(target, task.taskId, true);
+        if (target !== id) open(target);
+        else void view.refresh({ conversationId: target });
+    }
+    useLayoutEffect(() => {
+        const first = firstImage.current;
+        if (first && (first.owner !== accountId || first.taskId !== routeId))
+            firstImage.current = null;
+    }, [accountId, routeId]);
+    useEffect(() => {
+        const first = firstImage.current;
+        if (!first || first.taskId !== routeId || first.owner !== accountId || !aiHandoff) return;
+        const task = tasks.tasks.find((item) => item.taskId === first.taskId);
+        if (!task || isTaskActive(task.status)) return;
+        firstImage.current = null;
+        // The server discards the empty conversation if the task never started.
+        // Return only the initiating window's draft, never its contents in the URL.
+        if (!isDiscardedImageTask(task)) return;
+        const { payload } = first;
+        const state = aiHandoff.offerDraft({
+            draft: "", notes: [], spaceId: payload.spaceId ?? undefined,
+            temporary: !payload.historyEnabled,
+            imageRecovery: {
+                draft: payload,
+                reason: task.reason ? sanitizeFailureReason(task.reason) : "图片任务未启动，已恢复草稿。",
+            },
+        });
+        if (state) void navigate(routes.ask, { replace: true, state });
+    }, [accountId, routeId, tasks.tasks, aiHandoff, navigate]);
+    function recoverQuestion(text: string) {
+        const current = inputRef.current;
+        editor.replace(current.trim() && current !== text ? current + "\n" + text : text, editor.getSelection());
+        view.setNotice("已找回提问文字，请重新核对附件与引用。");
+    }
     const openDocument = (documentId: string) =>
         navigate(routes.home, { state: { openDocumentId: documentId } });
     function detach() {
         delivery.detach();
-        binding.current = null;
-        setWaiting(undefined);
+        autoSend.current = null;
+        setResearchId(undefined);
         view.reset();
     }
     function reset() {
@@ -628,7 +660,7 @@ export function useAskSession(options: Options) {
     }
     // An unnamed first send owns a snapshot until the server binds it. A local
     // change in this interval would otherwise disappear when the saved row arrives.
-    const bindingChoices = !id && !!(delivery.busy || streaming || waiting);
+    const bindingChoices = !id && (delivery.busy || streaming);
     function apply(value: WorkbenchDraft) {
         if ((bindingChoices || choice.saving) && value.tool) {
             onError("正在保存对话设置，请稍后再更改工具。");
@@ -665,11 +697,37 @@ export function useAskSession(options: Options) {
             pending.notes,
             true,
         );
-        if (pending.image)
-            openImage("generate", pending.draft);
+        if (pending.autoSend && accountId && pending.spaceId && pending.draft.trim()) {
+            autoSend.current = {
+                owner: accountId, spaceId: pending.spaceId, text: pending.draft, epoch: epoch.current,
+                version: draft.getVersion(), selection: editor.getSelection(),
+            };
+        }
+        if (pending.imageRecovery) {
+            setImage({ id: createRandomId(), kind: "generate", draft: pending.imageRecovery.draft });
+            onError(pending.imageRecovery.reason);
+        } else if (pending.image) openImage("generate", pending.draft);
         if (pending.tool)
             choice.changeTools({ ...options.tools, [pending.tool]: true }, options.tools);
     }, [pending, id, routeId]);
+    // Only the explicit SpaceHome send intent can consume a newly bound draft.
+    // Wait for both the space and its specialist recipient, never send an edit.
+    useEffect(() => {
+        const intent = autoSend.current;
+        if (!intent || pending) return;
+        if (id || routeId || intent.owner !== accountId || intent.spaceId !== spaceId ||
+            intent.epoch !== epoch.current || inputRef.current !== intent.text ||
+            intent.version !== draft.getVersion() || intent.selection !== editor.getSelection() ||
+            attachments.current) {
+            autoSend.current = null;
+            return;
+        }
+        if (!ready || spaces.loading || policy.loading || status === "loading" ||
+            choice.saving || editor.checking || (automatic && autoTarget && autoTarget.id !== model?.id)) return;
+        autoSend.current = null;
+        if (!space || !policy.data || delivery.disabled || streaming) return;
+        void delivery.send(intent.text);
+    });
     useLayoutEffect(() => {
         if (!view.side || !sideDraft) return;
         setSideDraft(undefined);
@@ -764,7 +822,13 @@ export function useAskSession(options: Options) {
             ? () => choice.changeTools({ ...options.tools, webSearch: true }, options.tools)
             : undefined,
         branchId,
-        waiting,
+        activeConversationIds,
+        liveTask,
+        localTaskId: options.localTaskId,
+        researchId,
+        setResearchId,
+        imageSubmitted,
+        recoverQuestion,
         refreshHistory,
         routeMessage,
         open,

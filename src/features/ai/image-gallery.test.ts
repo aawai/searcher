@@ -1,4 +1,6 @@
-import { test, expect } from "vitest";
+import { test, expect, vi } from "vitest";
+import { getEventListeners } from "node:events";
+import type { DatabaseStore } from "../../db/database.ts";
 import { Hono } from "hono";
 import { Routes } from "@internal/hono/routes.ts";
 import { responseMiddleware } from "@internal/hono/middleware/response.ts";
@@ -20,10 +22,15 @@ import {
 } from "./test-helpers.ts";
 import sharp from "sharp";
 
-test("G3: 1000 image gallery only loads selected original and reclaims only unshared files", () =>
-    withAiTestStore(async (store) => {
-        const owner = TEST_USER.id;
-        let current = TEST_USER;
+function withGallery(run: (gallery: {
+    store: DatabaseStore;
+    app: Hono<AppEnv>;
+    service: AiService;
+    aiBlobs: AiBlobStore;
+    state: { current: typeof TEST_USER; firstPageOriginals: number };
+}) => Promise<void>) {
+    return withAiTestStore(async (store) => {
+        const state = { current: TEST_USER, firstPageOriginals: 0 };
         const aiBlobs = new AiBlobStore(":memory:");
         const service = new AiService({
             store,
@@ -32,10 +39,9 @@ test("G3: 1000 image gallery only loads selected original and reclaims only unsh
             fetchFn: createOpenAIMockFetch({ models: ["draw"] }),
         });
         const app = new Hono<AppEnv>();
-        let firstPageOriginals = 0;
         app.use("*", async (c, next) => {
             if (c.req.path.endsWith("/file") && c.req.query("view") !== "thumb")
-                firstPageOriginals++;
+                state.firstPageOriginals++;
             await next();
         });
         app.use("*", responseMiddleware);
@@ -52,10 +58,54 @@ test("G3: 1000 image gallery only loads selected original and reclaims only unsh
         );
         routes.mount(app, [
             async (c, next) => {
-                c.set("user", current);
+                c.set("user", state.current);
                 await next();
             },
         ]);
+        await run({ store, app, service, aiBlobs, state });
+    });
+}
+
+test("双槽占满时取消排队预览立即返回，不读取原图也不阻塞下一张", () =>
+    withGallery(async ({ store, app, aiBlobs, service }) => {
+        const owner = TEST_USER.id;
+        const provider = await createTestProvider(service);
+        const space = await new AiSpaceService(store).create(owner, { name: "queue" });
+        await seedImageGallery(store, aiBlobs, owner, provider, space, 1);
+        const url = "http://localhost/api/ai/images/image-0/file?view=";
+        const gate = Promise.withResolvers<void>();
+        const read = aiBlobs.readBytes.bind(aiBlobs);
+        const reads = vi.spyOn(aiBlobs, "readBytes").mockImplementationOnce(async (ref) => {
+            await gate.promise;
+            return read(ref);
+        });
+        const locks = vi.spyOn(aiBlobs, "withLock");
+        const first = app.request(url + "thumb");
+        const second = app.request(url + "grid");
+        const ctl = new AbortController();
+        const request = new Request(url + "icon", { signal: ctl.signal });
+        const queued = app.request(request);
+        const following = app.request(url + "thumb");
+        try {
+            await vi.waitFor(() => {
+                expect(locks).toHaveBeenCalledTimes(2);
+                expect(getEventListeners(request.signal, "abort")).not.toHaveLength(0);
+            });
+            ctl.abort();
+            expect((await queued).status).toBe(499);
+            expect(locks).toHaveBeenCalledTimes(2);
+        } finally {
+            gate.resolve();
+        }
+        const results = await Promise.all([first, second, following]);
+        expect(results.map((res) => res.status)).toEqual([200, 200, 200]);
+        expect((await app.request(url + "thumb", { signal: ctl.signal })).status).toBe(499);
+        expect(reads).toHaveBeenCalledTimes(3);
+    }));
+
+test("G3: 1000 image gallery only loads selected original and reclaims only unshared files", () =>
+    withGallery(async ({ store, app, aiBlobs, service, state }) => {
+        const owner = TEST_USER.id;
         const provider = await createTestProvider(service);
         const space = await new AiSpaceService(store).create(owner, {
             name: "examples",
@@ -108,9 +158,25 @@ test("G3: 1000 image gallery only loads selected original and reclaims only unsh
             }),
         );
         const firstSixMs = performance.now() - start;
-        const originalsAtFirstPage = firstPageOriginals;
+        const originalsAtFirstPage = state.firstPageOriginals;
         expect(originalsAtFirstPage).toBe(0);
         expect((await sharp(thumbs[0]).metadata()).width).toBe(360);
+        const grid = await app.request(path + "/image-999/file?view=grid");
+        expect(grid.headers.get("cache-control")).toBe("private, no-store");
+        expect(await sharp(await grid.arrayBuffer()).metadata()).toMatchObject({
+            width: 640, height: 427, format: "webp",
+        });
+        await store.nativeTransaction((db) => {
+            db.prepare("UPDATE ai_images SET prompt=? WHERE id=?").run("Lake %", "image-999");
+            db.prepare("UPDATE ai_conversations SET title=? WHERE id=?").run(
+                "Lake Study", gallery.items[1].conversationId,
+            );
+        });
+        const matches = await get<GalleryPage>("?q=lAkE");
+        expect(matches.items.map((item) => item.imageId)).toEqual(["image-999", "image-998"]);
+        expect(matches.bytes).toBe(original.length * 2);
+        expect((await get<GalleryPage>("?q=%25")).total).toBe(1);
+        expect((await get<GalleryPage>("?q=lake&to=1999&from=1998&spaceId=" + space.id)).total).toBe(1);
         const cursor = await get<GalleryPage>("?cursor=" + gallery.next);
         expect(cursor.items[0].imageId).toBe("image-975");
         expect(
@@ -131,12 +197,14 @@ test("G3: 1000 image gallery only loads selected original and reclaims only unsh
             original,
         );
         const switchMs = performance.now() - t;
-        current = ADMIN_USER;
+        state.current = ADMIN_USER;
+        expect((await get<GalleryPage>("?q=lake")).total).toBe(0);
+        expect((await app.request(path + selected + "/file?view=grid")).status).toBe(404);
         expect((await get<GalleryPage>("")).total).toBe(0);
         expect(
             (await app.request(path + selected + "/file?view=thumb")).status,
         ).toBe(404);
-        current = TEST_USER;
+        state.current = TEST_USER;
         await get(selected + "/source", {
             confirmed: true,
             spaceId: space.id,
@@ -188,6 +256,15 @@ test("G3: 1000 image gallery only loads selected original and reclaims only unsh
         expect(rejected.status).toBe(400);
         expect(await storage()).toBe(reclaimed);
         form.append("confirmed", "true");
+        const payload = JSON.parse(String(form.get("payload")));
+        form.set("payload", JSON.stringify({ ...payload, items: [] }));
+        expect((await app.request(path + "/references", {
+            method: "POST", headers: { "X-Expected-User-Id": owner }, body: form,
+        })).status).toBe(400);
+        expect(await storage()).toBe(reclaimed);
+        form.set("payload", JSON.stringify({
+            ...payload, count: 2, items: [{ size: "auto" }, { size: "9:16", prompt: "night" }],
+        }));
         const upload = await app.request(path + "/references", {
             method: "POST",
             headers: { "X-Expected-User-Id": owner },
@@ -201,6 +278,9 @@ test("G3: 1000 image gallery only loads selected original and reclaims only unsh
             encodeURIComponent(reference.sourceId) +
             "/file?view=thumb&reference=true";
         expect((await app.request(refPath)).status).toBe(404);
+        expect((await app.request(
+            refPath.replace("view=thumb", "view=grid") + "&conversationId=" + reference.conversationId,
+        )).status).toBe(404);
         expect(
             (
                 await app.request(

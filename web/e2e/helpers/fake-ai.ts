@@ -14,7 +14,7 @@ export interface FakeAiToolCall {
 }
 
 export interface FakeAiProviderOptions {
-    onChat?: (body: FakeAiChatBody) => void;
+    onChat?: (body: FakeAiChatBody) => void | Promise<void>;
     images?: (request: Request) => Response | Promise<Response>;
     firstWords?: string;
     lastWords?: string;
@@ -168,7 +168,7 @@ export async function startFakeAiProvider(
 
             const body = await request.json() as FakeAiChatBody;
             chatBodies.push(body);
-            options.onChat?.(body);
+            await options.onChat?.(body);
             if (body.stream !== true) {
                 return Response.json({
                     choices: [{

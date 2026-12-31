@@ -1,6 +1,6 @@
 import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { useAiAccess, useAiScope } from "./ai-access.tsx";
-import { createContext, useContext, useLayoutEffect, useMemo, useState } from "react";
+import { createContext, isValidElement, useContext, useLayoutEffect, useMemo, useState } from "react";
 import { Ellipsis, Star, Quote } from "lucide-react";
 import type { ContextReference, ContextSelection } from "@shared/ai/context.ts";
 import type { SourceSelection } from "@shared/ai/sources.ts";
@@ -13,8 +13,15 @@ import {
     DialogContent,
     DialogHeader,
     DialogTitle,
-    DialogTrigger,
 } from "../../components/ui/dialog.tsx";
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuLabel,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from "../../components/ui/dropdown-menu.tsx";
 import type { AskSession } from "./useAskSession.ts";
 import { conversationUrl } from "./useConversationView.ts";
 import {
@@ -35,10 +42,11 @@ interface Actions {
     epoch: number;
     spaceId: string | null;
     select: (
-        action: SelectionAction,
+        action: Exclude<SelectionAction, "save">,
         message: AiMessageDto,
         selection?: AnswerSelection,
     ) => void;
+    save: (kind: SaveKind, message: AiMessageDto, selection?: AnswerSelection) => void;
     flag: (
         msg: AiMessageDto,
         change: { favorite?: boolean; excluded?: boolean },
@@ -88,7 +96,7 @@ function answerSources(message: AiMessageDto) {
         part.type === "sources" ? part.sources : [],
     );
 }
-type SaveKind = "choose" | "material" | "document" | "todo" | "snippet" | "memory" | "links";
+type SaveKind = "material" | "document" | "todo" | "snippet" | "memory" | "links";
 interface SelectionSave {
     scope: number;
     start?: number;
@@ -100,31 +108,86 @@ interface SelectionSave {
 function documentKey(item: SelectionSave) {
     return JSON.stringify([item.message.id, item.start, item.end]);
 }
-function SaveDestinations({
-    save,
-    actions,
-    onChoose,
-    onClose,
-}: {
-    save: SelectionSave;
+function currentSave(session: AskSession, scope: number, item?: SelectionSave, retainUnloaded = false) {
+    if (!item || item.scope !== scope || item.message.conversationId !== session.conversation?.id)
+        return;
+    const live = session.messages.find((message) => message.id === item.message.id);
+    // A paginated placeholder is not a deletion. Retain the closed editor,
+    // but never reopen it until the live message has been checked again.
+    if (live?.unloaded) return retainUnloaded ? item : undefined;
+    if (!live || !reusable(live) || live.content !== item.message.content) return;
+    return live === item.message ? item : { ...item, message: live };
+}
+function SaveOptions({ message, actions, selection, anchor }: {
+    message: AiMessageDto;
     actions: Actions;
-    onChoose: (kind: SaveKind) => void;
-    onClose: () => void;
+    selection?: AnswerSelection;
+    anchor?: DOMRect;
 }) {
     const can = useAiAccess();
-    const { message, kind, text, start } = save;
     const writable = can("artifacts", "write");
     const canImport = can("spaces", "write") && can("knowledge", "write");
-    const exactSource = start === undefined || message.content.includes(text);
-    const memory = kind === "memory" && actions.history;
-    const links = kind === "links";
+    const exactSource = !selection || message.content.includes(selection.text);
+    const choose = (kind: SaveKind) => actions.save(kind, message, selection);
+    return (
+        <DropdownMenuContent align="start" anchor={anchor && { x: anchor.left, y: anchor.bottom }} aria-label="保存到">
+            <DropdownMenuItem data-ask-action="save-document" onSelect={() => choose("document")}>
+                {writable ? "存为文档" : "成果预览"}
+            </DropdownMenuItem>
+            {writable && (
+                <>
+                    <DropdownMenuItem onSelect={() => choose("todo")}>提取待办</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => choose("snippet")}>存为片段</DropdownMenuItem>
+                </>
+            )}
+            {canImport && (
+                <DropdownMenuItem disabled={!exactSource} onSelect={() => choose("material")}>
+                    加入资料
+                </DropdownMenuItem>
+            )}
+            {canImport && !exactSource && (
+                <DropdownMenuLabel>加入资料需选择连续原文</DropdownMenuLabel>
+            )}
+            {actions.history ? (
+                <>
+                    <DropdownMenuSeparator />
+                    {can("chat", "write") && (
+                        <DropdownMenuItem onSelect={() => actions.flag(message, { favorite: !message.favoriteAt })}>
+                            {message.favoriteAt ? "取消收藏" : "收藏消息"}
+                        </DropdownMenuItem>
+                    )}
+                    <DropdownMenuItem onSelect={() => choose("memory")}>记忆与决定</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => choose("links")}>关联成果与决策</DropdownMenuItem>
+                </>
+            ) : <DropdownMenuLabel>另存内容将长期保留，不关联临时对话</DropdownMenuLabel>}
+        </DropdownMenuContent>
+    );
+}
+
+export function SaveAnswerMenu({ message, trigger }: { message: AiMessageDto; trigger: React.ReactNode }) {
+    const actions = useContext(ActionsContext);
+    const [open, setOpen] = useState(false);
+    if (!actions || !reusable(message) || !message.content.trim() || !isValidElement<Record<string, unknown>>(trigger)) return trigger;
+    return (
+        <DropdownMenu open={open} onOpenChange={setOpen}>
+            <DropdownMenuTrigger render={trigger} />
+            {open && <SaveOptions message={message} actions={actions} />}
+        </DropdownMenu>
+    );
+}
+
+function SavedItems({ save, actions, onClose }: {
+    save: SelectionSave;
+    actions: Actions;
+    onClose: () => void;
+}) {
+    const { message, kind, text } = save;
+    const memory = kind === "memory";
     return (
         <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-            <DialogContent scrollable className="ask-message-menu">
+            <DialogContent scrollable>
                 <DialogHeader>
-                    <DialogTitle>
-                        {memory ? "记忆与决定" : links ? "关联成果与决策" : "保存到"}
-                    </DialogTitle>
+                    <DialogTitle>{memory ? "记忆与决定" : "关联成果与决策"}</DialogTitle>
                 </DialogHeader>
                 {memory ? (
                     <MemoryPanel
@@ -138,68 +201,19 @@ function SaveDestinations({
                             actions.open(id, mid);
                         }}
                     />
-                ) : links ? (
-                    <>
-                        <p className="m-0 text-[var(--muted)]">
-                            管理已关联的文档，标记为成果或决策，无需复制正文。
-                        </p>
-                        <ArtifactList
-                            messageId={message.id}
-                            epoch={actions.epoch}
-                            onOpenMessage={(id, mid) => {
-                                onClose();
-                                actions.open(id, mid);
-                            }}
-                            onOpenDocument={(id) => {
-                                onClose();
-                                actions.openDocument(id);
-                            }}
-                        />
-                    </>
                 ) : (
-                    <>
-                        {start !== undefined && (
-                            <blockquote className="m-0 max-h-[20dvh] overflow-auto whitespace-pre-wrap text-[var(--muted)] [overflow-wrap:anywhere]">
-                                {text}
-                            </blockquote>
-                        )}
-                        <div className="ask-message-choices">
-                            <Button variant="ghost" data-ask-action="save-document" onClick={() => onChoose("document")}>
-                                {writable ? "存为文档" : "成果预览"}
-                            </Button>
-                            {writable && (
-                                <>
-                                    <Button variant="ghost" onClick={() => onChoose("todo")}>提取待办</Button>
-                                    <Button variant="ghost" onClick={() => onChoose("snippet")}>存为片段</Button>
-                                </>
-                            )}
-                            {canImport && (
-                                <Button variant="ghost" disabled={!exactSource} onClick={() => onChoose("material")}>
-                                    加入资料
-                                </Button>
-                            )}
-                            {actions.history && (
-                                <Button variant="ghost" onClick={() => onChoose("memory")}>记忆与决定</Button>
-                            )}
-                            {actions.history && can("chat", "write") && (
-                                <Button variant="ghost" onClick={() => {
-                                    actions.flag(message, { favorite: !message.favoriteAt });
-                                    onClose();
-                                }}>
-                                    {message.favoriteAt ? "取消收藏" : "收藏消息"}
-                                </Button>
-                            )}
-                            {actions.history && (
-                                <Button variant="ghost" onClick={() => onChoose("links")}>关联成果与决策</Button>
-                            )}
-                            {canImport && !exactSource && (
-                                <p>所选文字跨越排版标记，无法核对原文。加入资料前，请重新选择连续原文。</p>
-                            )}
-                            <p>{actions.history
-                                ? "文档可新建、追加或更新。收藏和关联针对整条消息。"
-                                : "临时对话不会保留反向链接。另存的内容会长期保留。"}</p>
-                        </div>
-                    </>
+                    <ArtifactList
+                        messageId={message.id}
+                        epoch={actions.epoch}
+                        onOpenMessage={(id, mid) => {
+                            onClose();
+                            actions.open(id, mid);
+                        }}
+                        onOpenDocument={(id) => {
+                            onClose();
+                            actions.openDocument(id);
+                        }}
+                    />
                 )}
             </DialogContent>
         </Dialog>
@@ -217,6 +231,7 @@ export function AnswerActions({
     children: React.ReactNode;
 }) {
     const scope = useAiScope();
+    const [menu, setMenu] = useState<{ message: AiMessageDto; selection: AnswerSelection; anchor: DOMRect }>();
     const [save, setSave] = useState<SelectionSave>();
     const [documentDrafts, setDocumentDrafts] = useState<SelectionSave[]>([]);
     const [documentOpen, setDocumentOpen] = useState<string>();
@@ -228,6 +243,7 @@ export function AnswerActions({
         conversation,
     } = session;
     useLayoutEffect(() => {
+        setMenu(undefined);
         setSave(undefined);
         setDocumentOpen(undefined);
         setDocumentDrafts((drafts) => drafts.length ? [] : drafts);
@@ -275,6 +291,20 @@ export function AnswerActions({
                 });
                 s.view.setNotice("已选择全文分析。请核对资料和问题后发送。");
             },
+            save: (kind, message, selection) => {
+                const item = { scope, message, kind, start: selection?.start, end: selection?.end,
+                    text: selection?.text ?? message.content };
+                if (kind !== "document") {
+                    setSave(item);
+                    return;
+                }
+                const key = documentKey(item);
+                setDocumentDrafts((drafts) => [
+                    ...drafts.filter((draft) => documentKey(draft) !== key && currentSave(current.current, scope, draft, true)),
+                    item,
+                ]);
+                setDocumentOpen(key);
+            },
             select: async (action, message, selection) => {
                 const s = current.current;
                 if (action === "copy") {
@@ -286,17 +316,6 @@ export function AnswerActions({
                     } catch {
                         s.onError("复制失败，请重新选择文字并手动复制。");
                     }
-                    return;
-                }
-                if (action === "save") {
-                    setSave({
-                        scope,
-                        start: selection?.start,
-                        end: selection?.end,
-                        message,
-                        text: selection?.text ?? message.content,
-                        kind: "choose",
-                    });
                     return;
                 }
                 const ref = referenceFor(message, selection);
@@ -342,38 +361,36 @@ export function AnswerActions({
         };
     }, [scope, epoch, spaceId, historyEnabled]);
     const close = () => setSave(undefined);
-    function currentSave(item?: SelectionSave, retainUnloaded = false) {
-        if (!item || item.scope !== scope || item.message.conversationId !== conversation?.id)
-            return;
-        const live = session.messages.find((message) => message.id === item.message.id);
-        // A paginated placeholder is not a deletion. Retain the closed editor,
-        // but never reopen it until the live message has been checked again.
-        if (live?.unloaded) return retainUnloaded ? item : undefined;
-        if (!live || !reusable(live) || live.content !== item.message.content) return;
-        return live === item.message ? item : { ...item, message: live };
-    }
-    const selected = currentSave(save);
+    const selected = currentSave(session, scope, save);
+    const source = menu && session.messages.find((m) => m.id === menu.message.id);
     return (
         <ActionsContext.Provider value={actions}>
             {children}
             <SelectionActions
                 includePrefix
-                onAction={(action, selection) => {
+                onAction={(action, selection, anchor) => {
                     const message = session.messages.find(
                         (m) => m.id === selection.messageId,
                     );
-                    if (message && reusable(message))
-                        actions.select(action, message, selection);
+                    if (!message || !reusable(message)) return;
+                    if (action === "save") {
+                        if (anchor) setMenu({ message, selection, anchor });
+                    } else actions.select(action, message, selection);
                 }}
             />
+            {menu && source && reusable(source) && source.content === menu.message.content && (
+                <DropdownMenu open onOpenChange={(open) => { if (!open) setMenu(undefined); }}>
+                    <SaveOptions message={source} actions={actions} selection={menu.selection} anchor={menu.anchor} />
+                </DropdownMenu>
+            )}
             {documentDrafts.map((item) => {
-                const draft = currentSave(item, true);
+                const draft = currentSave(session, scope, item, true);
                 if (!draft) return null;
                 const key = documentKey(draft);
                 return (
                     <SaveToNoteDialog
                         key={key}
-                        open={documentOpen === key && !!currentSave(item)}
+                        open={documentOpen === key && !!currentSave(session, scope, item)}
                         onOpenChange={(open) => setDocumentOpen(open ? key : undefined)}
                         onRelease={() => setDocumentDrafts((drafts) => drafts.filter((entry) => entry !== item))}
                         sources={answerSources(draft.message)}
@@ -406,33 +423,25 @@ export function AnswerActions({
                         onClose={close}
                     />
                 ) : (
-                    <SaveDestinations
-                        save={selected}
-                        actions={actions}
-                        onClose={close}
-                        onChoose={(kind) => {
-                            if (kind === "document") {
-                                const key = documentKey(selected);
-                                setDocumentDrafts((drafts) => [
-                                    ...drafts.filter((item) => documentKey(item) !== key && currentSave(item, true)),
-                                    selected,
-                                ]);
-                                setDocumentOpen(key);
-                                close();
-                            } else setSave({ ...selected, kind });
-                        }}
-                    />
+                    <SavedItems save={selected} actions={actions} onClose={close} />
                 ))}
         </ActionsContext.Provider>
     );
 }
 export function AnswerEvidence({ message }: { message: AiMessageDto }) {
     const actions = useContext(ActionsContext);
+    const images = message.parts?.filter((part) => part.type === "image-pending" || part.type === "image-failed" ||
+        part.type === "image-result" || part.type === "image-deleted");
     return (
         <>
+            {!!images?.length && (
+                <div className="image-message-grid">
+                    {images.map((part, index) => part.type === "image-deleted" ? (
+                        <span key={part.position ?? index + 1} className="text-[var(--muted)]">图片已删除</span>
+                    ) : <ImageMessage key={part.position} part={part} />)}
+                </div>
+            )}
             {message.parts?.map((part, index) => {
-                if (part.type === "image-result")
-                    return <ImageMessage key={part.imageId} part={part} />;
                 if (part.type !== "image-proposal") return null;
                 const proposalId = message.id + ":" + index;
                 return <ImageMessage key={proposalId} proposalId={proposalId} part={part} />;
@@ -458,7 +467,9 @@ export function MessageActions({ message }: { message: AiMessageDto }) {
     const actions = useContext(ActionsContext);
     if (!actions || message.status === "streaming") return null;
     const assistant = message.role === "assistant";
-    const canUse = reusable(message) && !!message.content.trim();
+    const canUse = reusable(message) && !!message.content.trim() && !message.parts?.some((part) =>
+        part.type === "image-result" || part.type === "image-deleted" ||
+        part.type === "image-pending" || part.type === "image-failed");
     return (
         <>
             {canUse && can("chat", "send") && (
@@ -472,8 +483,8 @@ export function MessageActions({ message }: { message: AiMessageDto }) {
                     <Quote size="1em" className="icon-sm" />
                 </Button>
             )}
-            <Dialog open={open} onOpenChange={setOpen}>
-                <DialogTrigger
+            <DropdownMenu open={open} onOpenChange={setOpen}>
+                <DropdownMenuTrigger
                     render={
                         <Button
                             variant="ghost"
@@ -495,61 +506,26 @@ export function MessageActions({ message }: { message: AiMessageDto }) {
                     ) : (
                         <Ellipsis size="1em" className="icon-sm" />
                     )}
-                </DialogTrigger>
-                <DialogContent scrollable className="ask-message-menu">
-                    <DialogHeader>
-                        <DialogTitle>
-                            {assistant ? "回答操作" : "提问操作"}
-                        </DialogTitle>
-                    </DialogHeader>
-                    {open && (
-                        <div className="ask-message-choices">
-                            {(!assistant || !canUse) && actions.history && can("chat", "write") && (
-                                <Button
-                                    variant="ghost"
-                                    onClick={() => {
-                                        actions.flag(message, {
-                                            favorite: !message.favoriteAt,
-                                        });
-                                        setOpen(false);
-                                    }}
-                                >
-                                    {message.favoriteAt
-                                        ? "取消收藏"
-                                        : "收藏消息"}
-                                </Button>
-                            )}
-                            {assistant && canUse && can("chat", "send") && (
-                                <Button
-                                    variant="ghost"
-                                    data-ask-action="side"
-                                    onClick={() => {
-                                        setOpen(false);
-                                        actions.select("side", message);
-                                    }}
-                                >
-                                    单独讨论
-                                </Button>
-                            )}
-                            <Button
-                                variant="ghost"
-                                disabled={!can("chat", "write")}
-                                onClick={() => {
-                                    actions.flag(message, {
-                                        excluded: !message.excluded,
-                                    });
-                                    setOpen(false);
-                                }}
-                            >
-                                {message.excluded
-                                    ? "恢复用于后续回答"
-                                    : "不再用于后续回答"}
-                            </Button>
-                            <p>排除后，后续提问不再使用这条消息。历史记录不会删除，已发送的内容无法收回。</p>
-                        </div>
-                    )}
-                </DialogContent>
-            </Dialog>
+                </DropdownMenuTrigger>
+                {open && (
+                    <DropdownMenuContent align="end">
+                        {assistant && canUse && can("chat", "send") && (
+                            <DropdownMenuItem data-ask-action="side" onSelect={() => actions.select("side", message)}>
+                                单独讨论
+                            </DropdownMenuItem>
+                        )}
+                        {(!assistant || !canUse) && actions.history && can("chat", "write") && (
+                            <DropdownMenuItem onSelect={() => actions.flag(message, { favorite: !message.favoriteAt })}>
+                                {message.favoriteAt ? "取消收藏" : "收藏消息"}
+                            </DropdownMenuItem>
+                        )}
+                        <DropdownMenuItem disabled={!can("chat", "write")}
+                            onSelect={() => actions.flag(message, { excluded: !message.excluded })}>
+                            {message.excluded ? "恢复用于后续回答" : "不再用于后续回答"}
+                        </DropdownMenuItem>
+                    </DropdownMenuContent>
+                )}
+            </DropdownMenu>
         </>
     );
 }

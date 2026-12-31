@@ -1,5 +1,6 @@
-import { requireSharedApproval, requireStage } from "./rollout.ts";
+import { requireSharedApproval, requireStage, rollout } from "./rollout.ts";
 import type { DatabaseSync } from "node:sqlite";
+import { SESSION_REVOKED } from "../auth/service.ts";
 import type {
     AiTaskService,
     TaskExecutor,
@@ -15,7 +16,7 @@ import {
     type ChatStreamEvent,
     type PreparedChat,
 } from "./chat-stream-orchestrator.ts";
-import type { ChatStreamRequest } from "./types.ts";
+import type { ChatStreamRequest, MessageContentPart } from "./types.ts";
 
 import { checkTaskAnswer, createConversation } from "./chat-persistence.ts";
 import { checkChatReferences } from "./chat-plan.ts";
@@ -63,6 +64,7 @@ interface ChatTaskDeps {
 }
 export interface ChatProgress {
     meta?: {
+        taskId?: string;
         conversationId: string;
         assistantMessageId: string;
         userMessageId: string;
@@ -73,11 +75,12 @@ export interface ChatProgress {
         temporaryLease?: { id: string; expiresAt: number };
     };
     text: string;
+    parts?: MessageContentPart[];
     verification?: "pending";
     step?: string;
 }
 
-/** Immediate SSE and durable chat both consume this executor. Only the former cancels on disconnect. */
+/** Disconnected history streams follow the same dispatch gates as background tasks. */
 export class ChatTaskExecutor implements TaskExecutor {
     readonly #deps: ChatTaskDeps;
     readonly #plans = new WeakMap<object, PreparedChat>();
@@ -219,7 +222,8 @@ export class ChatTaskExecutor implements TaskExecutor {
             if (inSpace) requireStage(userId, "spaces", "send");
             if (request.tools?.images) requireStage(userId, "images", "send");
             if (hasSources) requireStage(userId, "knowledge", "send");
-            if (extendedChat) requireStage(userId, "chat", "send");
+            if (extendedChat || (phase !== "submit" && !this.#live.has(input.taskId)))
+                requireStage(userId, "chat", "send");
             if (inSpace || hasSources || extendedChat || request.tools?.images || plan.evidence.batches.length)
                 requireSharedApproval(db, plan.target.provider.id);
         }
@@ -326,7 +330,7 @@ export class ChatTaskExecutor implements TaskExecutor {
         }
         db.prepare(
             "UPDATE ai_messages SET content=?,projection=?,parts_json=?,status='interrupted' WHERE id=?",
-        ).run(text, text, JSON.stringify([{ type: "text", text }]), row.id);
+        ).run(text, text, JSON.stringify([{ type: "text", text }, ...(progress?.parts ?? [])]), row.id);
         db.prepare(
             "UPDATE ai_tasks SET result_id=?, progress_json=json_set(progress_json,'$.text',?) WHERE id=?",
         ).run(row.id, text, taskId);
@@ -347,6 +351,7 @@ export class ChatTaskExecutor implements TaskExecutor {
                 plan.guardProgress(db);
                 if (plan.resultRejected) {
                     progress.text = "";
+                    delete progress.parts;
                     delete progress.step;
                     return;
                 }
@@ -386,7 +391,7 @@ export class ChatTaskExecutor implements TaskExecutor {
             if (event.event === "done" || ctx.signal.aborted) continue;
             if (plan.resultRejected) {
                 // Live stream checks run even between throttled checkpoints.
-                if (progress.text || progress.step) await checkpoint();
+                if (progress.text || progress.step || progress.parts) await checkpoint();
                 continue;
             }
             if (event.event === "meta") {
@@ -398,6 +403,39 @@ export class ChatTaskExecutor implements TaskExecutor {
                     await checkpoint();
                     nextCheckpoint = Date.now() + 350;
                 }
+            } else if (event.event === "tool-call") {
+                const d = event.data as {
+                    callId: string;
+                    toolName: string;
+                    args: Record<string, unknown>;
+                };
+                (progress.parts ??= []).push({
+                    type: "tool-call",
+                    callId: d.callId,
+                    toolName: d.toolName,
+                    args: d.args,
+                });
+                await checkpoint();
+            } else if (event.event === "tool-result") {
+                const d = event.data as {
+                    callId: string;
+                    toolName: string;
+                    result?: unknown;
+                    error?: string;
+                    durationMs?: number;
+                };
+                (progress.parts ??= []).push({
+                    type: "tool-result",
+                    callId: d.callId,
+                    toolName: d.toolName,
+                    result: d.toolName === "documents" ? undefined : d.result,
+                    error: d.error,
+                    durationMs: d.durationMs,
+                });
+                await checkpoint();
+            } else if (event.event === "sources") {
+                (progress.parts ??= []).push(event.part);
+                await checkpoint();
             } else if (event.event === "error") {
                 progress.step = String(event.data);
                 await checkpoint();
@@ -418,15 +456,25 @@ export class ChatTaskExecutor implements TaskExecutor {
         const encoder = new TextEncoder();
         let attached = false,
             closed = false;
-        let taskId: string | undefined;
+        const allowDetach = !request.entry && request.historyEnabled !== false &&
+            rollout(userId).chat === "send";
         let sink!: ReadableStreamDefaultController<Uint8Array>;
         const readable = new ReadableStream<Uint8Array>({
             start(controller) {
                 sink = controller;
+                // Flush HTTP headers before claim/meta even on adapters waiting for a first byte.
+                controller.enqueue(encoder.encode("\n"));
             },
-            async cancel() {
+            cancel: async (reason) => {
                 closed = true;
-                if (attached && taskId) await tasks.cancel(userId, taskId);
+                // A request-key replay is only an observer, never the original stream.
+                if (!attached) return;
+                const { taskId } = task;
+                this.#live.delete(taskId);
+                if (reason !== SESSION_REVOKED && allowDetach && rollout(userId).chat === "send" &&
+                    (!request.conversationId || await streams.historyEnabled(userId, request.conversationId)))
+                    return;
+                await tasks.cancel(userId, taskId);
             },
         });
         const send = ({ event, data }: ChatStreamEvent) => {
@@ -453,7 +501,6 @@ export class ChatTaskExecutor implements TaskExecutor {
                 this.#live.set(id, send);
             },
         );
-        taskId = task.taskId;
         const observe = async () => {
             try {
                 const result = isTaskActive(task.status)
@@ -468,7 +515,7 @@ export class ChatTaskExecutor implements TaskExecutor {
                     send({
                         event: "error",
                         data:
-                            result.reason ?? "未取得完整回答，请打开任务核对。",
+                            result.reason ?? "未取得完整回答，请在对话中核实结果。",
                     });
                     return;
                 }
@@ -489,7 +536,7 @@ export class ChatTaskExecutor implements TaskExecutor {
                     data:
                         error instanceof AiServiceError
                             ? error.message
-                            : "回答中断，请核对原任务。",
+                            : "回答中断，请在对话中核实结果。",
                 });
             } finally {
                 if (attached) this.#live.delete(task.taskId);
@@ -497,6 +544,6 @@ export class ChatTaskExecutor implements TaskExecutor {
             }
         };
         void observe();
-        return readable;
+        return Object.assign(readable, { taskId: task.taskId });
     }
 }
