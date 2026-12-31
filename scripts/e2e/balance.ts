@@ -1,6 +1,6 @@
 import { glob, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { suiteFiles } from "./suites.ts";
+import { expandExecutionShards, suiteFiles } from "./suites.ts";
 
 interface Sample {
     file: string;
@@ -8,7 +8,7 @@ interface Sample {
 }
 
 // Compare only successful, matching runner profiles. Never mix local and CI samples.
-export function balance(files: string[], samples: Sample[][]) {
+export function balance(files: string[], samples: Sample[][], shardCount: number) {
     const weighted = files.map((file) => {
         const recent = samples.flatMap((batch) => {
             const match = batch.find((entry) => entry.file === file);
@@ -20,9 +20,9 @@ export function balance(files: string[], samples: Sample[][]) {
     });
     const missing = weighted.filter(({ count }) => count < 3);
     if (missing.length) return { insufficientSamples: missing.map(({ file }) => file) };
-    const shards = [{ files: [] as string[], ms: 0 }, { files: [] as string[], ms: 0 }];
+    const shards = Array.from({ length: shardCount }, () => ({ files: [] as string[], ms: 0 }));
     for (const { file, ms } of weighted.sort((a, b) => b.ms - a.ms)) {
-        const shard = shards[0].ms <= shards[1].ms ? shards[0] : shards[1];
+        const shard = shards.reduce((best, candidate) => candidate.ms < best.ms ? candidate : best);
         shard.files.push(file);
         shard.ms += ms;
     }
@@ -49,8 +49,9 @@ if (import.meta.main) {
         const workspace = ["workspace-a", "workspace-b"] as const;
         console.log(JSON.stringify({
             profile: JSON.parse(profile),
-            workspace: balance(workspace.flatMap(suiteFiles), samples),
-            documents: balance(suiteFiles("documents"), samples),
+            workspace: balance(workspace.flatMap(suiteFiles), samples, workspace.length),
+            documents: balance(suiteFiles("documents"), samples, expandExecutionShards(["documents"]).length),
+            supplemental: balance(suiteFiles("supplemental"), samples, expandExecutionShards(["supplemental"]).length),
         }, null, 2));
     }
 }

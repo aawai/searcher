@@ -6,6 +6,7 @@ import {
     accelerateTransitions,
     assertNoHorizontalOverflow,
     settleAnimations,
+    settlePresentation,
 } from "./helpers/browser.ts";
 import { mockWebSearch, SUGGESTIONS_ROUTE } from "./helpers/fake-ai.ts";
 import {
@@ -153,6 +154,9 @@ test("narrow search, masthead and first suggestion survive viewport and input ch
     const peek = page.locator(".home-masthead__peek");
     const appearance = page.locator(".appearance-picker-trigger");
     for (const visualStyle of ["standard", "vivid", "pebble", "retro"]) {
+        // Retro continues into the live IME and sheet journey below. Other
+        // styles cross each boundary once with their own rendered metrics.
+        const roundTrip = visualStyle === "retro";
         const saved = await context.request.patch(harness.origin + "/api/preferences", {
             headers: { Origin: harness.origin },
             data: { visualStyle, accent: "rose", botanicalScene: null },
@@ -167,32 +171,39 @@ test("narrow search, masthead and first suggestion survive viewport and input ch
             visualStyle,
         );
         await assertNarrowMasthead(page);
-        for (const width of [769, 768, 767, 768, 769, 767]) {
+        const widths = roundTrip ? [769, 768, 767, 768, 769, 767] : [769, 768, 767];
+        for (const width of widths) {
             await page.setViewportSize({ width, height: 400 });
             assert(!(await isFocused(search)));
             await assertNarrowMasthead(page);
         }
         await page.setViewportSize({ width: 390, height: 844 });
         await assertNarrowMasthead(page);
-        await search.fill("123+456");
         const first = page.getByRole("option").first();
-        await first.waitFor();
-        await search.press("Escape");
-        await assertNarrowMasthead(page);
-        await tapAtCenter(appearance);
-        await page.locator(".appearance-picker-body").waitFor();
-        await page.keyboard.press("Escape");
-        await page.waitForFunction(() => {
-            const picker = document.querySelector(".appearance-picker-body");
-            return !picker?.checkVisibility({ visibilityProperty: true });
-        });
+        if (roundTrip) {
+            await search.fill("123+456");
+            await first.waitFor();
+            await search.press("Escape");
+            await assertNarrowMasthead(page);
+            await tapAtCenter(appearance);
+            await page.locator(".appearance-picker-body").waitFor();
+            await page.keyboard.press("Escape");
+            await page.waitForFunction(() => {
+                const picker = document.querySelector(".appearance-picker-body");
+                return !picker?.checkVisibility({ visibilityProperty: true });
+            });
+        } else {
+            await tapAtCenter(search);
+            assert(await isFocused(search));
+        }
         await search.fill("123+4567");
         await first.waitFor();
         // In the linear part of the phone inset (15dvh), derive the viewport
         // threshold from the rendered first block rather than a device model.
         const { top, chromeBottom, block } = await assertNarrowMasthead(page);
         const threshold = Math.ceil((top - chromeBottom + block + 8) / 0.15);
-        for (const delta of [-1, 0, 1, 0, -1]) {
+        const deltas = roundTrip ? [-1, 0, 1, 0, -1] : [-1, 0, 1];
+        for (const delta of deltas) {
             await page.setViewportSize({
                 width: 390,
                 height: threshold + delta,
@@ -647,14 +658,19 @@ test("production search shortcuts respect editable focus and submit command targ
                         );
                         gate.resolve();
                         await (await completed).finished();
+                        // The request already passed the debounce. Check the
+                        // rendered blur state, then prove the result arrived.
+                        await settlePresentation(page, search);
                         assert(!(await isFocused(search)));
-                        // Wait past the production debounce/propagation window so a
-                        // fixed component has time to wrongly reopen the listbox.
-                        await page.waitForTimeout(240);
+                        await expectExpanded(search, "false");
                         assertEquals(
                             await page.getByRole("listbox").isVisible(),
                             false,
                         );
+                        await search.focus();
+                        await page.getByRole("option").filter({
+                            hasText: "late popup regression check",
+                        }).waitFor();
                     },
                 );
             } finally {

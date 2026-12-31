@@ -103,7 +103,9 @@ pnpm run dev:lan
 | UI 门禁 | `pnpm run check:ui` |
 | Bundle 预算 | `pnpm run check:bundle` |
 
-完整、受影响、工作区、功能与视觉 E2E 默认并行，可用 `E2E_JOBS` 指定并发数或 `--serial` 串行排查。视觉矩阵按风格独立运行，文件与文件内用例共用同一并发预算。设置 `E2E_EVIDENCE_DIR` 可额外采集深色布局截图及 `artifacts/wallpaper/trace.zip`；常规运行保留像素断言与截图。
+完整、受影响、工作区、功能与视觉 E2E 默认并行，可用 `E2E_JOBS` 指定并发数或 `--serial` 串行排查。视觉矩阵按风格独立运行，文件与文件内用例共用同一并发预算。
+
+常规运行保留像素断言所需截图。AI 会话和图库各抽查四种风格，在两个场景间交错覆盖桌面、触屏与浅深色，图库还覆盖高对比度。设置 `E2E_EVIDENCE_DIR` 可运行完整的 AI 外观组合，采集内联回答、深色布局截图及 `artifacts/wallpaper/trace.zip`。
 
 增量测试用于本地反馈，不能替代完整门禁。`pnpm run verify` 统一执行静态检查、单测和包体预算。`artifacts/tests/` 与 `artifacts/e2e/` 下的 `metrics.json` 记录用例失败率、慢用例、文件准备与执行耗时，以及调度进程的 CPU 和峰值内存；CI 另存命令级 `resources.txt`。`pnpm run test:e2e:balance` 按运行环境和并发数分组，使用每个文件最近 3–5 次成功记录的中位耗时给出分片建议，不自动更改覆盖范围。
 

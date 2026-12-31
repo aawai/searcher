@@ -23,15 +23,24 @@ function fulfillJson(route: Route, status: number, body: unknown) {
     });
 }
 
+// Direct buttons support both activation paths. Menu actions must first reopen their menu.
+type DialogTrigger = Locator | (() => Promise<void>);
+
+async function openDialog(trigger: DialogTrigger, input: "pointer" | "keyboard") {
+    if (typeof trigger === "function") await trigger();
+    else if (input === "keyboard") await trigger.press("Enter");
+    else await trigger.click();
+}
+
 async function verifyDialogDismissal(
     page: Page,
-    open: () => Promise<void>,
+    trigger: DialogTrigger,
     dialog: Locator,
     getRequests: () => number,
     restoreFocusTo?: Locator,
 ) {
     // Escape closes dialog with 0 mutations
-    await open();
+    await openDialog(trigger, "pointer");
     await dialog.waitFor({ state: "visible" });
     const owningFrame = page.locator('.window-frame[data-active="true"]:visible')
         .first();
@@ -58,9 +67,8 @@ async function verifyDialogDismissal(
     assertEquals(getRequests(), 0);
     if (restoreFocusTo) assertEquals(await isFocused(restoreFocusTo), true);
 
-    // Cancel closes dialog with 0 mutations
-    await open();
-    await dialog.waitFor({ state: "visible" });
+    // Reopen direct triggers by keyboard. Clicking Cancel waits for the visible dialog.
+    await openDialog(trigger, "keyboard");
     // e2e-copy-ok: legacy UI control pending dedicated hook
     await dialog.getByRole("button", { name: "取消" }).click();
     await dialog.waitFor({ state: "hidden" });
@@ -69,7 +77,7 @@ async function verifyDialogDismissal(
 }
 
 interface ConfirmDialogSpec {
-    open: () => Promise<void>;
+    trigger: DialogTrigger;
     dialog: Locator;
     routePattern: string | RegExp;
     method?: string;
@@ -93,15 +101,14 @@ async function verifyConfirmDialog(page: Page, spec: ConfirmDialogSpec) {
 
     await verifyDialogDismissal(
         page,
-        spec.open,
+        spec.trigger,
         spec.dialog,
         () => requests,
         spec.restoreFocusTo,
     );
 
     // Confirm sends 1 mutation with pending disabled
-    await spec.open();
-    await spec.dialog.waitFor({ state: "visible" });
+    await openDialog(spec.trigger, "pointer");
     // e2e-copy-ok: legacy UI control pending dedicated hook
     const cancelBtn = spec.dialog.getByRole("button", { name: "取消" });
     await spec.dialog.getByRole("button", {
@@ -328,7 +335,6 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
             const savedPreferences: unknown = await (await page.request.get(
                 origin + "/api/preferences",
             )).json();
-            await page.emulateMedia({ reducedMotion: "reduce" });
             const releaseDevices = await gateGetRoute(
                 page,
                 "**/api/auth/devices",
@@ -407,7 +413,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 routePattern: string | RegExp,
             ) =>
                 verifyConfirmDialog(page, {
-                    open: () => trigger.click(),
+                    trigger,
                     dialog,
                     routePattern,
                     confirmName: "退出",
@@ -468,6 +474,9 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
         },
     );
 
+    // The account step revoked the earlier sessions. Keep one fresh session for
+    // confirmations, with a real navigation between each feature.
+    const confirmationPage = await openAuthedPage();
     await runE2eStep(
         "Trash: 永久删除 dialog contracts on Desktop & Mobile (Escape/Cancel no mutation, Confirm 1 mutation, pending disabled, EmptyState after delete)",
         async () => {
@@ -514,7 +523,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 },
             ] as const;
 
-            const page = await openAuthedPage(user, trashCases[0].viewport);
+            const page = confirmationPage;
             await visit("/trash", page);
             for (const spec of trashCases) {
                 if (spec.tab) {
@@ -524,9 +533,8 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 const item = page.locator(spec.itemSelector);
                 await item.waitFor({ state: "visible" });
                 const count = await verifyConfirmDialog(page, {
-                    open: () =>
-                        // e2e-copy-ok: localized feedback/confirm dialog contract assertion
-                        item.getByRole("button", { name: "彻底删除" }).click(),
+                    // e2e-copy-ok: localized feedback/confirm dialog contract assertion
+                    trigger: item.getByRole("button", { name: "彻底删除" }),
                     dialog: page.locator(
                         // e2e-copy-ok: localized feedback/confirm dialog contract assertion
                         '[role="alertdialog"]:has-text("彻底删除")',
@@ -541,7 +549,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 await page.locator('[data-slot="empty-state"]')
                     .filter({ hasText: spec.empty }).waitFor({ state: "visible" });
             }
-            await page.close();
+            await page.setViewportSize(trashCases[0].viewport);
         },
     );
 
@@ -565,7 +573,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 })
             );
 
-            const aiPage = await openAuthedPage();
+            const aiPage = confirmationPage;
             await visit("/settings/ai", aiPage);
             const provGroup = aiPage.locator(
                 ".ai-provider-section:has-text('Test AI Provider')",
@@ -577,7 +585,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
             });
 
             const provCount = await verifyConfirmDialog(aiPage, {
-                open: async () => {
+                trigger: async () => {
                     await provMenuBtn.click();
                     // e2e-copy-ok: legacy UI control pending dedicated hook
                     await aiPage.getByRole("menuitem", {
@@ -600,7 +608,6 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 state: "visible",
             });
             assertEquals(await provGroup.count(), 0);
-            await aiPage.close();
         },
     );
 
@@ -622,7 +629,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 })
             );
 
-            const page = await openAuthedPage();
+            const page = confirmationPage;
             await visit("/?view=apps", page);
             // e2e-copy-ok: legacy UI control pending dedicated hook
             const addAppBtn = page.locator("[data-library-apps]").getByRole(
@@ -640,7 +647,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
             );
 
             const addCount = await verifyConfirmDialog(page, {
-                open: () => submitBtn.click(),
+                trigger: submitBtn,
                 dialog: page.getByRole("alertdialog"),
                 routePattern: "**/api/webapps",
                 method: "POST",
@@ -678,7 +685,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
             );
             await verifyDialogDismissal(
                 page,
-                () => submitBtn.click(),
+                submitBtn,
                 iconDialog,
                 () => updateRequests,
                 submitBtn,
@@ -742,7 +749,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
     );
 
     await runE2eStep(
-        "UndoToast: Home app 删除撤销恢复与 Ask conversation 删除撤销恢复无需真实模型",
+        "UndoToast: Home app single and batch restore, retry, pause and expiry",
         async () => {
             const undoBatchApps = [
                 {
@@ -781,14 +788,6 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                         updatedAt: now,
                     })),
                 ]);
-                await db.insert(aiConversations).values({
-                    id: "conv-undo-test-1",
-                    userId: user.id,
-                    title: "Undo Target Conversation",
-                    historyEnabled: true,
-                    createdAt: now,
-                    updatedAt: now,
-                });
             });
 
             const page = await openAuthedPage();
@@ -904,38 +903,13 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
             await toast.waitFor({ state: "hidden" });
             await page.clock.resume();
             await page.close();
-
-            // 2. Ask workspace: Conversation delete and UndoToast restoration (no real AI model needed)
-            const askPage = await openAuthedPage();
-            await visit("/ask", askPage);
-            let convRestored = false;
-            await askPage.route(
-                "**/api/ai/conversations/*/restore",
-                async (route) => {
-                    convRestored = true;
-                    await route.continue();
-                },
-            );
-            const convItem = await deleteAskConversation(
-                askPage,
-                "Undo Target Conversation",
-            );
-            const convUndoToast = askPage.locator(
-                '[data-toast-kind="undo"]:has-text("Undo Target Conversation")',
-            );
-            await convUndoToast.waitFor({ state: "visible" });
-            await convItem.waitFor({ state: "hidden" });
-            await convUndoToast.locator('[data-toast-action="undo"]').click();
-            assertEquals(convRestored, true);
-            await convUndoToast.waitFor({ state: "hidden" });
-            await convItem.waitFor({ state: "visible" });
-            await askPage.close();
         },
     );
 
     await runE2eStep(
-        "UndoToast: exit retains inert visible content, reopening survives stale completion, and closing detaches",
+        "UndoToast: Ask conversation restore, inert exit, reopening during exit and detachment",
         async () => {
+            const restore = { id: "conv-undo-test-1", title: "Undo Target Conversation" };
             const conversations = [
                 { id: "presence-exit-a", title: "Presence Exit A" },
                 { id: "presence-exit-b", title: "Presence Exit B" },
@@ -943,7 +917,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
             const now = Date.now();
             await store.run((db) =>
                 db.insert(aiConversations).values(
-                    conversations.map((conversation) => ({
+                    [restore, ...conversations].map((conversation) => ({
                         ...conversation,
                         userId: user.id,
                         historyEnabled: true,
@@ -953,9 +927,30 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 )
             );
             const page = await openAuthedPage();
-            await page.emulateMedia({ reducedMotion: "no-preference" });
-            await visit("/ask", page);
             const toast = page.locator('[data-toast-kind="undo"]');
+            await visit("/ask", page);
+            let convRestored = false;
+            await page.route(
+                "**/api/ai/conversations/*/restore",
+                async (route) => {
+                    convRestored = true;
+                    await route.continue();
+                },
+            );
+            const convItem = await deleteAskConversation(
+                page,
+                restore.title,
+            );
+            const convUndoToast = toast.filter({ hasText: restore.title });
+            await convUndoToast.waitFor({ state: "visible" });
+            await convItem.waitFor({ state: "hidden" });
+            await convUndoToast.locator('[data-toast-action="undo"]').click();
+            assertEquals(convRestored, true);
+            await convUndoToast.waitFor({ state: "hidden" });
+            await convItem.waitFor({ state: "visible" });
+            await toast.waitFor({ state: "detached" });
+            await page.unroute("**/api/ai/conversations/*/restore");
+            await page.emulateMedia({ reducedMotion: "no-preference" });
 
             const finishToastAnimations = () =>
                 toast.evaluate((el) => {
@@ -1080,7 +1075,7 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
     );
 
     await runE2eStep(
-        "Workspace/Home: Apps/Documents initial loading, error, empty (首次空结果不闪空态) 及可读 warning",
+        "Documents: loading does not flash an empty state, then empty and retryable error",
         async () => {
             const emptyUser = await seedSessionUser(app, {
                 username: "empty_state_user_79",
@@ -1088,7 +1083,6 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
                 displayName: "Empty State Tester",
             });
 
-            // 1. Documents: initial loading gate -> ensure empty state does NOT flicker during load
             const documentsPage = await openAuthedPage(emptyUser);
             const isDocumentsUrl = (url: URL) =>
                 url.pathname === "/api/documents";
@@ -1132,8 +1126,12 @@ test("UI feedback, confirmation dialogs, and undo contracts", async () => {
             );
 
             await documentsPage.close();
+        },
+    );
 
-            // 2. Narrow guest home masthead: day numeral fits inside scroll/sheet without bottom clipping
+    await runE2eStep(
+        "Narrow guest home: the day numeral fits inside the scroll area and sheet",
+        async () => {
             const { page: narrowGuest } = await harness.newPage({
                 colorScheme: "light",
                 viewport: { width: 390, height: 844 },

@@ -496,7 +496,9 @@ test("unified input keyboard, groups, capture, commands and availability #237", 
             await runE2eStep(
                 "Enter without a selection is always a default-engine search",
                 async () => {
-                    for (const text of ["github", "/settings", "灵感"]) {
+                    // Exercise a command and a query matching personal results;
+                    // plain text variants are covered by defaultSubmitAction.
+                    for (const text of ["/settings", "灵感"]) {
                         await openAndQuery(page, origin, text);
                         await search.press("Enter");
                         await assertBingSearch(page, text);
@@ -1179,8 +1181,16 @@ test("short landscape keeps the selected result and input clear of the Dock on b
             await page.locator('[data-omnibox-kind="calculator"]').waitFor();
             await input.press("ArrowDown");
             await selected.waitFor();
-            for (const height of [390, 200, 390]) {
-                await page.setViewportSize({ width: 844, height });
+            // Keep the selected row across both flips on standard. Each
+            // subsequent style starts where the last finished and flips once.
+            const start = page.viewportSize()!.height;
+            const heights = style === "standard"
+                ? [390, 200, 390]
+                : [start, start === 390 ? 200 : 390];
+            for (const height of heights) {
+                if (height !== page.viewportSize()!.height) {
+                    await page.setViewportSize({ width: 844, height });
+                }
                 await settlePresentation(page, panel);
                 const [box, list, row, bar] = await Promise.all(
                     [frame, panel, selected, dock].map((el) => el.boundingBox()),

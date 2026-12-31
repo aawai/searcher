@@ -2,7 +2,7 @@ import { test } from "vitest";
 import { balance } from "./balance.ts";
 import { assertEquals, assertThrows } from "@std/assert";
 import { parseRunOptions, parseSuiteRequest, type RunOptions } from "./options.ts";
-import { selectedFiles, type Suite, suiteFiles } from "./suites.ts";
+import { expandExecutionShards, selectedFiles, type Suite, suiteFiles } from "./suites.ts";
 
 const run = (
     suite: Suite,
@@ -35,13 +35,8 @@ test("large suites run in parallel by default and still support serial diagnosis
     assertEquals(parseRunOptions(["check"]), { kind: "check" });
 });
 
-const documentPartitionNames = [
-    "documents-a",
-    "documents-b",
-] as const;
-
-test("document partition selectors preserve execution defaults and allow explicit parallelism", () => {
-    for (const suite of documentPartitionNames) {
+test("partition selectors preserve execution defaults and allow explicit parallelism", () => {
+    for (const suite of expandExecutionShards(["documents", "supplemental"])) {
         assertEquals(parseRunOptions([suite]), run(suite, false, false));
         assertEquals(
             parseRunOptions([suite, "--parallel"]),
@@ -50,16 +45,17 @@ test("document partition selectors preserve execution defaults and allow explici
     }
 });
 
-test("document partitions cover documents exactly once and full retains every file once", () => {
-    const partitions = documentPartitionNames.map(suiteFiles);
-    assertEquals(partitions[0].length > 0, true);
-    assertEquals(partitions[1].length > 0, true);
-    const files = partitions.flat();
-    assertEquals(files.length, new Set(files).size);
-    assertEquals(files.toSorted(), suiteFiles("documents").toSorted());
+test("partitions cover each domain exactly once and full retains every file once", () => {
     const full = suiteFiles("full");
     assertEquals(full.length, new Set(full).size);
-    assertEquals(files.every((file) => full.includes(file)), true);
+    for (const domain of ["documents", "supplemental"] as const) {
+        const partitions = expandExecutionShards([domain]).map(suiteFiles);
+        assertEquals(partitions.every((files) => files.length > 0), true);
+        const files = partitions.flat();
+        assertEquals(files.length, new Set(files).size);
+        assertEquals(files.toSorted(), suiteFiles(domain).toSorted());
+        assertEquals(files.every((file) => full.includes(file)), true);
+    }
 });
 
 test("workspace shards cover workspace exactly once, in workspace order", () => {
@@ -104,9 +100,13 @@ test("shard recommendations wait for enough samples and resist one slow run", ()
         { file: "a", testMs: a }, { file: "b", testMs: 6 }, { file: "c", testMs: 4 },
     ];
     const files = ["a", "b", "c"];
-    assertEquals(balance(files, [times(1), times(2)]), { insufficientSamples: files });
-    assertEquals(balance(files, [times(1000), times(2), times(1)]), {
+    assertEquals(balance(files, [times(1), times(2)], 2), { insufficientSamples: files });
+    const samples = [times(1000), times(2), times(1)];
+    assertEquals(balance(files, samples, 2), {
         shards: [{ files: ["b"], ms: 6 }, { files: ["c", "a"], ms: 6 }],
+    });
+    assertEquals(balance(files, samples, 3), {
+        shards: [{ files: ["b"], ms: 6 }, { files: ["c"], ms: 4 }, { files: ["a"], ms: 2 }],
     });
 });
 

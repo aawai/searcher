@@ -264,7 +264,7 @@ flowchart LR
 2. **全量自动化门禁（收口）**：
    - `pnpm run lint && pnpm run typecheck && pnpm run check:arch && pnpm run check:ui && pnpm run check:agents && pnpm run check:e2e && pnpm run test && pnpm run build`
 3. **浏览器 E2E 与四主题视觉核验**：
-   - 更新并运行 `web/e2e/ai-conversation.test.ts`、`web/e2e/ai-window.test.ts`、`web/e2e/ask-accessibility-retry.test.ts`（首次本地带 `--timeout 5000`）。
+   - 设置 `E2E_EVIDENCE_DIR` 后更新并运行 `web/e2e/ai-conversation.test.ts`、`web/e2e/ai-images.test.ts`、`web/e2e/ai-appearance.test.ts`、`web/e2e/ai-window.test.ts`、`web/e2e/ask-accessibility-retry.test.ts`（首次本地带 `--timeout 5000`）。
    - 对 `standard / pebble / vivid / retro` × `light / dark` 截取侧栏、会话内流光生图占位、按日时间线图库与窄屏触控态核查排版、对比度与动效降级。
 
 ---

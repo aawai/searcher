@@ -89,6 +89,54 @@ type TransitionRecord = {
 const transitionsOf = (page: Page) =>
     page.evaluate<TransitionRecord[]>("window.__transitions");
 
+async function assertHandoff(page: Page, index: number, reduced: boolean) {
+    await page.waitForFunction((i) => {
+        // Installed by TRANSITION_RECORDER before the app loads.
+        const recorder = window as typeof window & { __transitions: TransitionRecord[] };
+        return recorder.__transitions[i]?.animations != null;
+    }, index);
+    const records = await transitionsOf(page);
+    assertEquals(records.length, index + 1, "one transition per expansion");
+    const record = records[index];
+    assertEquals(record.before, ["ask-handoff-body"]);
+    assertEquals(record.after, record.before);
+    const name = record.before[0];
+    const own = record.animations!.filter((a) =>
+        a.pseudo?.includes(name)
+    );
+    assert(own.length > 0, "the shared object animates");
+    const geometry = own.filter((a) =>
+        a.pseudo?.startsWith("::view-transition-group") ||
+        a.pseudo?.startsWith("::view-transition-image-pair")
+    );
+    const fades = own.filter((a) =>
+        a.pseudo?.startsWith("::view-transition-old") ||
+        a.pseudo?.startsWith("::view-transition-new")
+    );
+    assert(fades.length === 2, "old and new cross-fade");
+    for (const fade of fades) {
+        assertEquals(fade.properties, ["opacity"]);
+        assertEquals(fade.duration, reduced ? 110 : 220);
+    }
+    if (reduced) {
+        assertEquals(
+            geometry.length,
+            0,
+            "no group or image-pair animation",
+        );
+    } else {
+        const properties = geometry.flatMap((a) =>
+            a.properties
+        );
+        assert(
+            properties.some((p) =>
+                ["transform", "width", "height"].includes(p)
+            ),
+            `geometry morph expected, got ${properties}`,
+        );
+    }
+}
+
 const searchBox = (page: Page) => page.locator("#search-query");
 const card = (page: Page) => page.locator("[data-inline-ai-card]");
 const suggestions = (page: Page) => page.getByRole("listbox");
@@ -119,7 +167,6 @@ const waitCardDone = (page: Page) =>
     );
 
 async function expandCard(page: Page) {
-    await waitCardDone(page);
     await card(page).locator('[data-inline-ai-action="expand"]').click();
     await page.waitForURL(/\/ask\/[^/?]+$/);
 }
@@ -217,7 +264,9 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
     using _searxng = scopedEnv("SEARXNG_URL", fake.origin);
     await using harness = await openE2eHarness();
     const { origin } = harness;
-    const evidence = await createEvidenceDirectory("inline-ai-answer");
+    const evidence = process.env.E2E_EVIDENCE_DIR
+        ? await createEvidenceDirectory("inline-ai-answer")
+        : undefined;
 
     async function seedUser(name: string, withFakeModel: boolean) {
         const user = await seedAiSessionUser(harness.app, name);
@@ -310,11 +359,11 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
 
     let conversationId = "";
     let answerText = "";
-    const sharedNames: string[] = [];
+
 
     await withHomePage(
         withModel,
-        { script: TRANSITION_RECORDER },
+        { script: TRANSITION_RECORDER, reducedMotion: "no-preference" },
         async (page) => {
             await runE2eStep(
                 "home reaches AI from the user menu and commands, not the top bar or engine menu",
@@ -569,11 +618,7 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
                             "ask-composer__textarea",
                         )
                     );
-                    const [record] = await transitionsOf(page);
-                    assertEquals(record.before.length, 1);
-                    assertEquals(record.after, record.before);
-                    assertEquals(record.before[0], "ask-handoff-body");
-                    sharedNames.push(record.before[0]);
+                    await assertHandoff(page, 0, false);
                     await page.waitForFunction(() =>
                         (window as unknown as {
                             __transitions?: TransitionRecord[];
@@ -607,13 +652,13 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
             );
 
             await runE2eStep(
-                "a second expansion reuses ask-handoff-body cleanly; the logo link also returns to home",
+                "a second expansion reuses ask-handoff-body with reduced motion; the logo returns home",
                 async () => {
+                    await page.emulateMedia({ reducedMotion: "reduce" });
                     await askWithAltEnter(page, "再问一次路线图");
+                    await waitCardDone(page);
                     await expandCard(page);
-                    const latest = (await transitionsOf(page)).at(-1)!;
-                    assertEquals(latest.before, ["ask-handoff-body"]);
-                    assertEquals(latest.after, ["ask-handoff-body"]);
+                    await assertHandoff(page, 1, true);
                     await page.locator('[data-topbar-action="home"]')
                         .click();
                     await searchBox(page).waitFor({ state: "visible" });
@@ -667,8 +712,7 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
                 try {
                     await askWithAltEnter(page, question);
                     await card(page).getByText(FIRST_TOKENS).waitFor();
-                    await card(page).locator('[data-inline-ai-action="expand"]').click();
-                    await page.waitForURL(/\/ask\/[^/?]+$/);
+                    await expandCard(page);
                     await body.filter({ hasText: FIRST_TOKENS }).waitFor();
                     assert(!(await body.innerText()).includes(LAST_TOKENS));
                 } finally {
@@ -778,6 +822,7 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
                         "undefined",
                     );
                     await askWithAltEnter(page);
+                    await waitCardDone(page);
                     await expandCard(page);
                     await page.locator(
                         '[data-shared-target="ask-conversation"]',
@@ -795,70 +840,8 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
         },
     );
 
-    for (const reduced of [false, true]) {
-        await runE2eStep(
-            reduced
-                ? "reduced motion: same-duration opacity cross-fade only"
-                : "full motion: the shared object morphs its geometry",
-            async () => {
-                await withHomePage(
-                    withModel,
-                    {
-                        script: TRANSITION_RECORDER,
-                        reducedMotion: reduced ? "reduce" : "no-preference",
-                    },
-                    async (page) => {
-                        await askWithAltEnter(page);
-                        await expandCard(page);
-                        await page.waitForFunction(() =>
-                            (window as unknown as {
-                                __transitions?: TransitionRecord[];
-                            }).__transitions?.[0]?.animations != null
-                        );
-                        const [record] = await transitionsOf(page);
-                        const name = record.before[0];
-                        const own = record.animations!.filter((a) =>
-                            a.pseudo?.includes(name)
-                        );
-                        assert(own.length > 0, "the shared object animates");
-                        const geometry = own.filter((a) =>
-                            a.pseudo?.startsWith("::view-transition-group") ||
-                            a.pseudo?.startsWith("::view-transition-image-pair")
-                        );
-                        const fades = own.filter((a) =>
-                            a.pseudo?.startsWith("::view-transition-old") ||
-                            a.pseudo?.startsWith("::view-transition-new")
-                        );
-                        assert(fades.length === 2, "old and new cross-fade");
-                        for (const fade of fades) {
-                            assertEquals(fade.properties, ["opacity"]);
-                            assertEquals(fade.duration, reduced ? 110 : 220);
-                        }
-                        if (reduced) {
-                            assertEquals(
-                                geometry.length,
-                                0,
-                                "no group or image-pair animation",
-                            );
-                        } else {
-                            const properties = geometry.flatMap((a) =>
-                                a.properties
-                            );
-                            assert(
-                                properties.some((p) =>
-                                    ["transform", "width", "height"].includes(p)
-                                ),
-                                `geometry morph expected, got ${properties}`,
-                            );
-                        }
-                    },
-                );
-            },
-        );
-    }
-
     await runE2eStep(
-        "screenshots: card streaming, done and expanded at 390/768/1440",
+        "layout: card streaming, done and expanded at 390/768/1440",
         async () => {
             const viewports = [
                 { width: 390, height: 844 },
@@ -880,10 +863,12 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
                                 await card(page).locator(".inline-ai-source")
                                     .nth(1).waitFor();
                                 await assertNoOverflow(page);
-                                await page.screenshot({
-                                    path:
-                                        `${evidence}/card-streaming-${tag}.png`,
-                                });
+                                if (evidence) {
+                                    await page.screenshot({
+                                        path:
+                                            `${evidence}/card-streaming-${tag}.png`,
+                                    });
+                                }
                                 release();
                                 await waitCardDone(page);
                                 await assertNoOverflow(page);
@@ -920,9 +905,11 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
                                     await page.setViewportSize(viewport);
                                     await assertNarrowMasthead(page);
                                 }
-                                await page.screenshot({
-                                    path: `${evidence}/card-done-${tag}.png`,
-                                });
+                                if (evidence) {
+                                    await page.screenshot({
+                                        path: `${evidence}/card-done-${tag}.png`,
+                                    });
+                                }
                                 await expandCard(page);
                                 await page.locator(
                                     ".ask-workspace-layout .ask-assistant-body",
@@ -931,9 +918,11 @@ test("inline AI answer card: streaming, sources, Escape layers, expansion #237",
                                     document.getAnimations().length === 0
                                 );
                                 await assertNoOverflow(page);
-                                await page.screenshot({
-                                    path: `${evidence}/expanded-${tag}.png`,
-                                });
+                                if (evidence) {
+                                    await page.screenshot({
+                                        path: `${evidence}/expanded-${tag}.png`,
+                                    });
+                                }
                             } finally {
                                 release();
                             }

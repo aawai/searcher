@@ -29,7 +29,7 @@
 
 ### 1.1 改前证据
 
-截图名省略 `conversation-` 前缀和 `.png` 后缀。由 [AI 会话 E2E](../../web/e2e/ai-conversation.test.ts) 的 `shot()` 写到 `E2E_EVIDENCE_DIR`。这些是本轮本地取证标签，不是随仓库分发的永久链接。复测须保留版本、输入和窗口尺寸；不能把某次截图中的现象说成所有环境都会发生。
+截图名省略 `conversation-` 前缀和 `.png` 后缀。由 [AI 会话](../../web/e2e/ai-conversation.test.ts)、[生图](../../web/e2e/ai-images.test.ts) 和[外观](../../web/e2e/ai-appearance.test.ts) 共用的 [`shot()`](../../web/e2e/helpers/ai-conversation.ts) 写到 `E2E_EVIDENCE_DIR`。这些是本轮本地取证标签，不是随仓库分发的永久链接。复测须保留版本、输入和窗口尺寸；不能把某次截图中的现象说成所有环境都会发生。
 
 | 证据 | 实图或代码可确认的现象 | 落位 |
 | --- | --- | --- |
@@ -396,6 +396,7 @@ NODE_ENV=test E2E_TIMEOUT_MS=5000 E2E_CASES_PER_WORKER=1 \
 E2E_EVIDENCE_DIR=artifacts/ai-workspace-polish/after \
 pnpm exec vitest run --project e2e --maxWorkers=3 \
   web/e2e/ai-conversation.test.ts web/e2e/ai-window.test.ts \
+  web/e2e/ai-images.test.ts web/e2e/ai-appearance.test.ts \
   web/e2e/ask-accessibility-retry.test.ts
 ```
 
