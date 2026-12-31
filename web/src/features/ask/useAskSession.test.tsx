@@ -15,6 +15,7 @@ import { notifyAiCapabilitiesChanged } from "../omnibox/useAiModels.ts";
 import type { SendChatRequestOptions } from "./useAskStream.ts";
 import { useAskSession, type AskSession } from "./useAskSession.ts";
 import { useConversationHistory } from "./useConversationHistory.ts";
+import { useAskFeedback } from "./useAskFeedback.ts";
 import { makeAiMessage } from "./test-helpers.ts";
 import type { ConversationFullData } from "./types.ts";
 import type { ContextPreview, ContextSelection } from "@shared/ai/context.ts";
@@ -52,7 +53,6 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
     const epoch = { current: 0 };
     const retryOpen = vi.fn();
     const adopt = vi.fn();
-    const onError = vi.fn();
     const sendImmediate = vi.fn(async () => true);
     const isCurrent = () => true;
     let session!: AskSession;
@@ -79,11 +79,12 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
                 messages,
             } as ConversationFullData : null,
         );
-        sidebar = useConversationHistory(owner);
+        const feedback = useAskFeedback(owner, routeId);
+        sidebar = useConversationHistory(owner, () => feedback.channel.history(null));
         const { loadHistory } = sidebar;
         session = useAskSession({
             loadHistory, data, setData, routeId, inputRef, epoch, instruction, retryOpen,
-            sendImmediate, onError,
+            sendImmediate, feedback,
             host: { location: { search: "" } },
             leaseOwner: { forget: vi.fn() },
             ready, aiHandoff: handoff,
@@ -112,7 +113,7 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
         return null;
     }
     return {
-        Editor, models, read, onError, sendImmediate, retryOpen, epoch, adopt,
+        Editor, models, read, sendImmediate, retryOpen, epoch, adopt,
         get session() { return session; },
         get history() { return sidebar.history; },
         get loadHistory() { return sidebar.loadHistory; },
@@ -132,12 +133,38 @@ test("a superseded history failure does not leave a banner after the latest refr
         const rows = [{ id: "c-2", title: "latest" }];
         await actFlush(() => latest.resolve(rows));
         expect(f.history).toEqual(rows);
-        expect(f.onError).not.toHaveBeenCalled();
+        expect(f.session.feedback.messages.history).toBeUndefined();
         f.read.mockRejectedValueOnce(new Error("offline"));
         await actFlush(() => f.session.refreshHistory());
-        expect(f.onError).toHaveBeenCalledWith("网络异常，请重试");
+        expect(f.session.feedback.messages.history).toBe("网络异常，请重试");
+        await actFlush(() => f.session.feedback.channel.report("lease", "续租失败"));
+        f.read.mockResolvedValueOnce(rows);
+        await actFlush(() => f.loadHistory("silent"));
+        expect(f.session.feedback.messages).toEqual({ lease: "续租失败" });
     });
 });
+
+test("找回问题保留未解决的历史错误，重新读取对话才清除读取错误", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const f = fixture(true);
+        await render(<f.Editor />);
+        const conversation = f.session.conversation;
+        f.read.mockRejectedValueOnce(new TypeError("offline"));
+        await actFlush(() => f.session.view.refresh());
+        expect(f.session.feedback.messages.read).toBeTruthy();
+        f.read.mockRejectedValueOnce(new TypeError("offline"));
+        await actFlush(() => f.session.refreshHistory());
+        await actFlush(() => f.session.recoverQuestion("queued-question"));
+        expect(f.session.feedback.messages).toMatchObject({
+            read: expect.any(String), history: expect.any(String), recovered: expect.any(String),
+        });
+        f.read.mockResolvedValueOnce({ conversation, messages: [message, answer] });
+        await actFlush(() => f.session.view.refresh());
+        expect(f.session.feedback.messages.read).toBeUndefined();
+        expect(f.session.feedback.messages.history).toBeTruthy();
+        expect(f.session.feedback.messages.recovered).toBeTruthy();
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+    }));
 
 test("moving a conversation uses the instruction belonging to the accepted revision", async () => {
     await withMounted(async ({ render, actFlush }) => {
@@ -191,7 +218,7 @@ test("only a successful silent refresh supersedes a user refresh failure", async
                 await silent;
                 pin.reject(new Error("offline"));
             });
-            expect(f.onError).toHaveBeenCalledTimes(success ? 0 : 1);
+            expect(f.session.feedback.messages.history).toBe(success ? undefined : "网络异常，请重试");
             expect(f.history).toEqual([{ id: "c-1", pinnedAt: 100 }]);
         }
     });
@@ -332,7 +359,7 @@ for (const quota of [false, true]) test("a remote edit preserves the local backg
         expect(f.session.editor.selection.background).toBe("private");
         expect(f.session.delivery.disabled).toBe(true);
         await actFlush(async () => {
-            expect(await f.session.delivery.send("question")).toBe(false);
+            await actFlush(async () => { expect(await f.session.delivery.send("question")).toBe(false); });
         });
         expect(f.sendImmediate).not.toHaveBeenCalled();
         await actFlush(() => f.session.editor.draft.choose(local));
@@ -423,7 +450,7 @@ test("an unopened orphan space draft can be moved explicitly without replacing t
         expect(f.session.editor.draft.current?.text).toBe("recover");
         expect(f.session.editor.selection.mode).toBe("strict");
         expect(f.session.editor.draft.alternatives.map((r) => r.text)).toEqual(["independent"]);
-        await actFlush(f.session.editor.draft.capture());
+        await actFlush(() => f.session.editor.draft.capture()());
         await render(null);
         await render(<f.Editor />);
         expect(f.session.editor.draft.alternatives.map((r) => r.text)).toEqual(["independent"]);
@@ -632,12 +659,12 @@ test("review identifies a changed scope separately from a network failure", asyn
         await actFlush(async () => {
             await f.session.delivery.send("question");
         });
-        expect(f.onError).toHaveBeenLastCalledWith("发送范围已变化，请重新核对。");
+        expect(f.session.feedback.messages.send).toBe("发送范围已变化，请重新核对。");
         f.read.mockRejectedValueOnce(new Error("internal network detail"));
         await actFlush(async () => {
             await f.session.delivery.send("question");
         });
-        expect(f.onError).toHaveBeenLastCalledWith("网络异常，请重试");
+        expect(f.session.feedback.messages.send).toBe("网络异常，请重试");
         expect(f.sendImmediate).not.toHaveBeenCalled();
     });
 });
@@ -802,7 +829,7 @@ test("a hidden specialist default never falls through to chat", async () => {
         expect(f.session.delivery.disabled).toBe(true);
         await actFlush(() => f.session.setVision(false));
         await render(<f.Editor tools={{ apps: true }} />);
-        expect(await f.session.delivery.send("question")).toBe(false);
+        await actFlush(async () => { expect(await f.session.delivery.send("question")).toBe(false); });
         expect(f.sendImmediate).not.toHaveBeenCalled();
     });
 });
@@ -824,7 +851,7 @@ test("a failed refresh blocks the old recipient and a late response cannot undo 
         await actFlush(notifyAiCapabilitiesChanged);
         expect(f.session.delivery.disabled).toBe(true);
         await actFlush(notifyAiCapabilitiesChanged);
-        expect(await f.session.delivery.send("blocked")).toBe(false);
+        await actFlush(async () => { expect(await f.session.delivery.send("blocked")).toBe(false); });
         f.read.mockResolvedValueOnce({ defaults: { chat: "special" }, tools: {} });
         await actFlush(runtime.retry);
         await actFlush(() => slow.resolve(initial));
@@ -1277,7 +1304,7 @@ test.each(["prov-personal", null])("history with provider %s never defaults to a
             const sidebar = useConversationHistory("owner");
             session = useAskSession({
                 loadHistory: sidebar.loadHistory, data, setData, routeId: undefined, inputRef, epoch,
-                instruction: null, retryOpen: vi.fn(), sendImmediate, onError: vi.fn(),
+                instruction: null, retryOpen: vi.fn(), sendImmediate, feedback: useAskFeedback("owner"),
                 host: { location: { search: "" } }, leaseOwner: { forget: vi.fn() },
                 ready: true, aiHandoff: null, historyEnabled: true, accountId: "owner",
                 recipient: () => ({

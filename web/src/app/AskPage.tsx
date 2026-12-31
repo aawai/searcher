@@ -40,12 +40,12 @@ import "../features/ask/ask-workspace.css";
 import { AskNoModelsWorkspace } from "../features/ask/AskNoModelsWorkspace.tsx";
 import { useAiAccess } from "../features/ask/ai-access.tsx";
 import { useAskSession } from "../features/ask/useAskSession.ts";
+import { operationLabels, useAskFeedback } from "../features/ask/useAskFeedback.ts";
 import { isDiscardedImageTask } from "../features/ask/useChatTasks.ts";
 import { useConversationInteraction } from "../features/ask/useConversationInteraction.ts";
 import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog.tsx";
 import { GenerationStatus, RestrictedGenerations } from "../features/ask/GenerationStatus.tsx";
 import { ImageInteractionProvider } from "../features/ask/ImageStudio.tsx";
-import { StopResearch } from "../features/ask/ResearchPanel.tsx";
 import { type ConversationEdit, conversationEdit, useConversationHistory } from "../features/ask/useConversationHistory.ts";
 import { useCommittedRef } from "../lib/use-committed-ref.ts";
 import {
@@ -228,7 +228,11 @@ function AskWorkspaceContent({
     }>();
     const [managingModels, setManagingModels] = useState(false);
     const workspaceRef = useRef<HTMLDivElement>(null);
-    const { history, loadHistory, updateHistory } = useConversationHistory(accountId);
+    const feedback = useAskFeedback(accountId, routeId);
+    const { channel, messages: notices } = feedback;
+    const { report, modelNotice: setModelNotice } = channel;
+    const { modelNotice } = notices;
+    const { history, loadHistory, updateHistory } = useConversationHistory(accountId, () => channel.history(null));
     const [conversation, setConversation] =
         useState<ConversationFullData | null>(handedOver);
     const [baseLoaded, setBaseLoaded] = useState(false);
@@ -278,9 +282,11 @@ function AskWorkspaceContent({
         setPrevFullScreen(fullScreen);
         if (fullScreen) setDrawerOpen(false);
     }
-    const [error, setError] = useState<string | null>(null);
-    const [modelNotice, setModelNotice] = useState<string | null>(null);
-    const [leaseOwner] = useState(() => new TemporaryLeaseOwner(setError));
+    const liveChannel = useCommittedRef(channel);
+    const [leaseOwner] = useState(() => new TemporaryLeaseOwner(
+        (message) => liveChannel.current.report("lease", message),
+        () => liveChannel.current.report("lease", null),
+    ));
     const [undoConversation, setUndoConversation] = useState<{
         id: string;
         title: string;
@@ -306,7 +312,6 @@ function AskWorkspaceContent({
     );
     const { tools: toolsConfig } = choice;
     const fixed = choice.value.modelPk;
-    const [stopResearchId, setStopResearchId] = useState<string>();
     const imageModels = !models.length && can("images", "send") ? capabilities?.models : undefined;
     const availableImageEntry = imageModels?.some((model) => effectiveCapability(model, "imageGeneration"))
         ? "generate" : imageModels?.some((model) => effectiveCapability(model, "imageEditing")) ? "edit" : undefined;
@@ -340,7 +345,9 @@ function AskWorkspaceContent({
         conversation,
         setConversation,
         loadHistory,
-        setError,
+        setError: channel.send,
+        inlineMessageErrors: true,
+        onStopError: (message) => report("stop", message),
         newConvHistoryEnabled,
         newConvSystemInstruction,
         toolsConfig: effectiveToolsConfig,
@@ -376,7 +383,7 @@ function AskWorkspaceContent({
         attachments: attachmentsRef,
         replaceDraft,
         closeDrawer: () => setDrawerOpen(false),
-        onError: setError,
+        feedback,
         sendImmediate: sendChatRequest,
         historyEnabled: newConvHistoryEnabled,
         setHistoryEnabled: setNewConvHistoryEnabled,
@@ -391,6 +398,7 @@ function AskWorkspaceContent({
             setNewConvSystemInstruction(null);
         },
         retryOpen: openConversation,
+        onImageReturn: () => { openedRouteRef.current = null; },
         tools: effectiveToolsConfig,
         userToolDefaults: userDefaults.tools,
         choice,
@@ -418,10 +426,11 @@ function AskWorkspaceContent({
         },
     });
     const { draft } = session.editor;
-    const researchTask = session.liveTask?.kind === "research" ? session.liveTask.taskId : undefined;
-    if (stopResearchId && stopResearchId !== researchTask) setStopResearchId(undefined);
     function cancelTask(taskId: string) {
-        void session.tasks.cancel(taskId).catch((error) => setError(errorMessage(error)));
+        void session.tasks.cancel(taskId).then(
+            () => report("stop", null),
+            (error) => report("stop", errorMessage(error)),
+        );
     }
     // Catalog updates must not switch the surface that owns an unsent draft or file.
     const noTextEditor = session.imageSurface
@@ -439,7 +448,7 @@ function AskWorkspaceContent({
     useLayoutEffect(() => {
         attachmentsRef.current = 0;
         setDraftKey((k) => k + 1);
-    }, [accountId, draft.identity]);
+    }, [accountId, draft.composerKey]);
     const windowManager = useWindowManager();
     const [localLeave, setLocalLeave] = useState<"close" | { proceed: () => void } | null>(null);
     const leaveSettled = useRef(false);
@@ -794,9 +803,10 @@ function AskWorkspaceContent({
             });
             updatePreferencesCache(preferences);
             setUserDefaults(preferences.aiGenerationDefaults ?? {});
+            report("defaults", null);
             setModelNotice("已保存个人检索默认值。跟随默认的对话和首页提问将使用这些设置。");
         } catch (error) {
-            setError(errorMessage(error));
+            report("defaults", errorMessage(error));
         } finally {
             setSavingDefaults(false);
         }
@@ -805,29 +815,24 @@ function AskWorkspaceContent({
     async function saveGenerationDefault(config: GenerationConfig | null) {
         const selected = models.find((m) => m.id === selectedModelId);
         if (!selected) return;
-        try {
-            const preferences = await api<PreferencesDto>(
-                "/api/preferences",
-                json("PATCH", {
-                    aiGenerationDefaults: {
-                        models: { [selected.modelId]: config },
-                    },
+        const preferences = await api<PreferencesDto>(
+            "/api/preferences",
+            json("PATCH", {
+                aiGenerationDefaults: {
+                    models: { [selected.modelId]: config },
+                },
+            }),
+        );
+        updatePreferencesCache(preferences);
+        const defaults = preferences.aiGenerationDefaults ?? {};
+        setUserDefaults(defaults);
+        if (config === null) {
+            setGenerationConfig(
+                resolveModelSwitchGenerationConfig({
+                    targetModel: selected,
+                    userDefaults: defaults,
                 }),
             );
-            updatePreferencesCache(preferences);
-            const defaults = preferences.aiGenerationDefaults ?? {};
-            setUserDefaults(defaults);
-            if (config === null) {
-                setGenerationConfig(
-                    resolveModelSwitchGenerationConfig({
-                        targetModel: selected,
-                        userDefaults: defaults,
-                    }),
-                );
-            }
-        } catch (error) {
-            setError(errorMessage(error));
-            throw error;
         }
     }
 
@@ -845,6 +850,7 @@ function AskWorkspaceContent({
     useLayoutEffect(() => {
         if (!loaded || receiving || (routeId && routeId !== shownConversationId)) return;
         setBranchModel(undefined);
+        report("model", null);
         if (fixed != null) {
             if (models.some((item) => item.id === fixed)) handleSelectModel(fixed);
             else {
@@ -868,7 +874,7 @@ function AskWorkspaceContent({
             if (resolution.modelId) handleSelectModel(resolution.modelId, { automatic: true });
             setModelNotice(resolution.fallbackNotice);
         }, (error) => {
-            if (current) setError(errorMessage(error));
+            if (current) report("model", errorMessage(error));
         });
         return () => { current = false; };
     }, [loaded, shownConversationId, readingLeaf, receiving, routeId, fixed, models]);
@@ -879,6 +885,8 @@ function AskWorkspaceContent({
         const epoch = generationEpochRef.current;
         // Back → forward can show the current conversation without starting another read.
         const stillOpening = () => epoch === generationEpochRef.current && id === routeIdRef.current;
+        report("open", null);
+        channel.read(null);
         resetStream();
         if (conversation?.conversation.id !== id) {
             purgeTemporaryIfNeeded(conversation);
@@ -907,11 +915,10 @@ function AskWorkspaceContent({
                 );
 
             if (!keepDrawerOpenOnSelectRef.current) setDrawerOpen(false);
-            setError(null);
         } catch (e) {
             if (!stillOpening()) return;
             setConversation(null);
-            setError(errorMessage(e));
+            report("open", errorMessage(e));
         }
     }
 
@@ -923,7 +930,6 @@ function AskWorkspaceContent({
         setConversation(null);
         setNewConvHistoryEnabled(true);
         setDrawerOpen(false);
-        setError(null);
         setModelNotice(null);
     }
 
@@ -941,6 +947,7 @@ function AskWorkspaceContent({
             if (options?.checkEpoch && epoch !== generationEpochRef.current) {
                 return null;
             }
+            report("edit", null);
             const merge = conversationEdit(patch, result, options?.original);
             if (!("systemInstruction" in patch)) updateHistory((items) => items.map(merge));
             setConversation((curr) =>
@@ -951,7 +958,7 @@ function AskWorkspaceContent({
             return result;
         } catch (e) {
             if (!options?.checkEpoch || epoch === generationEpochRef.current) {
-                setError(errorMessage(e));
+                report("edit", errorMessage(e));
             }
             return null;
         }
@@ -982,9 +989,10 @@ function AskWorkspaceContent({
                 draft.newDraft();
                 void navigate(routes.ask, { replace: true });
             }
+            report("remove", null);
             setUndoConversation({ id, title });
         } catch (e) {
-            setError(errorMessage(e));
+            report("remove", errorMessage(e));
         }
     }
 
@@ -999,9 +1007,10 @@ function AskWorkspaceContent({
                 loadHistory(),
             ]);
 
+            report("restore", null);
             setConversation(restoredConv);
         } catch (e) {
-            setError(errorMessage(e));
+            report("restore", errorMessage(e));
         }
     }
 
@@ -1303,16 +1312,18 @@ function AskWorkspaceContent({
                             windowToolbar={windowToolbar}
                             mergeIntoTitlebar={mergeIntoTitlebar}
                         >
-                            <div className={imageEntry ? "flex items-center justify-center gap-2" : "ask-composer-rail"}>
+                            <div className="ask-composer-tools ask-image-only">
                                 <SessionImages session={session} entry={imageEntry} />
                             </div>
                         </AskNoModelsWorkspace>
                     ) : (
                         <ConversationWorkspace
-                            opening={routeId && routeId !== shownConversationId ? (
-                                <div role="status" data-ask-state="opening" className="m-auto">
-                                    {error ? <Button variant="ghost" onClick={() => void openConversation(routeId)}>重试打开对话</Button>
-                                        : "正在打开对话…"}
+                            opening={!session.returningImage && routeId && routeId !== shownConversationId ? (
+                                <div role={notices.open || notices.read ? "alert" : "status"} data-ask-state="opening" className="m-auto">
+                                    {notices.open || notices.read ? <>
+                                        <span>{notices.open ?? notices.read}</span>
+                                        <Button variant="ghost" data-ask-action="retry-open" onClick={() => void openConversation(routeId)}>重试打开对话</Button>
+                                    </> : "正在打开对话…"}
                                 </div>
                             ) : null}
                             conversation={conversation?.conversation ?? null}
@@ -1320,7 +1331,7 @@ function AskWorkspaceContent({
                                 conversation?.conversation.id ?? null
                             }
                             allMessages={conversation?.messages ?? []}
-                            isStreaming={isStreaming || handedOverStreaming || !!session.liveTask}
+                            isStreaming={isStreaming || handedOverStreaming || !!session.chatTask}
                             draftCommand={draftCommand}
                             draftKey={draftKey}
                             view={session.view}
@@ -1332,7 +1343,7 @@ function AskWorkspaceContent({
                             mentions={session.editor.mentions}
                             onMentionsChange={session.editor.changeMentions}
                             imageOnlyActions={modelsLoaded && imageEntry && noTextEditor ? (
-                                <div className="flex items-center justify-center gap-2 py-3">
+                                <div className="ask-composer-tools ask-image-only">
                                     <SessionImages session={session} entry={imageEntry} />
                                 </div>
                             ) : undefined}
@@ -1375,8 +1386,7 @@ function AskWorkspaceContent({
                             onStop={() => {
                                 if (isStreaming) stopStream();
                                 else if (handedOverStreaming) handedOverStopRef.current?.();
-                                else if (researchTask) setStopResearchId(researchTask);
-                                else if (session.liveTask) cancelTask(session.liveTask.taskId);
+                                else if (session.chatTask) cancelTask(session.chatTask.taskId);
                             }}
                             onRegenerate={async (msgId) => {
                                 const targetMsg = conversation?.messages.find(
@@ -1459,13 +1469,6 @@ function AskWorkspaceContent({
                     </Suspense>}
                 </DialogContent>
             </Dialog>
-            <StopResearch
-                stop={!!stopResearchId && stopResearchId === researchTask}
-                setStop={(open) => setStopResearchId(open ? researchTask : undefined)}
-                onConfirm={() => {
-                    if (stopResearchId && stopResearchId === researchTask) cancelTask(stopResearchId);
-                }}
-            />
             <AlertDialog open={keepingTemporary} onOpenChange={setKeepingTemporary}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
@@ -1572,7 +1575,7 @@ function AskWorkspaceContent({
                 </Button>
             </StatusBanner>
             <StatusBanner
-                open={Boolean(modelNotice) && !baseError && !error && !choice.error && runtime.status !== "failed"}
+                open={Boolean(modelNotice) && !baseError && !notices.send && !choice.error && runtime.status !== "failed"}
                 tone="info"
                 density="compact"
                 className="ask-page-banner flex items-center justify-between gap-2"
@@ -1589,13 +1592,22 @@ function AskWorkspaceContent({
                     <X size="1em" className="icon-sm" aria-hidden="true" />
                 </Button>
             </StatusBanner>
-            <StatusBanner
-                open={Boolean(error) && !baseError && runtime.status !== "failed"}
-                tone="error"
-                className="ask-page-banner"
-            >
-                {error}
-            </StatusBanner>
+            {(Object.keys(notices) as (keyof typeof notices)[]).map((operation) => {
+                if (operation === "open" || operation === "modelNotice" || operation === "image" || operation === "recovered" || operation === "send") return null;
+                if (operation === "read" && !shownConversationId && !session.adoptingImage) return null;
+                const label = operationLabels[operation];
+                const retryRead = operation === "read" && (shownConversationId || session.adoptingImage)
+                    ? () => void session.view.refresh({ conversationId: shownConversationId ?? session.adoptingImage })
+                    : operation === "history" ? session.refreshHistory : undefined;
+                return <StatusBanner key={operation} data-ask-notice={operation} tone="error" density="compact"
+                    className="ask-page-banner flex items-center justify-between gap-2">
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{label && label + "："}{notices[operation]}</span>
+                    {retryRead && <Button type="button" data-ask-action={operation === "read" ? "retry-read" : "retry-history"}
+                        variant="ghost" size="sm" onClick={retryRead}>重新读取</Button>}
+                    {operation === "action" && <Button type="button" variant="ghost" size="icon" aria-label="关闭操作提示"
+                        onClick={() => channel.action(null)}><X size="1em" /></Button>}
+                </StatusBanner>;
+            })}
 
             <ProviderDialog
                 open={quickConnectOpen}

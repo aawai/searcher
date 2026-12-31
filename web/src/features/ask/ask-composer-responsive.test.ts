@@ -49,104 +49,18 @@ test("ask-workspace.css: @container ask-composer (max-width: 559px) overrides ba
     );
 });
 
-test("ask-workspace.css: @media (pointer: coarse) does not inflate specificity of composer icon buttons over max-width: 520px", async () => {
+test("ask workspace: the header keeps its own row and never fades the first reading line", async () => {
     const css = await readFile(CSS_PATH, "utf8");
-
-    const coarseStart = css.indexOf("@media (pointer: coarse) {");
-    assert(coarseStart !== -1, "Missing @media (pointer: coarse)");
-    const coarseEnd = css.indexOf("\n@media ", coarseStart + 1);
-    const coarseBlock = css.slice(
-        coarseStart,
-        coarseEnd === -1 ? css.length : coarseEnd,
-    );
-
-    // Find the :is(...) rule block containing .ask-composer__icon-btn
-    const iconBtnIndex = coarseBlock.indexOf(".ask-composer__icon-btn");
-    assert(iconBtnIndex !== -1, "Missing .ask-composer__icon-btn in pointer: coarse");
-    const ruleStart = coarseBlock.lastIndexOf(":is(", iconBtnIndex - 60);
-    const ruleEnd = coarseBlock.indexOf("{", iconBtnIndex);
-    assert(ruleStart !== -1 && ruleEnd !== -1);
-    const selectorList = coarseBlock.slice(ruleStart, ruleEnd);
-
-    assertEquals(
-        selectorList.includes(".ask-header__drawer-toggle"),
-        false,
-        "Must not bundle .ask-header [data-slot=\"button\"].ask-header__drawer-toggle inside composer button :is(...) list",
-    );
-    assert(
-        coarseBlock.includes(
-            '.ask-header [data-slot="button"].ask-header__drawer-toggle',
-        ),
-        "Drawer toggle must remain sized to --control-height with --touch-hit-size hit area in pointer: coarse",
-    );
+    assertMatch(css, /\.ask-header\s*\{\s*position:\s*relative;[^}]*flex-shrink:\s*0;/);
+    assertEquals(/\.ask-header\s*\{[^{}]*position:\s*absolute;/.test(css), false);
+    assertEquals(css.includes(".ask-thread:has(.ask-thread__viewport)::before"), false);
+    assertMatch(css, /\.ask-user-msg-container\s*\{[^}]*padding-top:\s*var\(--space-2\);/);
 });
 
-test("ask-workspace.css: thread top fade gradient is scoped to desktop floating header and user message has base top padding", async () => {
+test("ask workspace: search takes the full row in narrow hosts and sidebar-constrained panes", async () => {
     const css = await readFile(CSS_PATH, "utf8");
-
-    const desktopMediaIndex = css.indexOf("@media (min-width: 768px) {");
-    assert(desktopMediaIndex !== -1, "Missing @media (min-width: 768px)");
-
-    // Top-level dock gradient must stay outside desktop media query
-    const dockGradientIndex = css.indexOf(".ask-thread__dock-gradient {");
-    assert(
-        dockGradientIndex !== -1 && dockGradientIndex < desktopMediaIndex,
-        ".ask-thread__dock-gradient must remain defined at top level",
-    );
-
-    // Top fade ::before must NOT exist globally before @media (min-width: 768px)
-    const topFadeSelector = ".ask-thread:has(.ask-thread__viewport)::before";
-    const firstTopFadeIndex = css.indexOf(topFadeSelector);
-    assert(firstTopFadeIndex !== -1, "Missing thread top fade rule");
-    assert(
-        firstTopFadeIndex > desktopMediaIndex,
-        "Thread top fade ::before must only appear inside @media (min-width: 768px) for the floating desktop header",
-    );
-    const desktopSection = css.slice(desktopMediaIndex);
-    assert(
-        desktopSection.includes(
-            ".ask-page-shell:not([data-host-narrow=\"true\"])",
-        ),
-        "Desktop floating header scope must exclude narrow hosts",
-    );
-
-    // Base .ask-user-msg-container must carry padding-top: var(--space-2)
-    const baseUserMsgIndex = css.indexOf(".ask-user-msg-container {");
-    assert(baseUserMsgIndex !== -1 && baseUserMsgIndex < desktopMediaIndex);
-    const baseUserMsgEnd = css.indexOf("\n}", baseUserMsgIndex);
-    assert(baseUserMsgEnd !== -1);
-    const baseUserMsgBlock = css.slice(baseUserMsgIndex, baseUserMsgEnd + 2);
-    assertMatch(
-        baseUserMsgBlock,
-        /padding-top:\s*var\(--space-2\);/,
-    );
-});
-
-test("ask-workspace.css: desktop data-search-open does not resurrect hidden header buttons and hides siblings only on narrow/mobile", async () => {
-    const css = await readFile(CSS_PATH, "utf8");
-
-    const desktopMediaIndex = css.indexOf("@media (min-width: 768px) {");
-    const mobileMediaIndex = css.indexOf("@media (max-width: 767px) {");
-    assert(desktopMediaIndex !== -1 && mobileMediaIndex !== -1);
-
-    const desktopSection = css.slice(desktopMediaIndex);
-    assertEquals(
-        desktopSection.includes("> :not(.ask-inline-search)"),
-        false,
-        "Desktop floating header must not force display: inline-flex on hidden sibling buttons",
-    );
-
-    const beforeDesktop = css.slice(0, desktopMediaIndex);
-    assertMatch(
-        beforeDesktop,
-        /\.ask-page-shell\[data-host-narrow="true"\]\s+\.ask-header\[data-search-open="true"\]\s+\.ask-header__right\s*>\s*:not\(\.ask-inline-search\)\s*\{[^}]*display:\s*none;/,
-    );
-
-    const mobileSection = css.slice(mobileMediaIndex, desktopMediaIndex);
-    assertMatch(
-        mobileSection,
-        /&\[data-search-open="true"\]\s+\.ask-header__right\s*>\s*:not\(\.ask-inline-search\)\s*\{[^}]*display:\s*none;/,
-    );
+    assertMatch(css, /\.ask-page-shell\[data-host-narrow="true"\]\s+\.ask-header\[data-search-open="true"\]\s+\.ask-header__right > :not\(\.ask-inline-search\)\s*\{\s*display: none;/);
+    assertMatch(css, /@container ask-workspace \(width < 640px\)\s*\{\s*\.ask-header\s*\{[^}]*\[data-search-open="true"\] \.ask-header__right > :not\(\.ask-inline-search\)\s*\{\s*display: none;/);
 });
 
 test("ask composer popovers: anchor to composer container, prevent horizontal overflow, and stack reasoning selector cleanly", async () => {
@@ -185,14 +99,9 @@ test("ask composer popovers: anchor to composer container, prevent horizontal ov
         /\[data-slot="radio-group"\]\[data-variant="segmented"\]\.ask-composer__reasoning-group\s*\{[\s\S]*?display:\s*grid;[\s\S]*?width:\s*100%;[\s\S]*?min-width:\s*0;[\s\S]*?& \.radio-item\s*\{[\s\S]*?min-width:\s*0;/,
     );
 
-    // Mobile settings panel and mention popover track anchor width with 240px floor
-    const narrowStart = askCss.indexOf("@media (max-width: 520px) {");
-    assert(narrowStart !== -1);
-    const narrowAskBlock = askCss.slice(narrowStart);
-    assertMatch(
-        narrowAskBlock,
-        /\[data-slot="popover-content"\]\.ask-composer__settings-panel\s*\{[^}]*max\(240px,\s*var\(--anchor-width,\s*320px\)\)/,
-    );
+    // The portaled panel must fit the SDK collision boundary without a viewport breakpoint.
+    assertMatch(panelBlock, /width:[^;]*var\(--available-width,/);
+    assertMatch(panelBlock, /max-height:[^;]*var\(--available-height,/);
     assert(
         mentionCss.includes("max(240px, var(--anchor-width, 320px))"),
         "Note mention popover must clamp --anchor-width with a 240px floor",

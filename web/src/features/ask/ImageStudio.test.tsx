@@ -9,10 +9,11 @@ import {
 } from "../../testing/helpers.ts";
 
 async function choose(ctx: MountedDomContext, name: string, label: string) {
-    await ctx.actFlush(() => ctx.mustQuery(`[aria-label="${name}"]`).click());
-    const option = [...ctx.document.querySelectorAll<HTMLElement>('[role="option"]')]
+    const field = name === "张数" ? '[data-ask-action="image-count"]' : '[data-ask-field="image-model"]';
+    await ctx.actFlush(() => ctx.mustQuery(field).click());
+    const option = [...ctx.document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
         .find((el) => el.textContent?.includes(label));
-    expect(option, [...ctx.document.querySelectorAll('[role="option"]')].map((el) => el.textContent).join(",")).toBeDefined();
+    expect(option).toBeDefined();
     await ctx.actFlush(() => option!.click());
 }
 
@@ -385,6 +386,11 @@ for (const source of ["upload", "proposal"] as const) {
                         const { ImageInteractionProvider } = await import("./ImageStudio.tsx");
                 const { EscapeLayerProvider } =
                             await import("../../components/ui/escape-layer-stack.tsx");
+                        const { useImageWorkspace } = await import("./useImageWorkspace.ts");
+                        function Session({ session, identity }: { session: AskSession; identity: string }) {
+                            session.studio = useImageWorkspace(identity);
+                            return <SessionImages session={session} entry={upload ? "edit" : "generate"} onReturn={() => {}} />;
+                        }
                         const render = (
                             identity: string,
                             command = false,
@@ -397,7 +403,8 @@ for (const source of ["upload", "proposal"] as const) {
                                         imageDraftIdentity: identity,
                                     },
                                 },
-                                view: {},
+                                view: {}, tasks: { tasks: [], revokedImageIds: new Set(), recoveringImageIds: new Set(), cancellingIds: new Set() },
+                        feedback: { messages: {} }, messages: [],
                                 conversation: null,
                                 historyEnabled,
                                 image: command
@@ -408,11 +415,7 @@ for (const source of ["upload", "proposal"] as const) {
                             } as unknown as AskSession;
                             return ctx.render(
                                 <EscapeLayerProvider><ImageInteractionProvider>
-                                    <SessionImages
-                                        session={session}
-                                        entry={upload ? "edit" : "generate"}
-                                        onReturn={() => {}}
-                                    />
+                                    <Session session={session} identity={identity} />
                                     {!upload &&
                                         ["first", "second"].map((id) => (
                                             <AnswerEvidence
@@ -506,13 +509,10 @@ for (const source of ["upload", "proposal"] as const) {
                                         .mustQuery(".image-studio-proof")
                                         .getAttribute("src"),
                                 ).toBe("blob:local");
-                                await ctx.actFlush(() =>
-                                    ctx
-                                        .mustQuery(
-                                            '[data-ask-action="image-submit"]',
-                                        )
-                                        .click(),
-                                );
+                                expect(ctx.query('[data-ask-action="image-submit"]')).toBeNull();
+                                expect(requests).toHaveLength(1);
+                                await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-new-intent"]').click());
+                                await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-submit"]').click());
                                 const second = JSON.parse(
                                     String(requests[1].body),
                                 );
@@ -539,6 +539,9 @@ for (const source of ["upload", "proposal"] as const) {
                                     expect(ctx.mustQuery("textarea")).toBe(editor);
                                 }
                                 await ctx.actFlush(() => dismiss[0].click());
+                                expect(ctx.mustQuery("textarea")).toBe(editor);
+                                await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-close"]').click());
+                                await render("b");
                             }
                             expect(ctx.query("textarea")).toBeNull();
                             expect(requests[0].signal?.aborted).toBe(true);
@@ -616,7 +619,7 @@ test("inline image submission sends the selected count once even on a double cli
                     ctx.query('[data-ask-action="image-gallery"]'),
                 ).toBeNull();
                 expect(ctx.mustQuery('[data-ask-field="image-model"]').textContent).toContain("brush · Art");
-                expect(ctx.mustQuery('[aria-pressed="true"]').textContent).toBe("自动");
+                expect(ctx.mustQuery('[data-ask-action="image-ratio"]').textContent).toContain("自动");
                 const submit = '[data-ask-action="image-submit"]';
                 await choose(ctx, "张数", "2 张");
                 expect(ctx.mustQuery(submit).textContent).toContain("生成 2 张");
@@ -1010,6 +1013,7 @@ test("临时模式沿用图片草稿，取消恢复保留本地参考图，真�
                 const { EscapeLayerProvider } =
                     await import("../../components/ui/escape-layer-stack.tsx");
                 const { ImageMessage } = await import("./ImageStudio.tsx");
+                const { useImageWorkspace } = await import("./useImageWorkspace.ts");
                 function Editor({ temporary }: { temporary: boolean }) {
                     const draft = useConversationDraft({
                         accountId: "owner",
@@ -1020,8 +1024,10 @@ test("临时模式沿用图片草稿，取消恢复保留本地参考图，真�
                         validateReference: () => true,
                     });
                     const session = {
+                        studio: useImageWorkspace(draft.imageDraftIdentity),
                         editor: { draft },
-                        view: {},
+                        view: {}, tasks: { tasks: [], revokedImageIds: new Set(), recoveringImageIds: new Set(), cancellingIds: new Set() },
+                        feedback: { messages: {} }, messages: [],
                         conversation: null,
                         historyEnabled: !temporary,
                         spaceId: temporary ? null : "one",
@@ -1075,7 +1081,7 @@ test("临时模式沿用图片草稿，取消恢复保留本地参考图，真�
                             .mustQuery(".image-studio-proof")
                             .getAttribute("src"),
                     ).toBe("blob:local");
-                    expect(ctx.mustQuery('[aria-label="张数"]').textContent).toContain("3 张");
+                    expect(ctx.mustQuery('[data-ask-action="image-count"]').textContent).toContain("3 张");
                     expect(
                         ctx.mustQuery<HTMLTextAreaElement>("textarea").value,
                     ).toBe("");
@@ -1109,7 +1115,7 @@ test("一键确认保留多规格、来源和配置，双击只发一次", async
         if (requestPath(input).includes("/targets")) return okEnvelopeResponse([imageTarget]);
         expect(requestPath(input)).toBe("/api/ai/tasks");
         requests.push(init!);
-        return okEnvelopeResponse({ taskId: "created", conversationId: "new" });
+        return okEnvelopeResponse({ taskId: "created", conversationId: "new", status: "queued", attempts: [] });
     }, () => withMounted(async (ctx) => {
         const { ImageStudio, ImageInteractionProvider, ImageMessage } = await import("./ImageStudio.tsx");
         const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
@@ -1131,7 +1137,7 @@ test("一键确认保留多规格、来源和配置，双击只发一次", async
             payload: { items, count: 2, modelPk: "drawing", configurationId: "config", historyEnabled: false,
                 spaceId: "space", expectedRevision: 0, expectedBranchRevision: 0, expectedActiveLeafMessageId: null },
         });
-        expect(submitted).toHaveBeenCalledWith({ taskId: "created", conversationId: "new" }, JSON.parse(String(requests[0].body)).payload);
+        expect(submitted).toHaveBeenCalledWith(expect.objectContaining({ taskId: "created", conversationId: "new" }), JSON.parse(String(requests[0].body)).payload);
         expect(ctx.host.textContent).toContain("已提交");
         expect(ctx.query("textarea")).toBeNull();
     })).finally(() => bindApiAccount(null));
@@ -1145,7 +1151,7 @@ test("一键生成丢失回执后，修改参数原样提交复用同一任务�
         if (requestPath(input).includes("/targets")) return okEnvelopeResponse([imageTarget]);
         requests.push(JSON.parse(String(init?.body)));
         if (requests.length === 1) throw new TypeError("回执丢失");
-        return okEnvelopeResponse({ taskId: "original" });
+        return okEnvelopeResponse({ taskId: "original", status: "queued", attempts: [] });
     }, () => withMounted(async (ctx) => {
         const { ImageStudio, ImageInteractionProvider, ImageMessage } = await import("./ImageStudio.tsx");
         const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
@@ -1156,13 +1162,13 @@ test("一键生成丢失回执后，修改参数原样提交复用同一任务�
             <ImageMessage proposalId="m:0" part={{ type: "image-proposal", edit: false, prompt: "sky", count: 2, items }} />
         </ImageInteractionProvider></EscapeLayerProvider>);
         await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-confirm"]').click());
-        expect(ctx.host.textContent).toContain("回执丢失");
+        expect(ctx.host.textContent).toContain("未确认提交，可能已计费");
         await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-review"]').click());
-        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-submit"]').click());
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-verify-intent"]').click());
         expect(requests).toHaveLength(2);
         expect(requests[0].requestKey).toBeTruthy();
         expect(requests[1]).toEqual(requests[0]);
-        expect(submitted).toHaveBeenCalledWith({ taskId: "original" }, requests[0].payload);
+        expect(submitted).toHaveBeenCalledWith(expect.objectContaining({ taskId: "original" }), requests[0].payload);
     })).finally(() => bindApiAccount(null));
 });
 
@@ -1187,60 +1193,6 @@ test("生成命令恢复完整多规格草稿而不自动提交", () => {
     }));
 });
 
-test("未知状态仅核实，进行中仅停止，普通失败仅恢复指定格", () => {
-    const calls: string[] = [];
-    let checks = 0;
-    return withMockFetch(async (input, init) => {
-        const path = requestPath(input);
-        if (path.includes("/targets")) return okEnvelopeResponse([imageTarget]);
-        calls.push((init?.method ?? "GET") + " " + path);
-        if (path.endsWith("unavailable")) return Response.json({ status: false, message: "不可用" }, { status: 404 });
-        if (path.endsWith("partial")) {
-            checks++;
-            if (checks === 1) throw new TypeError("断网");
-            if (checks === 2) return Response.json({ status: false, message: "暂时不可用" }, { status: 503 });
-        }
-        return okEnvelopeResponse({ status: path.endsWith("unknown") ? "unknown" : "partial",
-            attempts: path.endsWith("conflict") ? [{ status: "settled", receiptConflict: true }] : [], conversationId: null });
-    }, () => withMounted(async (ctx) => {
-        const { ImageStudio, ImageInteractionProvider, ImageMessage } = await import("./ImageStudio.tsx");
-        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
-        const common = { position: 2, size: "9:16", prompt: "phone" };
-        await ctx.render(<EscapeLayerProvider><ImageInteractionProvider>
-            <ImageStudio inline conversation={null} historyEnabled onOpen={vi.fn()} />
-            <div id="unknown"><ImageMessage part={{ ...common, type: "image-failed", taskId: "unknown", uncertain: true }} /></div>
-            {['conflict', 'unavailable'].map((taskId) => <div key={taskId} id={taskId}>
-                <ImageMessage part={{ ...common, type: "image-failed", taskId }} />
-            </div>)}
-            <div id="active"><ImageMessage part={{ ...common, type: "image-pending", taskId: "active" }} /></div>
-            <div id="partial"><ImageMessage part={{ ...common, type: "image-failed", taskId: "partial", reason: "配额不足" }} /></div>
-        </ImageInteractionProvider></EscapeLayerProvider>);
-        expect(ctx.mustQuery("#unknown").textContent).toContain("结果未知，可能已计费");
-        expect(ctx.mustQuery("#unknown").textContent).not.toContain("重试");
-        expect(ctx.mustQuery("#unknown button").textContent).toBe("核实状态");
-        await ctx.actFlush(() => ctx.mustQuery("#unknown button").click());
-        expect(ctx.mustQuery("#unknown").textContent).not.toContain("重试");
-        for (const id of ["conflict", "unavailable"]) {
-            await ctx.actFlush(() => ctx.mustQuery("#" + id + " button").click());
-            expect(ctx.mustQuery("#" + id).textContent).not.toContain("重试");
-            expect(ctx.query("textarea")).toBeNull();
-        }
-        expect(ctx.mustQuery("#active button").textContent).toBe("停止");
-        await ctx.actFlush(() => ctx.mustQuery("#active button").click());
-        for (const note of ["断网", "暂时不可用"]) {
-            await ctx.actFlush(() => ctx.mustQuery("#partial button").click());
-            expect(ctx.mustQuery("#partial").textContent).toContain(note);
-            expect(ctx.mustQuery("#partial button").textContent).toBe("重试");
-            expect(ctx.query("textarea")).toBeNull();
-        }
-        await ctx.actFlush(() => ctx.mustQuery("#partial button").click());
-        expect(calls).toEqual(["GET /api/ai/tasks/unknown", "GET /api/ai/tasks/conflict", "GET /api/ai/tasks/unavailable", "POST /api/ai/tasks/active/cancel", ...Array(3).fill("GET /api/ai/tasks/partial")]);
-        expect(ctx.mustQuery<HTMLTextAreaElement>("textarea").value).toBe("phone");
-        expect(ctx.mustQuery('[aria-pressed="true"]').textContent).toContain("9:16");
-        expect(ctx.mustQuery('[data-ask-action="image-submit"]').textContent).toBe("生成 1 张");
-    }));
-});
-
 test("不兼容建议先选参数，自动互斥、最多四张、重复映射提示、自定义边界", async () => {
     const { bindApiAccount } = await import("../../lib/api.ts");
     bindApiAccount("owner");
@@ -1248,7 +1200,7 @@ test("不兼容建议先选参数，自动互斥、最多四张、重复映射�
     return withMockFetch(async (input, init) => {
         if (requestPath(input).includes("/targets")) return okEnvelopeResponse([imageTarget]);
         requests.push(init!);
-        return okEnvelopeResponse({ taskId: "created" });
+        return okEnvelopeResponse({ taskId: "created", status: "queued", attempts: [] });
     }, () => withMounted(async (ctx) => {
         const { ImageStudio, ImageInteractionProvider, ImageMessage } = await import("./ImageStudio.tsx");
         const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
@@ -1257,19 +1209,20 @@ test("不兼容建议先选参数，自动互斥、最多四张、重复映射�
             <ImageStudio inline conversation={null} historyEnabled onOpen={vi.fn()} />
             <ImageMessage proposalId="m:0" part={{ type: "image-proposal", edit: false, prompt: "sky", count: 1, size: "21:9" }} />
         </ImageInteractionProvider></EscapeLayerProvider>);
-        const action = ctx.mustQuery('[data-ask-action="image-confirm"]');
-        expect(action.textContent).toBe("选择参数并生成");
+        expect(ctx.query('[data-ask-action="image-confirm"]')).toBeNull();
+        const action = ctx.mustQuery('[data-ask-action="image-review"]');
         await ctx.actFlush(() => action.click());
         const submit = ctx.mustQuery<HTMLButtonElement>('[data-ask-action="image-submit"]');
         expect(submit.disabled).toBe(true);
-        const chip = (label: string) => [...ctx.host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((el) => el.textContent?.startsWith(label))!;
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-more"]').click());
+        const chip = (label: string) => ctx.document.querySelector<HTMLButtonElement>(`button[data-ask-size="${label === "自动" ? "auto" : label}"]`)!;
         for (const label of ["16:9", "4:3", "9:16", "3:4"]) await ctx.actFlush(() => chip(label).click());
-        expect(ctx.host.textContent).toContain("1536x1024");
+        expect(ctx.document.body.textContent).toContain("1536x1024");
         expect(chip("1:1").disabled).toBe(true);
         expect(submit.textContent).toBe("生成 4 张");
         await ctx.actFlush(() => chip("自动").click());
         expect(chip("16:9").getAttribute("aria-pressed")).toBe("false");
-        const [width, height] = ctx.host.querySelectorAll<HTMLInputElement>('input[type="number"]');
+        const [width, height] = ctx.document.querySelectorAll<HTMLInputElement>('input[type="number"]');
         await ctx.actFlush(() => setInputValue(width, "255", ctx.env.win));
         await ctx.actFlush(() => setInputValue(height, "4096", ctx.env.win));
         expect(submit.disabled).toBe(true);
@@ -1280,7 +1233,7 @@ test("不兼容建议先选参数，自动互斥、最多四张、重复映射�
     })).finally(() => bindApiAccount(null));
 });
 
-test("空间内 spaces 权限非 send 时拦截生图预检，单比例 4 张可切换其他比例且自定义区不随重渲染合拢", async () => {
+test("空间内 spaces 权限非 send 时拦截生图预检", async () => {
     const { bindApiAccount } = await import("../../lib/api.ts");
     const access = await import("./ai-access.tsx");
     bindApiAccount("owner");
@@ -1302,31 +1255,264 @@ test("空间内 spaces 权限非 send 时拦截生图预检，单比例 4 张可
         }, () => withMounted(async (ctx) => {
             const { ImageStudio, ImageInteractionProvider, ImageMessage } = await import("./ImageStudio.tsx");
             const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
-            const { ImageSizes } = await import("./ImageSizes.tsx");
             await ctx.render(<EscapeLayerProvider><ImageInteractionProvider>
                 <ImageStudio inline spaceId="sp-1" conversation={null} historyEnabled onOpen={vi.fn()} />
                 <ImageMessage proposalId="m:space" part={{ type: "image-proposal", edit: false, prompt: "cat", count: 1, size: "1:1" }} />
             </ImageInteractionProvider></EscapeLayerProvider>);
+            // Permissions were available at render, revoked at confirmation.
             await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-confirm"]').click());
             expect(requests.filter((p) => p === "/api/ai/tasks")).toHaveLength(0);
             expect(ctx.host.textContent).toContain("当前不能发送此图片请求");
 
-            let sizes = ["1:1", "1:1", "1:1", "1:1"];
-            const chip = (label: string) => [...ctx.host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((el) => el.textContent?.startsWith(label))!;
-            const renderSizes = () => ctx.render(<ImageSizes target={imageTarget} sizes={sizes} change={(next) => { sizes = next; }} />);
-            await renderSizes();
-            expect(chip("16:9").disabled).toBe(false);
-            await ctx.actFlush(() => chip("16:9").click());
-            expect(sizes).toEqual(["16:9", "16:9", "16:9", "16:9"]);
-            await renderSizes();
-            const details = ctx.mustQuery<HTMLDetailsElement>("details");
-            details.open = true;
-            details.dispatchEvent(new ctx.env.win.Event("toggle") as unknown as Event);
-            await renderSizes();
-            expect(ctx.mustQuery<HTMLDetailsElement>("details").open).toBe(true);
         }));
     } finally {
         spy.mockRestore();
         bindApiAccount(null);
     }
+});
+
+test("回执丢失时修改、暂存、重挂载与修订推进均不换键，未知结果只能读取原任务", async () => {
+    const { bindApiAccount } = await import("../../lib/api.ts");
+    const { setInputValue } = await import("./test-helpers.ts");
+    bindApiAccount("owner");
+    const posts: string[] = [];
+    const reads: string[] = [];
+    await withMockFetch(async (input, init) => {
+        const path = requestPath(input);
+        if (path.includes("/targets")) return okEnvelopeResponse([imageTarget]);
+        if (init?.method === "POST") {
+            posts.push(String(init.body));
+            if (posts.length === 1) throw new TypeError("断网");
+            return okEnvelopeResponse({ taskId: "known", status: "partial", attempts: [{ receiptConflict: true }] });
+        }
+        reads.push(path);
+        return okEnvelopeResponse({ taskId: "known", status: "unknown", attempts: [] });
+    }, () => withMounted(async ctx => {
+        const { ImageStudio } = await import("./ImageStudio.tsx");
+        const { useImageWorkspace } = await import("./useImageWorkspace.ts");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        const submitted = vi.fn();
+        const dirty = { current: false };
+        function Host({ revision }: { revision: number }) {
+            const workspace = useImageWorkspace("one");
+            return <EscapeLayerProvider><ImageStudio workspace={workspace} key={revision} conversation={{ id: "one", revision, userId: "owner", title: "原会话", historyEnabled: true, createdAt: 1, updatedAt: 1 }}
+                imageDraft={dirty} historyEnabled onOpen={vi.fn()} onSubmitted={submitted} autoOpen initialPrompt="原稿" /></EscapeLayerProvider>;
+        }
+        await ctx.render(<Host revision={1} />);
+        const click = (name: string) => ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-' + name + '"]').click());
+        await click("submit");
+        const field = ctx.mustQuery<HTMLTextAreaElement>("textarea");
+        await ctx.actFlush(() => {
+            setInputValue(field, "未发送的新稿", ctx.env.win);
+            field.setSelectionRange(1, 3);
+            field.dispatchEvent(new Event("select", { bubbles: true }));
+        });
+        await click("close");
+        expect(dirty.current).toBe(true);
+        await ctx.render(<Host revision={2} />);
+        expect(ctx.query("textarea")).toBeNull();
+        await click("create");
+        const restored = ctx.mustQuery<HTMLTextAreaElement>("textarea");
+        expect(restored.value).toBe("未发送的新稿");
+        expect([restored.selectionStart, restored.selectionEnd]).toEqual([1, 3]);
+        expect(ctx.query('[data-ask-action="image-submit"]')).toBeNull();
+        expect(posts).toHaveLength(1);
+        await click("verify-intent");
+        expect(posts).toEqual([posts[0], posts[0]]);
+        expect(JSON.parse(posts[1]).payload).toMatchObject({ expectedRevision: 1, prompt: "原稿" });
+        expect(ctx.host.textContent).toContain("结果未知，可能已计费");
+        expect(ctx.query('[data-ask-action="image-new-intent"]')).toBeNull();
+        await click("verify-intent");
+        expect(reads).toEqual(["/api/ai/tasks/known"]);
+        expect(posts).toHaveLength(2);
+        expect(submitted).toHaveBeenCalledTimes(1);
+    })).finally(() => bindApiAccount(null));
+});
+
+test("文件选择、粘贴和拖入共用校验并保留原图；上传失败不创建任务，任务核实不再次上传", async () => {
+    const { bindApiAccount } = await import("../../lib/api.ts");
+    bindApiAccount("owner");
+    const uploads: RequestInit[] = [];
+    const tasks: string[] = [];
+    await withMockFetch(async (input, init) => {
+        const path = requestPath(input);
+        if (path.includes("/targets")) return okEnvelopeResponse([{ ...imageTarget, edit: path.includes("edit=true") }]);
+        if (init?.method !== "POST") return okEnvelopeResponse([]);
+        if (path.endsWith("/references")) {
+            uploads.push(init);
+            if (uploads.length === 1) throw new TypeError("上传中断");
+            return okEnvelopeResponse({ sourceId: "attachment:1", conversationId: "begin" });
+        }
+        tasks.push(String(init.body));
+        if (tasks.length === 1) throw new TypeError("未收到回执");
+        return okEnvelopeResponse({ taskId: "verified", status: "queued", attempts: [] });
+    }, () => withMounted(async ctx => {
+        const { ImageStudio } = await import("./ImageStudio.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        const preview = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:chosen");
+        const release = vi.spyOn(URL, "revokeObjectURL");
+        try {
+            await ctx.render(<EscapeLayerProvider><ImageStudio autoOpen initialPrompt="原始描述" conversation={null} historyEnabled onOpen={vi.fn()} /></EscapeLayerProvider>);
+            const click = (name: string) => ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-' + name + '"]').click());
+            const deliver = async (kind: "paste" | "drop", ...files: File[]) => {
+                const event = new Event(kind, { bubbles: true, cancelable: true });
+                Object.defineProperty(event, kind === "drop" ? "dataTransfer" : "clipboardData", { value: { files } });
+                await ctx.actFlush(() => { ctx.mustQuery("textarea").dispatchEvent(event); });
+                return event.defaultPrevented;
+            };
+            const file = new File(["content"], "原图.png", { type: "image/png" });
+            expect(await deliver("paste")).toBe(false);
+            expect(await deliver("drop", file)).toBe(true);
+            expect(ctx.mustQuery(".image-studio-proof").getAttribute("src")).toBe("blob:chosen");
+            await deliver("paste", file, file);
+            expect(ctx.host.textContent).toContain("一次只能选择一张");
+            await deliver("drop", new File([], "empty.png", { type: "image/png" }));
+            expect(ctx.host.textContent).toContain("图片文件为空");
+            await deliver("paste", new File(["foo"], "bad.svg", { type: "image/svg+xml" }));
+            expect(ctx.host.textContent).toContain("PNG、JPEG 或 WebP");
+            await click("change-reference");
+            await ctx.actFlush(() => {
+                const picker = ctx.mustQuery('input[type="file"]');
+                Object.defineProperty(picker, "files", { value: [{ size: 8 * 1024 * 1024 + 1, type: "image/png" }] });
+                picker.dispatchEvent(new Event("change", { bubbles: true }));
+            });
+            expect(ctx.host.textContent).toContain("8 MB");
+            expect(preview).toHaveBeenCalledTimes(1);
+            expect(uploads).toHaveLength(0);
+            await click("submit");
+            expect(ctx.host.textContent).toContain("参考图上传失败");
+            expect(tasks).toHaveLength(0);
+            await click("submit");
+            expect(tasks).toHaveLength(1);
+            await click("close");
+            expect(release).not.toHaveBeenCalled();
+            await click("create");
+            await click("verify-intent");
+            expect(uploads).toHaveLength(2);
+            expect(tasks).toEqual([tasks[0], tasks[0]]);
+            expect(JSON.parse(tasks[0]).payload).toMatchObject({ prompt: "原始描述", edit: true, sourceId: "attachment:1", conversationId: "begin" });
+            expect(release).toHaveBeenCalledWith("blob:chosen");
+        } finally {
+            preview.mockRestore();
+            release.mockRestore();
+        }
+    })).finally(() => bindApiAccount(null));
+});
+
+test("目录变化、请求键冲突和七天过期不会自动换键或绕过核实", async () => {
+    const { bindApiAccount } = await import("../../lib/api.ts");
+    bindApiAccount("owner");
+    let configurationId = imageTarget.configurationId;
+    const posts: string[] = [];
+    await withMockFetch(async (input, init) => {
+        if (requestPath(input).includes("/targets")) return okEnvelopeResponse([{ ...imageTarget, configurationId }]);
+        posts.push(String(init?.body));
+        if (posts.length === 2) return Response.json({ status: false, message: "请求键冲突或已过期" }, { status: 409 });
+        throw new TypeError("断网");
+    }, () => withMounted(async ctx => {
+        const { ImageStudio } = await import("./ImageStudio.tsx");
+        const { notifyAiModelsChanged } = await import("../omnibox/useAiModels.ts");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        await ctx.render(<EscapeLayerProvider><ImageStudio conversation={null} historyEnabled onOpen={vi.fn()} autoOpen initialPrompt="画猫" /></EscapeLayerProvider>);
+        const click = (name: string) => ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-' + name + '"]').click());
+        await click("submit");
+        configurationId = "withdrawn";
+        await ctx.actFlush(notifyAiModelsChanged);
+        await click("verify-intent");
+        expect(ctx.host.textContent).toContain("原图片模型或授权已变化");
+        expect(posts).toHaveLength(1);
+        configurationId = imageTarget.configurationId;
+        await ctx.actFlush(notifyAiModelsChanged);
+        await click("verify-intent");
+        expect(ctx.host.textContent).toContain("请求键冲突或已过期");
+        await click("verify-intent");
+        expect(posts).toEqual([posts[0], posts[0]]);
+        await click("new-intent");
+        expect(posts).toHaveLength(2);
+        await click("submit");
+        expect(JSON.parse(posts[2]).requestKey).not.toBe(JSON.parse(posts[0]).requestKey);
+        const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 7 * 86400000);
+        try {
+            await click("verify-intent");
+            expect(posts).toHaveLength(3);
+            expect(ctx.host.textContent).toContain("已过期");
+        } finally { clock.mockRestore(); }
+    })).finally(() => bindApiAccount(null));
+});
+
+test("相同建议按消息位置独立确认，重挂载不复活已提交按钮", async () => {
+    const { bindApiAccount } = await import("../../lib/api.ts");
+    bindApiAccount("owner");
+    const keys = new Set<string>();
+    await withMockFetch(async (input, init) => {
+        if (requestPath(input).includes("/targets")) return okEnvelopeResponse([imageTarget]);
+        keys.add(JSON.parse(String(init?.body)).requestKey);
+        return okEnvelopeResponse({ taskId: String(keys.size), status: "queued", attempts: [] });
+    }, () => withMounted(async ctx => {
+        const { ImageStudio, ImageInteractionProvider, ImageMessage } = await import("./ImageStudio.tsx");
+        const { useImageWorkspace } = await import("./useImageWorkspace.ts");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        function Host({ generation }: { generation: number }) {
+            const workspace = useImageWorkspace("stable");
+            return <EscapeLayerProvider><ImageInteractionProvider key={generation}>
+                <ImageStudio inline workspace={workspace} conversation={null} historyEnabled onOpen={vi.fn()} />
+                {["m:0", "m:1"].map(id => <ImageMessage key={id} proposalId={id}
+                    part={{ type: "image-proposal", edit: false, prompt: "一样的描述", count: 1 }} />)}
+            </ImageInteractionProvider></EscapeLayerProvider>;
+        }
+        await ctx.render(<Host generation={1} />);
+        for (let i = 0; i < 2; i++) await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-confirm"]').click());
+        await ctx.render(<Host generation={2} />);
+        expect(keys.size).toBe(2);
+        expect(ctx.query('[data-ask-action="image-confirm"]')).toBeNull();
+        expect(ctx.host.textContent).toBe("已提交已提交");
+    })).finally(() => bindApiAccount(null));
+});
+
+test("刷新后只提示重选与核实，不保存本地文件、描述、绑定或请求键", async () => {
+    const { bindApiAccount } = await import("../../lib/api.ts");
+    const { aiStage } = await import("@shared/ai/rollout.ts");
+    bindApiAccount("owner");
+    const posts: string[] = [];
+    await withMockFetch(async (input, init) => {
+        const path = requestPath(input);
+        if (path.endsWith("/rollout")) return okEnvelopeResponse(aiStage("send"));
+        if (path.includes("/targets")) return okEnvelopeResponse([{ ...imageTarget, edit: true }]);
+        if (init?.method !== "POST") return okEnvelopeResponse([]);
+        posts.push(path);
+        if (path.endsWith("/references")) return okEnvelopeResponse({ sourceId: "attachment:private", conversationId: "created" });
+        throw new TypeError("断网");
+    }, () => withMounted(async ctx => {
+        const { ConfirmedAccountProvider } = await import("../../app/confirmed-account.tsx");
+        const { ImageStudio } = await import("./ImageStudio.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        const navigation = vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ type: "reload" } as PerformanceNavigationTiming]);
+        const preview = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:private");
+        const render = (first: boolean) => ctx.render(<ConfirmedAccountProvider owner="owner"><EscapeLayerProvider>
+            <ImageStudio key={String(first)} entry="edit" initialPrompt={first ? "保密描述" : undefined}
+                conversation={null} historyEnabled onOpen={vi.fn()} />
+        </EscapeLayerProvider></ConfirmedAccountProvider>);
+        try {
+            await render(true);
+            await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-create"]').click());
+            await ctx.actFlush(() => {
+                const picker = ctx.mustQuery('input[type="file"]');
+                Object.defineProperty(picker, "files", { value: [new File(["content"], "private.png", { type: "image/png" })] });
+                picker.dispatchEvent(new Event("change", { bubbles: true }));
+            });
+            await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-submit"]').click());
+            window.dispatchEvent(new Event("pagehide"));
+            expect(window.sessionStorage.length).toBe(1);
+            const key = window.sessionStorage.key(0)!;
+            expect(window.sessionStorage.getItem(key)).toBe("filepending");
+            await render(false);
+            expect(ctx.host.textContent).toContain("刷新后本地参考图无法恢复，请重新选择");
+            expect(ctx.host.textContent).toContain("可能已计费");
+            expect(ctx.mustQuery<HTMLTextAreaElement>("textarea").value).toBe("");
+            expect(ctx.query(".image-studio-proof")).toBeNull();
+            expect(ctx.query('[data-ask-action="image-submit"]')).toBeNull();
+            expect(window.sessionStorage.getItem(key)).toBeNull();
+            expect(posts).toEqual(["/api/ai/images/references", "/api/ai/tasks"]);
+        } finally { navigation.mockRestore(); preview.mockRestore(); }
+    })).finally(() => bindApiAccount(null));
 });

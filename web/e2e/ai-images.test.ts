@@ -1,5 +1,9 @@
 import { expect, test } from "vitest";
 import sharp from "sharp";
+import { identitySample, imageSample, seedReading } from "./helpers/ai-workspace-samples.ts";
+import { workspacePhotos } from "./helpers/ai-photos.ts";
+import { settlePresentation } from "./helpers/browser.ts";
+import { interactionRecord, checkImageControls, questionSelection, transferFiles } from "./helpers/ai-image-interactions.ts";
 import { readLimits, updateLimits } from "../../src/features/ai/usage-ledger.ts";
 import type { TaskSnapshot } from "../../src/shared/ai/tasks.ts";
 import { createRandomId } from "../src/lib/random-id.ts";
@@ -10,7 +14,7 @@ import { mockWebSearch, scopedEnv, startFakeAiProvider } from "./helpers/fake-ai
 import { apiRequest, openE2eHarness } from "./helpers/production-app.ts";
 import { runE2eStep } from "./helpers/step.ts";
 
-test.each(["history", "temporary", "switch"])("首张图片排队时模型失效，仅在原会话恢复草稿且不再次派发（%s）", async (mode) => {
+test.each(["history", "temporary", "switch", "existing", "queued-stop"])("首张图片排队时模型失效，仅在原会话恢复草稿且不再次派发（%s）", async (mode) => {
     using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
     let images = 0;
     await using fake = await startFakeAiProvider({
@@ -31,8 +35,8 @@ test.each(["history", "temporary", "switch"])("首张图片排队时模型失效
     });
     const start = harness.origin + "/ask";
     const prompt = "A station in snow 528";
-    const description = page.locator(".image-studio-card").getByRole("textbox");
-    await page.goto(start);
+    const description = page.locator('[data-ask-field="image-prompt"]');
+    await page.goto(mode === "existing" ? start + "/" + user.conversationId : start);
     if (mode === "temporary") {
         await action(page, "menu").click();
         await action(page, "toggle-history").click();
@@ -44,31 +48,62 @@ test.each(["history", "temporary", "switch"])("首张图片排队时模型失效
             kind: "chat", requestKey: createRandomId(), payload: { message: "queue-holder" },
         });
         await expect.poll(() => fake.chatBodies.filter((b) => b.stream).length).toBe(1);
+        if (mode === "history" || mode === "existing") await input(page).fill("Unsent lighthouse question");
         await action(page, "settings").click();
         await action(page, "image-create").click();
         await description.fill(prompt);
         await page.locator('.image-studio-card [data-ask-field="image-model"]').click();
-        await page.locator('[role="option"]').filter({ hasText: model }).click();
+        await page.getByRole("menuitemradio").filter({ hasText: model }).click();
         const submitted = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/ai/tasks" && r.request().method() === "POST");
         await action(page, "image-submit").click();
         const response = await submitted;
         const { data: queued } = await response.json();
         expect(queued.status).toBe("queued");
-        expect(queued.conversationId).toBe(queued.taskId);
+        expect(queued.conversationId).toBe(mode === "existing" ? user.conversationId : queued.taskId);
         taskId = queued.taskId;
         expect(response.request().postDataJSON().payload.historyEnabled).toBe(mode !== "temporary");
-        await page.waitForURL(start + "/" + taskId);
-        await action(page, "stop").waitFor();
+        await page.waitForURL(start + "/" + queued.conversationId);
+        const stop = action(page, "stop-image-batch");
+        await stop.waitFor();
+        expect(await stop.count()).toBe(1);
+        expect(await action(page, "stop").count()).toBe(0);
+        expect(await page.locator("[data-ask-image-state]").count()).toBe(0);
+        if (mode === "history" || mode === "existing") expect(await input(page).inputValue()).toBe("Unsent lighthouse question");
+        if (mode === "queued-stop") {
+            await apiRequest(page, "/api/ai/models/" + user.modelId, "PATCH", { enabled: false });
+            await page.reload();
+            await stop.waitFor();
+            expect(await input(page).count()).toBe(0);
+            expect(await stop.count()).toBe(1);
+            await shot(page, "image-queue-only");
+            await stop.click();
+            await expect.poll(() => apiRequest<TaskSnapshot>(page, "/api/ai/tasks/" + taskId)).toMatchObject({ status: "cancelled", attempts: [] });
+            expect(images).toBe(0);
+            return;
+        }
         if (mode === "switch") {
             await page.locator('[data-ask-conversation="' + user.conversationId + '"]').click();
             await page.waitForURL(start + "/" + user.conversationId);
+            await page.locator('[data-ask-conversation="' + user.conversationId + '"][aria-current="page"]').waitFor();
         }
         await apiRequest(page, "/api/ai/models/" + response.request().postDataJSON().payload.modelPk, "PATCH", { enabled: false });
     } finally {
         release();
     }
     const receipt = () => apiRequest<TaskSnapshot>(page, "/api/ai/tasks/" + taskId);
-    await expect.poll(receipt).toMatchObject({ status: "failed", conversationId: null, attempts: [] });
+    await expect.poll(receipt, { timeout: 5000 }).toMatchObject({ status: "failed", conversationId: mode === "existing" ? user.conversationId : null, attempts: [] });
+    if (mode === "existing") {
+        const recover = action(page, "recover-image-draft");
+        await recover.waitFor();
+        const row = page.locator('[data-ask-image-batch="' + taskId + '"]');
+        expect(await row.textContent()).toContain((await receipt()).reason);
+        await shot(page, "image-failed-existing");
+        await recover.click();
+        expect(await description.inputValue()).toBe(prompt);
+        expect(await input(page).inputValue()).toBe("Unsent lighthouse question");
+        expect(images).toBe(0);
+        return;
+    }
     if (mode === "switch") {
         await page.locator('[data-ask-conversation="' + taskId + '"]').waitFor({ state: "detached" });
         expect(page.url()).toBe(start + "/" + user.conversationId);
@@ -80,11 +115,11 @@ test.each(["history", "temporary", "switch"])("首张图片排队时模型失效
         expect(await page.locator('[data-ask-state="opening"]').count()).toBe(0);
         const { reason } = await receipt();
         expect(reason).toBeTruthy();
-        await page.locator(".ask-page-banner").filter({ hasText: reason! }).waitFor();
+        await page.locator('[data-ask-notice="image"]').filter({ hasText: reason! }).waitFor();
         expect(await page.locator(".ask-generation-status").count()).toBe(0);
-        expect(await page.locator(".ask-composer__toolbar").evaluate((toolbar) =>
-            toolbar.getBoundingClientRect().bottom <= toolbar.closest(".ask-empty-layout")!.getBoundingClientRect().bottom + 1,
-        )).toBe(true);
+        expect(await input(page).isVisible()).toBe(false);
+        if (mode === "history") expect(await input(page).inputValue()).toBe("Unsent lighthouse question");
+        await checkImageControls(page, false);
         await shot(page, "image-recovered-" + mode);
     }
     expect(images).toBe(0);
@@ -100,7 +135,7 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
         .png()
         .toBuffer();
     const requests: unknown[] = [];
-    const proposal = "a train by a lake";
+    const proposal = imageSample.prompt;
     const approved = "edit: a train in the snow";
     const direct = "a blue station sign";
     const question = "Suggest a scene. PRIVATE-AB42";
@@ -127,12 +162,12 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
         "ai_picture_flow",
     );
     const { page, context } = await harness.newPage(options);
-    const model = await enableImageTarget(harness, page, user.providerId);
+    const model = await enableImageTarget(harness, page, user.providerId, identitySample.imageId, true);
     const path = harness.origin + "/ask/" + user.conversationId;
-    const description = page.locator(".image-studio-card").getByRole("textbox");
+    const description = page.locator('[data-ask-field="image-prompt"]');
     const chooseModel = async () => {
         await page.locator('.image-studio-card [data-ask-field="image-model"]').click();
-        await page.locator('[role="option"]').filter({ hasText: model }).click();
+        await page.getByRole("menuitemradio").filter({ hasText: model }).click();
     };
     const images = page.locator(".image-studio-message img");
     const generate = async (prompt: string, index: number) => {
@@ -167,6 +202,7 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
         expect(await description.inputValue()).toBe(direct);
         await generate(direct, 0);
         expect(fake.chatBodies).toHaveLength(0);
+        expect(await input(page).inputValue()).toBe(direct);
     });
     await runE2eStep(
         "proposal is inert until edited and confirmed",
@@ -186,12 +222,32 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
             expect(requests).toHaveLength(1);
             await action(page, "image-review").click();
             expect(await description.inputValue()).toBe(proposal);
-            await shot(page, "review-proposal");
+            await page.locator('[data-ask-field="image-model"]').waitFor();
+            {
+                for (const size of [{ width: 320, height: 844 }, { width: 390, height: 844 },
+                    { width: 640, height: 375 }, options.viewport]) {
+                    await page.setViewportSize(size);
+                    await checkImageControls(page);
+                    await shot(page, size === options.viewport ? "review-proposal" : "review-proposal-" + size.width);
+                }
+            }
+            await action(page, "image-ratio").click();
+            await page.locator('[data-ask-size="16:9"][role="menuitemradio"]').click();
+            await action(page, "image-count").click();
+            await page.locator('[data-ask-count="2"]').click();
+            await action(page, "image-more").click();
+            await page.locator('button[data-ask-size="9:16"]').waitFor();
+            await page.keyboard.press("Escape");
+            await page.waitForFunction(() => document.activeElement?.getAttribute("data-ask-action") === "image-more");
             await page.keyboard.press("Escape");
             await description.waitFor({ state: "hidden" });
             await page.waitForFunction(() => document.activeElement?.matches('[data-ask-action="image-review"]'));
             expect(requests).toHaveLength(1);
             await action(page, "image-review").click();
+            expect(await action(page, "image-ratio").textContent()).toContain("16:9");
+            expect(await action(page, "image-count").textContent()).toContain("2");
+            await action(page, "image-count").click();
+            await page.locator('[data-ask-count="1"]').click();
             await generate(approved, 1);
             await action(page, "image-review").waitFor({ state: "hidden" });
             expect(requests).toHaveLength(2);
@@ -226,7 +282,7 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
         );
         expect(messageId).toBeTruthy();
         await images.first().click();
-        await action(page, "image-more").click();
+        await action(page, "image-detail-more").click();
         await action(page, "image-remove").click();
         const removed = page.waitForResponse((response) =>
             response.url().endsWith("/remove") && response.request().method() === "POST",
@@ -249,20 +305,457 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
         await action(page, "image-create").click();
         await description.fill("keep the station sign");
         const card = page.locator(".image-studio-card");
-        await card.getByRole("checkbox").first().click();
+        await action(page, "image-reference").click();
         const file = card.locator('input[type="file"]');
         await file.setInputFiles({ name: "station.png", mimeType: "image/png", buffer: graphic });
         const proof = card.locator(".image-studio-proof");
         await proof.evaluate((img: HTMLImageElement) => img.decode());
+        await page.locator('[data-ask-field="image-model"]').click();
         await action(page, "manage-image-models").click();
         await page.locator(".ask-model-settings .ai-settings-root").waitFor();
         await page.keyboard.press("Escape");
         await page.locator(".ask-model-settings").waitFor({ state: "hidden" });
         expect(await description.inputValue()).toBe("keep the station sign");
-        expect(await file.evaluate((input: HTMLInputElement) => input.files?.[0]?.name)).toBe("station.png");
+        await card.getByText("station.png", { exact: true }).waitFor();
         await proof.evaluate((img: HTMLImageElement) => img.decode());
         expect(requests).toHaveLength(2);
     });
+});
+
+
+
+test.each(["edit", "generate", "proposal"])("路径 A：原稿、参考图和建议丢回执后只按原请求核实（%s）", async mode => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    const [photo, output] = await workspacePhotos();
+    const picture = { name: "coast-local.jpg", mime: photo.mimeType, bytes: photo.bytes };
+    const promptText = imageSample.prompt;
+    const upstream: Array<{ model: string; prompt: string; image?: number; size?: string; keys: string[] }> = [];
+    await using fake = await startFakeAiProvider({
+        ...fixture,
+        toolCalls: mode === "proposal" ? [{ id: "offer-1", name: "generate_image", arguments: { prompt: promptText, count: 1 } }] : undefined,
+        async images(request) {
+            if (request.url.endsWith("/edits")) {
+                const form = await request.formData();
+                upstream.push({ model: String(form.get("model")), prompt: String(form.get("prompt")),
+                    image: (form.get("image") as Blob).size, size: String(form.get("size")), keys: [...form.keys()] });
+            } else {
+                const body = await request.json() as { model: string; prompt: string; size: string };
+                upstream.push({ ...body, keys: Object.keys(body) });
+            }
+            return Response.json({ data: [{ b64_json: output.bytes.toString("base64") }] });
+        },
+    });
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "ai_image_intent");
+    const { page } = await harness.newPage(options);
+    const model = await enableImageTarget(harness, page, user.providerId, identitySample.imageId, true);
+    await seedReading(harness, user);
+    const fresh = mode === "generate";
+    const destination = harness.origin + "/ask" + (fresh ? "" : "/" + user.conversationId);
+    const field = input(page);
+    const prompt = page.locator('[data-ask-field="image-prompt"]');
+    const proof = page.locator(".image-studio-proof");
+    const verify = action(page, "image-verify-intent");
+    const create = async () => {
+        await action(page, "settings").click();
+        await action(page, "image-create").click();
+        await prompt.waitFor();
+    };
+    const uploads: { conversationId: string; sourceId: string }[] = [];
+    const submits: Array<{ requestKey: string; payload: Record<string, unknown> }> = [];
+    const receipts: TaskSnapshot[] = [];
+    let uploadAttempts = 0;
+    await page.goto(destination);
+    if (mode === "proposal") {
+        await action(page, "settings").click();
+        await page.locator('[data-ask-tool="images"]').click();
+        await page.keyboard.press("Escape");
+        await send(page, "Describe the lighthouse. CHAT-PRIVATE-417");
+        await action(page, "image-confirm").waitFor();
+    }
+    const original = "CHAT-PRIVATE-417: inspect the coastline ";
+    await field.fill(original);
+    const note = await apiRequest<{ displayTitle: string }>(page, "/api/documents", "POST", {
+        title: "Coast reference 417", body: "Text must not enter any image request",
+    });
+    await field.pressSequentially("@");
+    await page.locator(".note-mention-popover__item").filter({ hasText: note.displayTitle }).click();
+    const tray = page.locator(".ask-composer__context-tray");
+    await tray.filter({ hasText: note.displayTitle }).waitFor();
+    await action(page, "add").click();
+    const chooser = page.waitForEvent("filechooser");
+    await action(page, "attach").click();
+    await (await chooser).setFiles({ name: "private-417.txt", mimeType: "text/plain", buffer: Buffer.from("CHAT-PRIVATE-417") });
+    await tray.filter({ hasText: "private-417.txt" }).waitFor();
+    await field.focus();
+    await field.press("End");
+    await field.press("Shift+ArrowLeft");
+    await field.press("Shift+ArrowLeft");
+    const selection = await questionSelection(page);
+    expect(selection.value).toBe(original);
+    expect(selection.end - selection.start).toBe(2);
+    const anchor = page.locator('[data-message-id="' + user.assistantMessageId + '"] h3').nth(2);
+    const relative = () => anchor.evaluate((el) => el.getBoundingClientRect().top -
+        el.closest('[data-ask-region="messages"]')!.getBoundingClientRect().top);
+    if (mode === "edit") await anchor.scrollIntoViewIfNeeded();
+    await settlePresentation(page);
+    const positions = mode === "edit" ? [await relative()] : [];
+    await page.route(url => url.pathname === "/api/ai/images/references", async route => {
+        if (route.request().method() !== "POST") return route.continue();
+        if (!uploadAttempts++) return route.abort("internetdisconnected");
+        const response = await route.fetch();
+        if (response.ok()) uploads.push((await response.json()).data);
+        await route.fulfill({ response });
+    });
+    await page.route(url => url.pathname === "/api/ai/tasks", async route => {
+        if (route.request().method() !== "POST") return route.continue();
+        submits.push(route.request().postDataJSON());
+        const response = await route.fetch();
+        if (response.ok()) receipts.push((await response.json()).data);
+        if (submits.length === 1 && response.ok()) return route.abort("connectionreset");
+        await route.fulfill({ response });
+    });
+    if (mode === "proposal") {
+        await action(page, "image-confirm").click();
+    } else {
+        await create();
+        expect(await prompt.inputValue()).toBe(original);
+        await prompt.fill(promptText);
+        await checkImageControls(page);
+        if (mode === "edit") {
+            positions.push(await relative());
+            await transferFiles(page, "paste", [picture]);
+            await proof.evaluate((element: HTMLImageElement) => element.decode());
+            const url = await proof.getAttribute("src");
+            expect(url).toMatch(/^blob:/);
+            for (const invalid of [[picture, picture], [{ name: "empty.jpg", mime: "image/jpeg" }],
+                [{ name: "notes.txt", mime: "text/plain", length: 20 }],
+                [{ name: "large.jpg", mime: "image/jpeg", length: 8 * 1024 * 1024 + 1 }]]) {
+                await transferFiles(page, "drop", invalid);
+                await page.locator('.image-studio-card [role="alert"]').waitFor();
+                expect(await proof.getAttribute("src")).toBe(url);
+                expect(await prompt.inputValue()).toBe(promptText);
+            }
+            await transferFiles(page, "drop", [picture]);
+            await proof.evaluate((element: HTMLImageElement) => element.decode());
+            expect(await proof.getAttribute("src")).not.toBe(url);
+            expect(uploadAttempts).toBe(0);
+            await action(page, "image-ratio").click();
+            await page.locator('[data-ask-size="16:9"][role="menuitemradio"]').click();
+            await prompt.focus();
+            await prompt.press("End");
+            await prompt.press("Shift+ArrowLeft");
+            await shot(page, "intent-local-edit");
+            await page.keyboard.press("Escape");
+            await field.waitFor();
+            expect(await questionSelection(page)).toEqual(selection);
+            expect(await tray.innerText()).toContain("private-417.txt");
+            expect(await tray.innerText()).toContain(note.displayTitle);
+            positions.push(await relative());
+            expect(positions.every(y => Math.abs(y - positions[0]) <= 2), JSON.stringify(positions)).toBe(true);
+            await shot(page, "intent-chat-return");
+            await create();
+            expect(await prompt.inputValue()).toBe(promptText);
+            expect(await prompt.evaluate((field: HTMLTextAreaElement) => field.selectionEnd - field.selectionStart)).toBe(1);
+            expect(await action(page, "image-ratio").textContent()).toContain("16:9");
+            await proof.evaluate((element: HTMLImageElement) => element.decode());
+            await action(page, "image-submit").click();
+            await page.locator('.image-studio-card [role="alert"]').waitFor();
+            expect(uploadAttempts).toBe(1);
+            expect(submits).toHaveLength(0);
+            expect(await proof.isVisible()).toBe(true);
+            await shot(page, "intent-upload-offline");
+        }
+        await action(page, "image-submit").click();
+    }
+    await verify.waitFor();
+    expect(receipts).toHaveLength(1);
+    const first = receipts[0];
+    const receipt = () => apiRequest<TaskSnapshot>(page, "/api/ai/tasks/" + first.taskId);
+    await expect.poll(receipt, { timeout: 5000 }).toMatchObject({ status: "succeeded" });
+    expect(upstream).toHaveLength(1);
+    expect(upstream[0]).toMatchObject({ model, prompt: promptText });
+    expect(submits[0].requestKey).toBeTruthy();
+    expect(submits[0].payload).toMatchObject({ prompt: promptText, edit: mode === "edit", count: 1 });
+    for (const forbidden of ["attachments", "messages", "references", "context", "background", "tools"]) {
+        expect(submits[0].payload).not.toHaveProperty(forbidden);
+        expect(upstream[0].keys).not.toContain(forbidden);
+    }
+    expect(JSON.stringify(submits)).not.toContain("CHAT-PRIVATE-417");
+    expect(uploads).toHaveLength(mode === "edit" ? 1 : 0);
+    if (mode === "edit") {
+        expect(upstream[0].image).toBeGreaterThan(0);
+        expect(upstream[0].size).toBe("1536x1024");
+        expect(submits[0].payload.sourceId).toBe(uploads[0].sourceId);
+    }
+    await shot(page, "intent-" + mode + "-missing");
+    await page.keyboard.press("Escape");
+    await field.waitFor();
+    await create();
+    await verify.waitFor();
+    await prompt.fill("New description after the first intent");
+    expect(await action(page, "image-submit").count()).toBe(0);
+    expect(submits).toHaveLength(1);
+    await verify.click();
+    await expect.poll(() => receipts.length).toBe(2);
+    await verify.waitFor({ state: "hidden" });
+    await page.waitForURL(harness.origin + "/ask/" + first.conversationId);
+    expect(submits).toEqual([submits[0], submits[0]]);
+    expect(receipts[1].taskId).toBe(first.taskId);
+    expect(uploads).toHaveLength(mode === "edit" ? 1 : 0);
+    expect(await field.inputValue()).toBe(original);
+    expect(await prompt.inputValue()).toBe("New description after the first intent");
+    await shot(page, "intent-" + mode + "-resolved");
+    await action(page, "image-discard").click();
+    await dialog(page).locator("[data-agent-confirm]").click();
+    await field.waitFor();
+    await tray.filter({ hasText: "private-417.txt" }).waitFor();
+    await tray.filter({ hasText: note.displayTitle }).waitFor();
+    expect(await field.inputValue()).toBe(original);
+    expect(await proof.count()).toBe(0);
+    const final = await receipt();
+    expect(final.attempts.map(attempt => attempt.status)).toEqual(["settled"]);
+    expect(upstream).toHaveLength(1);
+    await interactionRecord("A-" + mode, { taskId: first.taskId, attempts: final.attempts.map(item => item.status),
+        uploads: uploads.length, uploadAttempts, upstreamCalls: upstream.length, positions, selection: [selection.start, selection.end],
+        submissions: submits.length, sameKey: submits[0].requestKey === submits[1].requestKey,
+        samePayload: JSON.stringify(submits[0].payload) === JSON.stringify(submits[1].payload),
+        sameTask: first.taskId === receipts[1].taskId, isolatedFields: upstream[0].keys });
+});
+
+
+
+test("路径 A：刷新只提示重选本地参考图，不恢复文件、描述或重发未决请求", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    const [photo] = await workspacePhotos();
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "ai_image_reload");
+    const { page } = await harness.newPage(options);
+    await enableImageTarget(harness, page, user.providerId, identitySample.imageId, true);
+    await page.goto(harness.origin + "/ask/" + user.conversationId);
+    const prompt = page.locator('[data-ask-field="image-prompt"]');
+    const picture = { name: "coast-local.jpg", mime: photo.mimeType, bytes: photo.bytes };
+    let posts = 0;
+    await page.route(url => url.pathname === "/api/ai/tasks", route => {
+        if (route.request().method() !== "POST") return route.continue();
+        posts++;
+        return route.abort("internetdisconnected");
+    });
+    await action(page, "settings").click();
+    await action(page, "image-create").click();
+    await prompt.fill("reload-file-417");
+    await transferFiles(page, "drop", [picture]);
+    await action(page, "image-submit").click();
+    await action(page, "image-verify-intent").waitFor();
+    await page.keyboard.press("Escape");
+    await input(page).waitFor();
+    await page.reload();
+    await action(page, "image-new-intent").waitFor();
+    expect(await prompt.inputValue()).toBe("");
+    expect(await page.locator(".image-studio-proof").count()).toBe(0);
+    expect(await page.locator('.image-studio-card [role="alert"]').count()).toBeGreaterThanOrEqual(2);
+    expect(await page.evaluate(() => [JSON.stringify(sessionStorage), JSON.stringify(localStorage),
+        JSON.stringify(history.state), location.href].some(s => /coast-local.jpg|reload-file-417/.test(s)))).toBe(false);
+    await shot(page, "intent-reload");
+    await action(page, "image-new-intent").click();
+    await prompt.fill("new confirmed operation required");
+    expect(await action(page, "image-submit").isDisabled()).toBe(true);
+    await transferFiles(page, "paste", [picture]);
+    await checkImageControls(page);
+    expect(posts).toBe(1);
+});
+
+test.each(["cancel", "partial", "revoke", "triple", "four"])("路径 B：逐格证据与唯一批次控制（%s）", async mode => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    const photos = await workspacePhotos();
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    const requests: Array<{ prompt: string; size: string; model: string }> = [];
+    const multiple = mode === "triple" || mode === "four";
+    const count = mode === "triple" ? 3 : mode === "four" ? 4 : 2;
+    await using fake = await startFakeAiProvider({
+        ...fixture,
+        toolCalls: [{ id: "two-coastal-views", name: "generate_image", arguments: imageSample }],
+        async images(request) {
+            const index = requests.push(await request.json() as typeof requests[number]) - 1;
+            if (index === 0) await first.promise;
+            if (index === 1) await second.promise;
+            if (mode === "partial" && index === 1) return new Response(null, { status: 400 });
+            return Response.json({ data: [{ b64_json: photos[index].bytes.toString("base64") }] });
+        },
+    });
+    await using harness = await openE2eHarness();
+    const { user, options } = await setup(harness, fake.origin, "ai_two_images");
+    const { page } = await harness.newPage({ ...options, viewport: { width: mode === "four" ? 320 : 390, height: 844 } });
+    const model = await enableImageTarget(harness, page, user.providerId, identitySample.imageId);
+    const cancelled: string[] = [];
+    const restricted: string[] = [];
+    page.on("request", req => {
+        const path = new URL(req.url()).pathname;
+        if (path.endsWith("/cancel")) cancelled.push(path);
+        if (path.endsWith("/control")) restricted.push(path);
+    });
+    const stop = action(page, "stop-image-batch");
+    const cell = (position: number, state: string) => page.locator('[data-ask-position="' + position + '"][data-ask-image-state="' + state + '"]');
+    const records: unknown[] = [];
+    try {
+        await page.goto(harness.origin + "/ask/" + user.conversationId);
+        if (!multiple) {
+            await action(page, "settings").click();
+            await page.locator('[data-ask-tool="images"]').click();
+            await page.keyboard.press("Escape");
+            await send(page, "Coastal wallpapers for a phone and desktop");
+            await action(page, "image-confirm").waitFor();
+        }
+        const question = "未发送：海岸线的巡检间隔？";
+        await input(page).fill(question);
+        if (multiple) {
+            await action(page, "settings").click();
+            await action(page, "image-create").click();
+            await page.locator('[data-ask-field="image-prompt"]').fill(imageSample.prompt);
+            await action(page, "image-ratio").click();
+            await page.locator(mode === "four" ? '[data-ask-size="1:1"]' : '[data-ask-size="auto"]').click();
+            await action(page, "image-count").click();
+            await page.locator('[data-ask-count="' + count + '"]').click();
+            await checkImageControls(page);
+        }
+        const response = page.waitForResponse(res => new URL(res.url()).pathname === "/api/ai/tasks" && res.request().method() === "POST");
+        await action(page, multiple ? "image-submit" : "image-confirm").click();
+        const task: TaskSnapshot = (await (await response).json()).data;
+        const path = "/api/ai/tasks/" + task.taskId;
+        const batch = page.locator('[data-ask-image-batch="' + task.taskId + '"]');
+        // Read the backend receipt independently of the revoked UI route.
+        async function receipt(): Promise<TaskSnapshot> {
+            const response = await page.request.get(harness.origin + path);
+            expect(response.ok()).toBe(true);
+            return (await response.json()).data;
+        }
+        async function record(stage: string, expectedStops: number) {
+            await settlePresentation(page);
+            const labels = await page.locator("[data-ask-image-state]").evaluateAll(slots => slots.map(slot => ({
+                position: slot.getAttribute("data-ask-position"), state: slot.getAttribute("data-ask-image-state"),
+            })));
+            const stops = await stop.count();
+            const live = await batch.locator('[role="status"],[role="alert"]').count();
+            expect(stops).toBe(expectedStops);
+            expect(await action(page, "stop").count()).toBe(0);
+            expect(await page.locator('[data-ask-image-state] [role="status"]').count()).toBe(0);
+            expect(await page.locator('.ask-thread__live-status').innerText()).toBe("");
+            if (expectedStops) expect(live).toBe(1);
+            expect(await input(page).inputValue()).toBe(question);
+            const visible = await page.locator("[data-ask-image-state]").evaluateAll(items => items.map(item => {
+                const rect = item.getBoundingClientRect();
+                const bounds = item.closest(".ask-thread__viewport")!.getBoundingClientRect();
+                return { top: Math.round(rect.top - bounds.top), below: Math.round(bounds.bottom - rect.bottom),
+                    hit: item.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)) };
+            }));
+            if (stage === "first") expect(visible, JSON.stringify(visible)).toSatisfy(
+                (slots: typeof visible) => slots.every(slot => slot.hit && slot.top >= -1 && slot.below >= 0));
+            records.push({ stage, labels, stops, live, visible, upstreamCalls: requests.length, cancelled: cancelled.length });
+            await shot(page, "batch-" + mode + "-" + stage);
+        }
+        await cell(1, "generating").waitFor();
+        await cell(count, "waiting").waitFor();
+        expect(requests).toHaveLength(1);
+        expect(await page.locator("[data-ask-image-state]").count()).toBe(count);
+        await record("first", 1);
+        first.resolve();
+        await cell(1, "saved").locator("img").evaluate((img: HTMLImageElement) => img.decode());
+        await cell(2, "generating").waitFor();
+        await record("second", 1);
+        expect(requests).toHaveLength(2);
+        if (!multiple) expect(requests).toMatchObject([
+            { model, prompt: imageSample.items[0].prompt, size: "1536x1024" },
+            { model, prompt: imageSample.items[1].prompt, size: "1024x1536" },
+        ]);
+        if (mode === "revoke") {
+            // Exercise native EventSource.onerror, then deny its id-specific read.
+            // The conversation remains readable but cannot reauthorize this task.
+            const disconnect = Promise.withResolvers<void>();
+            await page.route(url => url.pathname === path + "/events", async route => {
+                await disconnect.promise;
+                await route.abort("connectionreset");
+            });
+            await page.route(url => url.pathname === path, route => route.fulfill({
+                status: 404, json: { status: false, message: "Not found" },
+            }));
+            const listening = page.waitForRequest(req => new URL(req.url()).pathname === path + "/events");
+            await page.reload();
+            await listening;
+            await stop.waitFor();
+            await cell(1, "saved").locator("img").click();
+            await dialog(page).locator("a[download]").waitFor();
+            const denied = page.waitForResponse(res => new URL(res.url()).pathname === path && res.status() === 404);
+            disconnect.resolve();
+            await cell(2, "syncing").waitFor();
+            await denied;
+            await dialog(page).waitFor({ state: "hidden" });
+            await batch.waitFor({ state: "detached" });
+            second.resolve();
+            await expect.poll(receipt, { timeout: 5000 }).toMatchObject({ status: "succeeded" });
+            await settlePresentation(page);
+            expect(await page.locator("[data-ask-image-state]").count()).toBe(0);
+            expect(await action(page, "image-confirm").count()).toBe(0);
+            expect(await action(page, "image-review").count()).toBe(0);
+            expect(restricted).toEqual([]);
+            expect(cancelled).toEqual([]);
+            await record("revoked", 0);
+        } else if (mode === "cancel") {
+            const confirmation = page.waitForResponse(res => new URL(res.url()).pathname === path + "/cancel");
+            await stop.click();
+            expect((await confirmation).ok()).toBe(true);
+            second.resolve();
+            await expect.poll(receipt, { timeout: 5000 }).toMatchObject({ status: "cancelled", attempts: [{ status: "settled" }, { status: "unknown" }] });
+            await cell(2, "unknown").waitFor();
+            await record("cancelled", 0);
+            await page.reload();
+            const check = action(page, "verify-image-batch");
+            await check.waitFor();
+            expect(await check.count()).toBe(1);
+            const verified = page.waitForResponse(res => new URL(res.url()).pathname === path && res.request().method() === "GET");
+            await check.click();
+            expect((await verified).ok()).toBe(true);
+            await cell(2, "unknown").waitFor();
+            await cell(1, "saved").locator("img").evaluate((img: HTMLImageElement) => img.decode());
+            expect(await action(page, "image-retry").count()).toBe(0);
+            expect(await action(page, "image-reedit").count()).toBe(0);
+            expect(await action(page, "image-confirm").count()).toBe(0);
+            expect(await action(page, "image-review").count()).toBe(0);
+            expect(cancelled).toEqual([path + "/cancel"]);
+            await record("verified", 0);
+        } else {
+            second.resolve();
+            await expect.poll(receipt, { timeout: 5000 }).toMatchObject({ status: multiple ? "succeeded" : "partial" });
+            if (multiple) {
+                await cell(count, "saved").waitFor();
+                const images = page.locator('[data-ask-image-state="saved"] img');
+                await images.evaluateAll(async (items: HTMLImageElement[]) => {
+                    await Promise.all(items.map(img => img.decode()));
+                });
+                expect(await images.evaluateAll(items => items.map(item => getComputedStyle(item).objectFit))).toEqual(Array(count).fill("contain"));
+                await record("saved", 0);
+            } else {
+                await cell(2, "failed").waitFor();
+                await action(page, "image-retry").waitFor();
+                await record("failed", 0);
+                await action(page, "image-retry").click();
+                await checkImageControls(page);
+                expect(await page.locator('[data-ask-field="image-prompt"]').inputValue()).toBe(imageSample.items[1].prompt);
+                expect(await action(page, "image-count").textContent()).toContain("1");
+                expect(await action(page, "image-ratio").textContent()).toContain("9:16");
+                await shot(page, "batch-partial-prefill");
+            }
+            expect(cancelled).toEqual([]);
+        }
+        expect(requests).toHaveLength(count);
+        const attempts = (await receipt()).attempts.map(item => item.status);
+        expect(attempts).toHaveLength(count);
+        await interactionRecord("B-" + mode, { taskId: task.taskId, attempts, records, cancelled, restricted });
+    } finally {
+        first.resolve();
+        second.resolve();
+    }
 });
 
 test("首页普通检索不请求 AI，显式选择图片模板只转交画面草稿", async () => {

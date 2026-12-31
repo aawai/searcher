@@ -72,7 +72,7 @@ function historyIndex(): number | null {
     return typeof index === "number" && Number.isInteger(index) ? index : null;
 }
 
-function historyKey(): string | null {
+export function historyKey(): string | null {
     const state: unknown = globalThis.history?.state;
     if (!state || typeof state !== "object" || !("idx" in state)) return null;
     if (!("key" in state) || state.key === undefined) return "default";

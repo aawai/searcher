@@ -21,6 +21,7 @@ import {
 } from "./helpers/production-app.ts";
 import { runE2eStep } from "./helpers/step.ts";
 import { openNoteRows } from "./helpers/library.ts";
+import { identitySample, readSample } from "./helpers/ai-workspace-samples.ts";
 import {
     action, closed, closeContext, dialog, fixture, input, reply, send, setup, shot, viewport,
 } from "./helpers/ai-conversation.ts";
@@ -269,6 +270,9 @@ test("跨端 A→B→A：重连恢复进行中回答，旧客户端的失败续�
                     if (!changed.ok()) throw Error(await changed.text());
                     expect((await state())?.leaf).toBe(leaf);
                 }
+                // The conversation and the sidebar are independent reads. Keep only the latter offline.
+                await page.route("**/api/ai/conversations", (route) =>
+                    route.request().method() === "GET" ? route.abort("internetdisconnected") : route.continue());
                 await page.context().setOffline(false);
                 await action(page, "stop").waitFor();
                 expect(await input(page).inputValue()).toBe(
@@ -300,6 +304,13 @@ test("跨端 A→B→A：重连恢复进行中回答，旧客户端的失败续�
             });
             await action(page, "recover-question").click();
             await expect.poll(() => input(page).inputValue()).toBe("draft before offline\nqueued-question");
+            await page.locator('[data-ask-notice="recovered"]').waitFor();
+            await action(page, "retry-history").waitFor();
+            await shot(page, "recovered-with-history-offline");
+            await page.unroute("**/api/ai/conversations");
+            await action(page, "retry-history").click();
+            await action(page, "retry-history").waitFor({ state: "detached" });
+            expect(await page.locator('[data-ask-notice="read"],[data-ask-notice="send"]').count()).toBe(0);
             await shot(page, "recovered-draft");
             expect(fake.chatBodies.filter((b) => b.stream)).toHaveLength(1);
             await send(page, "explicit continuation");
@@ -332,7 +343,7 @@ test("新账户在窄窗核对代理目录：逐项采纳、保存重开，未�
     const server = await startHttpServer((request) => {
         const path = new URL(request.url).pathname;
         calls.push({ path, method: request.method, keySent: request.headers.has("Authorization") });
-        return path === "/tenant/v1/models"
+        return path === identitySample.path + "/models"
             ? Response.json({ object: "list", data: [chat, draw, unknown].map((id) => id === chat && calls.length > 1 ? { id, streaming: true } : { id }) })
             : new Response(null, { status: 404 });
     }, { hostname: "127.0.0.1", port: 0 });
@@ -341,7 +352,7 @@ test("新账户在窄窗核对代理目录：逐项采纳、保存重开，未�
         const owner = await seedSessionUser(harness.app, { username: "provider_review", plainAppearance: true });
         const { page } = await harness.newPage({ storageState: await harness.sessionOf(owner),
             viewport: { width: 320, height: 844 }, hasTouch: true, reducedMotion: "reduce" });
-        const base = "http://127.0.0.1:" + server.port + "/tenant/v1";
+        const base = "http://127.0.0.1:" + server.port + identitySample.path;
         const providerAction = (name: string) => page.locator('[data-ai-action="' + name + '"]');
         const choice = (id: string, field: string) => page.locator(
             'section[aria-label="' + id + '"] [data-model-choice="' + field + '"]',
@@ -353,7 +364,7 @@ test("新账户在窄窗核对代理目录：逐项采纳、保存重开，未�
         await page.goto(harness.origin + "/settings/ai");
         const defaults = (await preferences()).aiGenerationDefaults?.tools;
         await providerAction("add-provider").click();
-        await page.locator("#ai-provider-name").fill("Test gateway");
+        await page.locator("#ai-provider-name").fill(identitySample.provider);
         const address = page.locator("#ai-provider-base-url");
         const key = page.locator("#ai-api-key");
         await address.fill(base + "/old");
@@ -379,7 +390,7 @@ test("新账户在窄窗核对代理目录：逐项采纳、保存重开，未�
         expect(calls).toEqual([]);
         await page.locator('.ai-provider-form button[type="submit"]').click();
         await choice(chat, "suggestions").waitFor();
-        const directory = { path: "/tenant/v1/models", method: "GET", keySent: true };
+        const directory = { path: identitySample.path + "/models", method: "GET", keySent: true };
         expect(calls).toEqual([directory]);
         expect(await choice(chat, "suggestions").getAttribute("aria-checked")).toBe("false");
         expect(await choice(draw, "imageGeneration").getAttribute("aria-checked")).toBe("false");
@@ -918,10 +929,10 @@ test.each(["first", "Peer"])("跨服务商并行回答，拒绝综合不外发�
     using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", {
         keepExisting: true,
     });
-    await using first = await startFakeAiProvider(fixture);
+    await using first = await startFakeAiProvider({ ...fixture, firstWords: readSample.long + "\n\n" + readSample.resources + "\n\n" });
     await using second = await startFakeAiProvider({
         modelId: "second-chat",
-        firstWords: "peer ",
+        firstWords: readSample.short + "\n\n",
         lastWords: "signal-552",
     });
     await using harness = await openE2eHarness();
@@ -930,7 +941,7 @@ test.each(["first", "Peer"])("跨服务商并行回答，拒绝综合不外发�
         first.origin,
         "ai_compare_choice",
     );
-    const question = "compare-question-812";
+    const question = readSample.question;
     const history = "private-history-894";
     await harness.app.store.nativeTransaction((db) => {
         const prior = createRandomId();
@@ -974,6 +985,11 @@ test.each(["first", "Peer"])("跨服务商并行回答，拒绝综合不外发�
             .run();
     });
     const { page } = await harness.newPage(options);
+    const resources: string[] = [];
+    await page.context().route((url) => url.hostname === "field-notes.invalid" || url.pathname.includes("controlled-image"), async (route) => {
+        resources.push(route.request().url());
+        await route.fulfill({ status: 204 });
+    });
     const mode = (name: string) =>
         page.locator('[data-comparison-mode="' + name + '"]');
     const target = (pk: string) =>
@@ -1033,7 +1049,13 @@ test.each(["first", "Peer"])("跨服务商并行回答，拒绝综合不外发�
             parent = await choice.getAttribute("data-comparison-answer");
             expect(parent).toBeTruthy();
             expect(await answers.count()).toBe(3);
-            if (!peer) await shot(page, "compare-receivers");
+            if (!peer && process.env.E2E_EVIDENCE_DIR) {
+                await shot(page, "compare-receivers");
+                await page.setViewportSize({ width: 390, height: 844 });
+                await shot(page, "compare-receivers-390");
+                await page.setViewportSize(viewport);
+            }
+            expect(resources).toEqual([]);
         },
     );
     await runE2eStep(

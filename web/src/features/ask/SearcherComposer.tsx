@@ -10,7 +10,9 @@ import {
     useCallback,
     useContext,
     useEffect,
+    useId,
     useLayoutEffect,
+    useEffectEvent,
     useMemo,
     useRef,
     useState,
@@ -298,6 +300,9 @@ export const SearcherComposer = memo(function SearcherComposer({
 
     const aui = useAui();
     const fileInput = useRef<HTMLInputElement>(null);
+    const attachmentErrorId = useId();
+    const composing = useRef(false);
+    const [narrow, setNarrow] = useState(false);
     const { addAttachment, disabled: attachmentsDisabled } = useComposerAddAttachment();
     const { attachmentError, clearAttachmentError, pendingAttachments } =
         useAttachmentError();
@@ -314,21 +319,53 @@ export const SearcherComposer = memo(function SearcherComposer({
         [],
     );
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+    const editingImage = !!session?.studio.editing;
+    const textSelection = useRef<{ start: number; end: number; direction: HTMLTextAreaElement["selectionDirection"]; key: number | undefined } | null>(null);
+    const returnToText = useCallback(() => {
+        const field = textareaRef.current;
+        if (!field || field.closest("[inert]")) return;
+        field.focus({ preventScroll: true });
+        const saved = textSelection.current;
+        if (saved && saved.key === draftKey) field.setSelectionRange(saved.start, saved.end, saved.direction);
+    }, [draftKey]);
     const [editor, setEditor] = useState<TextEditorAdapter>();
     const bindInput = useCallback((field: HTMLTextAreaElement | null) => {
         textareaRef.current = field;
-        if (field) setEditor(textFieldAdapter(field));
+        if (!field) return;
+        setEditor(textFieldAdapter(field));
+        const start = () => { composing.current = true; };
+        const end = () => { composing.current = false; };
+        field.addEventListener("compositionstart", start);
+        field.addEventListener("compositionend", end);
+        field.addEventListener("blur", end);
+        return () => {
+            field.removeEventListener("compositionstart", start);
+            field.removeEventListener("compositionend", end);
+            field.removeEventListener("blur", end);
+            composing.current = false;
+            textareaRef.current = null;
+        };
     }, []);
     const [toolsOpen, setToolsOpen] = useState(false);
     const [panel, setPanel] = useState<SessionTool | null>(null);
     const toolsTrigger = useRef<HTMLButtonElement>(null);
     const [mentionAt, setMentionAt] = useState<number>();
-    // @assistant-ui/react 0.15.45 gates mount autoFocus via
-    // canTakeFocusOnRunStart, which skips focusing if WindowFrame landed on
-    // its titlebar while the lazy Ask chunk was still suspended.
+    useLayoutEffect(() => {
+        const field = textareaRef.current;
+        if (!editingImage || !field) return;
+        textSelection.current = { start: field.selectionStart, end: field.selectionEnd,
+            direction: field.selectionDirection, key: draftKey };
+        setToolsOpen(false);
+        setMentionAt(undefined);
+        setPanel(null);
+        dragDepthRef.current = 0;
+        setIsDraggingFiles(false);
+    }, [editingImage, draftKey]);
+    // Focus once on mount. Toggling primitive autoFocus on exit from the
+    // studio would steal focus back from the originating answer action.
     useEffect(() => {
         const el = textareaRef.current;
-        if (!el || el.disabled) return;
+        if (!el || el.disabled || el.closest("[inert]")) return;
         const active = document.activeElement;
         const ownTitlebar = el
             .closest(".window-frame")
@@ -354,6 +391,7 @@ export const SearcherComposer = memo(function SearcherComposer({
     useLayoutEffect(() => {
         if (draftKey === lastDraftKeyRef.current) return;
         lastDraftKeyRef.current = draftKey;
+        composing.current = false;
         setReadingBatches(0);
         dragDepthRef.current = 0;
         setIsDraggingFiles(false);
@@ -449,7 +487,7 @@ export const SearcherComposer = memo(function SearcherComposer({
     };
 
     async function attachFiles(files: File[]) {
-        if (attachmentsDisabled || !files.length) return;
+        if (editingImage || attachmentsDisabled || !files.length) return;
         // A batch can outlive this editor, or overlap a second picker/drop.
         // Hold send between files as well as during each asynchronous read.
         const isCurrent = () => containerRef.current && lastDraftKeyRef.current === draftKey;
@@ -502,11 +540,12 @@ export const SearcherComposer = memo(function SearcherComposer({
                 const ctx = measureCanvasRef.current?.getContext?.("2d");
                 if (!ctx) return null;
                 const style = globalThis.getComputedStyle?.(el);
+                if (!style?.fontSize) return null;
                 const font =
-                    style?.font && style.font.trim().length > 0
+                    style.font && style.font.trim().length > 0
                         ? style.font
                         : `${style?.fontWeight || "400"} ${
-                              style?.fontSize || "15px"
+                              style.fontSize
                           } ${style?.fontFamily || "sans-serif"}`;
                 ctx.font = font;
                 const measuredWidth = ctx.measureText(text).width;
@@ -567,19 +606,21 @@ export const SearcherComposer = memo(function SearcherComposer({
         measureMultiline();
     }, [measureMultiline]);
 
+    const measureOnResize = useEffectEvent(measureMultiline);
     useEffect(() => {
-        const el = textareaRef.current;
-        if (
-            layoutMode !== "adaptive" ||
-            !el ||
-            typeof ResizeObserver === "undefined"
-        ) {
-            return;
-        }
-        const observer = new ResizeObserver(() => measureMultiline());
-        observer.observe(el);
+        const container = containerRef.current;
+        const field = textareaRef.current;
+        if (!container || typeof ResizeObserver === "undefined") return;
+        const observer = new ResizeObserver((entries) => {
+            for (const entry of entries) {
+                if (entry.target === container) setNarrow(entry.contentRect.width <= 520);
+                else measureOnResize();
+            }
+        });
+        observer.observe(container);
+        if (field && layoutMode === "adaptive") observer.observe(field);
         return () => observer.disconnect();
-    }, [layoutMode, measureMultiline]);
+    }, [layoutMode]);
 
     useEffect(() => {
         if (
@@ -670,8 +711,11 @@ export const SearcherComposer = memo(function SearcherComposer({
             ref={setComposerContainerRef}
             className="ask-composer-container mx-auto w-full"
         >
-            {session && <AskComposerTools session={session} onReturn={() => textareaRef.current?.focus()} />}
+            {session && <AskComposerTools session={session} onReturn={returnToText} />}
             <ComposerPrimitive.Root
+                hidden={editingImage}
+                inert={editingImage}
+                onPasteCapture={editingImage ? (event) => { event.preventDefault(); event.stopPropagation(); } : undefined}
                 className="ask-composer-surface relative flex flex-col gap-1"
                 data-composer-compact={isCompact ? "true" : undefined}
                 data-dragging={isDraggingFiles ? "true" : undefined}
@@ -685,12 +729,12 @@ export const SearcherComposer = memo(function SearcherComposer({
                         setIsFocused(false);
                     }
                 }}
-                onDragEnter={handleDragEnter}
-                onDragOver={handleDragOver}
+                onDragEnter={editingImage ? undefined : handleDragEnter}
+                onDragOver={editingImage ? undefined : handleDragOver}
                 onDragLeave={handleDragLeave}
-                onDrop={handleDrop}
+                onDrop={editingImage ? undefined : handleDrop}
                 onSubmitCapture={(e) => {
-                    if (hasPendingAttachments || sendDisabled) {
+                    if (editingImage || hasPendingAttachments || sendDisabled) {
                         e.preventDefault();
                         e.stopPropagation();
                     }
@@ -793,7 +837,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                             className="icon-sm shrink-0"
                             aria-hidden="true"
                         />
-                        <span className="ask-composer__attachment-error-msg min-w-0 flex-1 [overflow-wrap:anywhere]">
+                        <span id={attachmentErrorId} className="ask-composer__attachment-error-msg max-h-24 min-w-0 flex-1 overflow-y-auto [overflow-wrap:anywhere]">
                             {attachmentError}
                         </span>
                         <Button
@@ -802,6 +846,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                             size="icon"
                             onClick={() => {
                                 clearAttachmentError();
+                                textareaRef.current?.focus();
                             }}
                             className="ask-composer__attachment-error-close shrink-0 text-inherit"
                             aria-label="关闭错误提示"
@@ -828,18 +873,22 @@ export const SearcherComposer = memo(function SearcherComposer({
                         if (!start || /\s/u.test(field.value[start - 1])) setMentionAt(start);
                     }}
                     placeholder={isCompact ? "继续提问…" : "输入问题…"}
-                    className="ask-composer__textarea m-0 block max-h-[200px] min-h-12 w-full resize-none overflow-y-auto border-0 bg-transparent px-1.5 pt-1 pb-2 font-[inherit] text-[0.9375rem] leading-[1.55] text-[var(--foreground)] caret-[var(--accent)] outline-none placeholder:text-[var(--muted)]"
+                    className="ask-composer__textarea m-0 block max-h-[200px] min-h-12 w-full resize-none overflow-y-auto border-0 bg-transparent px-1.5 pt-1 pb-2 font-[inherit] text-[length:var(--font-body-size)] leading-[1.55] text-[var(--foreground)] caret-[var(--accent)] outline-none placeholder:text-[var(--muted)]"
                     rows={1}
-                    autoFocus
+                    autoFocus={false}
+                    readOnly={editingImage}
                     aria-label="向 AI 提问"
+                    data-ask-field="question"
+                    aria-describedby={attachmentError ? attachmentErrorId : undefined}
                     onKeyDownCapture={(e) => {
-                        if (
-                            (hasPendingAttachments || sendDisabled) &&
-                            e.key === "Enter" &&
-                            !e.shiftKey &&
-                            !e.nativeEvent.isComposing &&
-                            e.keyCode !== 229
-                        ) {
+                        if (editingImage) { e.preventDefault(); e.stopPropagation(); return; }
+                        if (e.key !== "Enter") return;
+                        // Leave candidate selection to the IME, not the composer's Enter handler.
+                        if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) {
+                            e.stopPropagation();
+                            return;
+                        }
+                        if ((hasPendingAttachments || sendDisabled) && !e.shiftKey) {
                             e.preventDefault();
                             e.stopPropagation();
                         }
@@ -860,6 +909,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                                         data-ask-action="web-search-toggle"
                                         data-tools-active={toolsConfig.webSearch ? "true" : undefined}
                                         aria-pressed={Boolean(toolsConfig.webSearch)}
+                                        focusableWhenDisabled
                                         disabled={session?.choice.saving || !!session?.toolsBlocked}
                                         aria-disabled={!canToggleWebSearch || undefined}
                                         aria-label={
@@ -895,7 +945,8 @@ export const SearcherComposer = memo(function SearcherComposer({
                         {/* The menu closes before a native file chooser returns. Only a draft switch invalidates it. */}
                         <input
                             type="file" multiple hidden key={draftKey} ref={fileInput}
-                            disabled={attachmentsDisabled}
+                            disabled={editingImage || attachmentsDisabled}
+                            aria-describedby={attachmentError ? attachmentErrorId : undefined}
                             onChange={(event) => {
                                 const files = Array.from(event.currentTarget.files ?? []);
                                 event.currentTarget.value = "";
@@ -922,7 +973,8 @@ export const SearcherComposer = memo(function SearcherComposer({
                             }}
                             attachment={
                                 <PopoverClose render={<Button type="button" variant="ghost" className="justify-start"
-                                    data-ask-action="attach" disabled={attachmentsDisabled} onClick={() => {
+                                    data-ask-action="attach" disabled={attachmentsDisabled}
+                                    aria-describedby={attachmentError ? attachmentErrorId : undefined} onClick={() => {
                                         preloadDocumentParser();
                                         fileInput.current?.click();
                                     }} />}>
@@ -996,7 +1048,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                                 anchor={composerAnchorEl ?? undefined}
                                 className="ask-composer__settings-panel flex flex-col gap-3 overflow-y-auto overscroll-contain"
                                 data-compact-composer={
-                                    isCompact ? "true" : undefined
+                                    isCompact || narrow ? "true" : undefined
                                 }
                                 aria-label="对话工具"
                             >
@@ -1212,6 +1264,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                                     />
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent
+                                    className="ask-reasoning-menu"
                                     side="top"
                                     align="end"
                                     sideOffset={8}
@@ -1295,6 +1348,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                                             <Button
                                                 variant="default"
                                                 size="icon"
+                                                focusableWhenDisabled
                                                 data-ask-action="stop"
                                                 className="ask-composer__send-btn ask-composer__stop-btn"
                                                 aria-label="停止生成"
@@ -1320,7 +1374,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                     setPanel(null);
                     toolsTrigger.current?.focus();
                 }} />}
-            {editor && session && <ComposerCommands editor={editor}
+            {editor && session && !editingImage && <ComposerCommands editor={editor}
                 onImage={!session.view.side && can("images", "send") ? (prompt) => session.openImage("generate", prompt) : undefined} />}
             {previewableImages.length > 0 && (
                 <ImagePreviewDialog

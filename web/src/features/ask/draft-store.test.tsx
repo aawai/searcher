@@ -282,6 +282,44 @@ test("only whitelisted identifiers survive a restart, never attachment payloads,
     });
 });
 
+test.each([false, true])("only an accepted image moves the live editor with its files and private background (temporary %s)", async temporary => {
+    await withMounted(async ({ render, actFlush }) => {
+        let draft!: ReturnType<typeof useConversationDraft>;
+        const restore = vi.fn();
+        function Editor({ id, leaf }: { id: string | null; leaf: string | null }) {
+            draft = useConversationDraft({ accountId: "writer", conversationId: id, branchId: leaf, temporary,
+                onRestore: restore, validateReference: () => true });
+            return null;
+        }
+        await render(<Editor id={null} leaf={null} />);
+        const key = draft.composerKey;
+        const refs = [{ messageId: "passage" }];
+        await actFlush(() => draft.change("unsent", refs, 1, { hadBackground: true }));
+        restore.mockClear();
+        draft.followImage("bound", "first");
+        await render(<Editor id="bound" leaf={null} />);
+        await actFlush(() => draft.change("newer"));
+        await render(<Editor id="bound" leaf="first" />);
+        draft.followImage("bound", "second");
+        await render(<Editor id="bound" leaf="second" />);
+        expect(draft.current).toMatchObject({ text: "newer", refs, attachments: true,
+            limits: { hadBackground: true }, scope: { conversationId: "bound", branchId: "second" } });
+        expect(draft.missing).toBe(false);
+        expect(restore).not.toHaveBeenCalled();
+        expect(draft.composerKey).toBe(key);
+        draft.followImage("bound", "third");
+        await render(<Editor id="bound" leaf="side:other" />);
+        expect(draft.current).toBeUndefined();
+        expect(draft.composerKey).not.toBe(key);
+        await actFlush(() => draft.change("side draft"));
+        await render(<Editor id="bound" leaf="third" />);
+        expect(draft.current).toBeUndefined();
+        await render(<Editor id="bound" leaf="second" />);
+        expect(draft.current?.text).toBe("newer");
+        expect(draft.missing).toBe(true);
+    });
+});
+
 test("branch restore validates stale references, old acknowledgement cannot remove edits, temporary conversion clears siblings", async () => {
     await withMounted(async ({ render, actFlush }) => {
         let d!: ReturnType<typeof useConversationDraft>;

@@ -459,19 +459,11 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
                 (globalThis as AskFixtureGlobals).__askStreamControls?.[1]
                     ?.fail("Provider\u0000 failure\nTry again")
             );
-            const globalError = page.locator(".status-banner[role='alert']");
-            await globalError.waitFor({ state: "visible" });
-            assertEquals(
-                (await globalError.textContent())?.includes("Provider"),
-                true,
-            );
-
-            const failedMessage = page.locator(
-                ".ask-interrupted-banner[role='alert']",
-            );
+            const failedMessage = page.locator('[data-ask-status="failed"][role="alert"]');
             await failedMessage.getByText("Provider failure Try again", {
                 exact: true,
             }).waitFor({ state: "visible" });
+            assertEquals(await page.locator('[data-ask-notice="send"]').count(), 0);
             const retryButton = failedMessage.locator(
                 '[data-ask-action="retry"]',
             );
@@ -550,9 +542,9 @@ test("Ask: mobile guidance, local failure and interrupted retry (#204)", async (
             // e2e-copy-ok: dynamic fixture entity text
             await page.getByText("中断前的内容", { exact: true }).waitFor();
             await page.locator('[data-ask-action="stop"]').click();
-            await page.locator('[data-ask-status="interrupted"]')
-                .waitFor({ state: "visible" });
-            await retryButton.click();
+            const interrupted = page.locator('[data-ask-status="interrupted"][role="alert"]');
+            await interrupted.waitFor({ state: "visible" });
+            await interrupted.locator('[data-ask-action="retry"]').click();
             await assertCompletedNoAlert(page, "中断后重试成功");
             assertEquals(requests.length, 4);
             assertEquals(stopped, ["POST /api/ai/tasks/turn-3/cancel"]);

@@ -39,6 +39,9 @@ test("an unsent image is local even in a saved conversation", () => {
     for (const leave of ["switch", "close", "logout"] as const) {
         assertEquals(needsConfirmation(loss, leave), true);
         assertEquals(lossDescriptions(loss, leave), ["未提交的图片草稿和参考图选择将被丢弃。"]);
+        assertEquals(lossDescriptions({ ...loss, temporary: true }, leave), [
+            "临时对话离开后将清空且无法恢复。", "未提交的图片草稿和参考图选择将被丢弃。",
+        ]);
     }
     assertEquals(warnsOnUnload(loss), true);
 });

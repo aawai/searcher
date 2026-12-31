@@ -1,4 +1,5 @@
 import { useAiAccess } from "./ai-access.tsx";
+import type { AskFeedback } from "./useAskFeedback.ts";
 import {
     useCallback,
     useEffect,
@@ -30,6 +31,8 @@ import {
 import { isTaskActive, type TaskSnapshot } from "@shared/ai/tasks.ts";
 import type { ImageRequest } from "@shared/ai/image-studio.ts";
 import type { ImageDraft } from "./image-ui.ts";
+import { useImageWorkspace } from "./useImageWorkspace.ts";
+import { uncertainOutcome } from "./GenerationStatus.tsx";
 import { sanitizeFailureReason } from "./assistant-message-adapter.ts";
 import { api, json } from "../../lib/api.ts";
 import { createRandomId } from "../../lib/random-id.ts";
@@ -91,7 +94,7 @@ interface Options {
     attachments: React.MutableRefObject<number>;
     replaceDraft: (text: string) => void;
     closeDrawer: () => void;
-    onError: (text: string | null) => void;
+    feedback: AskFeedback;
     sendImmediate: UseAskStreamResult["sendChatRequest"];
     historyEnabled: boolean;
     setHistoryEnabled: (v: boolean) => void;
@@ -99,6 +102,7 @@ interface Options {
     requestDraftSwitch: (proceed: () => void) => void;
     onDraftSwitch: () => void;
     retryOpen: (id: string) => Promise<void>;
+    onImageReturn?: () => void;
     tools: ToolsConfig;
     userToolDefaults?: ToolsConfig;
     choice: ReturnType<typeof useConversationInteraction>;
@@ -175,9 +179,10 @@ export function useAskSession(options: Options) {
         attachments,
         routeId,
         leaseOwner,
-        onError,
+        feedback,
         ready,
     } = options;
+    const { action: onError, history: historyError, report } = feedback.channel;
     const { location, navigate } = host;
     const conversation = data?.conversation ?? null;
     const id = conversation?.id ?? null;
@@ -189,6 +194,10 @@ export function useAskSession(options: Options) {
     const [home, setHome] = useState<string | null>(null);
     const [moving, setMoving] = useState<AiConversationDto>();
     const imageDraft = useRef(false);
+    const [imageVisit, setImageVisit] = useState(0);
+    const submissions = useRef(new Map<string, ImageRequest>());
+    const [adoptingImage, setAdoptingImage] = useState<string>();
+    const [returningImage, setReturningImage] = useState<{ aiTicket: string }>();
     const [imageSurface, setImageSurface] = useState<"inline" | "generate" | "edit">();
     const [image, setImage] = useState<{
         id: string; kind: "generate" | "gallery"; prompt?: string; draft?: ImageDraft;
@@ -201,6 +210,16 @@ export function useAskSession(options: Options) {
         setImage({ id: createRandomId(), kind, prompt });
     }
     const firstImage = useRef<{ owner: string; taskId: string; payload: ImageRequest } | null>(null);
+    function resetImages() {
+        firstImage.current = null;
+        submissions.current.clear();
+        setImageVisit((visit) => visit + 1);
+        setImageSurface(undefined);
+        setAdoptingImage(undefined);
+        setReturningImage(undefined);
+        imageDraft.current = false;
+        setImage(undefined);
+    }
     const autoSend = useRef<{
         owner: string;
         spaceId: string;
@@ -224,6 +243,7 @@ export function useAskSession(options: Options) {
         data,
         setData,
         onError,
+        onRead: feedback.channel.read,
         routeId,
         routeMessage,
         isStreaming: streaming,
@@ -239,8 +259,8 @@ export function useAskSession(options: Options) {
     const branchId = view.side ? `side:${view.side.id}` : view.leaf;
     const { loadHistory } = options;
     const refreshHistory = useCallback(() => {
-        void loadHistory().catch((error) => onError(errorMessage(error)));
-    }, [loadHistory, onError]);
+        void loadHistory().catch((error) => historyError(errorMessage(error)));
+    }, [loadHistory, historyError]);
     const spaces = useSpaces(accountId, (event) => {
         if (event.kind === "task") {
             tasks.invalidateTask(event.id);
@@ -279,11 +299,12 @@ export function useAskSession(options: Options) {
         onNewDraft() {
             detach();
             options.onDraftSwitch();
-            setImage(undefined);
-            onError(null);
+            resetImages();
+            if (!routeId) feedback.channel.newDraft();
         },
     });
     const { draft } = editor;
+    const studio = useImageWorkspace(draft.imageDraftIdentity + ":" + imageVisit);
     const interactionError = options.choice.error;
     useEffect(() => {
         if (interactionError) void view.refresh();
@@ -296,6 +317,8 @@ export function useAskSession(options: Options) {
             refreshHistory();
             if (!streaming && id && task.conversationId === id)
                 void view.refresh();
+            else if (!id && adoptingImage && task.conversationId === adoptingImage)
+                void view.refresh({ conversationId: adoptingImage });
         },
         onLease(current, lease) {
             if (current === id && !historyEnabled && !leaseOwner.owns(current))
@@ -305,8 +328,14 @@ export function useAskSession(options: Options) {
     useEffect(() => {
         if (options.localTaskId) tasks.invalidateTask(options.localTaskId);
     }, [options.localTaskId, tasks.invalidateTask]);
-    const liveTask = tasks.running ?? tasks.active;
-    const remoteAnswer = !streaming && liveTask ? chatProgress(liveTask)?.meta?.assistantMessageId : undefined;
+    function currentTask(kind: "chat" | "research") {
+        if (!id) return;
+        if (tasks.running?.kind === kind) return tasks.running;
+        return tasks.tasks.find((task) => task.kind === kind && task.conversationId === id && isTaskActive(task.status));
+    }
+    const chatTask = currentTask("chat");
+    const researchTask = currentTask("research");
+    const remoteAnswer = !streaming && chatTask ? chatProgress(chatTask)?.meta?.assistantMessageId : undefined;
     useEffect(() => {
         if (remoteAnswer && !data?.messages.some((m) => m.id === remoteAnswer && !m.unloaded))
             void view.refresh();
@@ -677,7 +706,7 @@ export function useAskSession(options: Options) {
         view,
         tasks,
         signalEpoch: epoch,
-        onError,
+        onError: feedback.channel.send,
         sendImmediate: options.sendImmediate,
         capture: draft.capture,
         expectsAttachments: () => !!draft.current?.attachments,
@@ -709,29 +738,59 @@ export function useAskSession(options: Options) {
             );
     };
     function imageSubmitted(task: TaskSnapshot, payload: ImageRequest) {
+        report("image", null);
+        if (task.conversationId && task.progress === null && !task.attempts.length && !uncertainOutcome(task))
+            submissions.current.set(task.taskId, payload);
         tasks.track(task);
         refreshHistory();
         const target = task.conversationId;
         if (!target) {
             if (!payload.conversationId && isDiscardedImageTask(task))
                 setImage({ id: createRandomId(), kind: "generate", draft: payload });
-            onError(task.reason ? sanitizeFailureReason(task.reason) : "图片任务未启动。");
+            report("image", task.reason ? sanitizeFailureReason(task.reason) : "图片任务未启动。");
             return;
         }
         if (!payload.conversationId && accountId && target === task.taskId)
             firstImage.current = { owner: accountId, taskId: task.taskId, payload };
+        // A newly bound URL is not a user navigation. Adopt the authorized
+        // conversation in place, without resetting the chat runtime or files.
+        if (!id) setAdoptingImage(target);
+        draft.followImage(target, task.taskId);
         view.follow(target, task.taskId, true);
-        if (target !== id) open(target);
-        else void view.refresh({ conversationId: target });
+        void view.refresh({ conversationId: target });
+    }
+    useLayoutEffect(() => {
+        if (id !== adoptingImage || !id) return;
+        setAdoptingImage(undefined);
+        if (!historyEnabled && !leaseOwner.owns(id)) void leaseOwner.acquire(id);
+    }, [id, adoptingImage, historyEnabled, leaseOwner]);
+    useEffect(() => {
+        // During reauthorization the list is empty, including recently failed
+        // tasks. Only positive terminal or revocation evidence retires a draft.
+        for (const [taskId, payload] of submissions.current) {
+            const task = tasks.tasks.find((item) => item.taskId === taskId);
+            if (tasks.revokedImageIds.has(taskId) || payload.spaceId !== spaceId ||
+                payload.historyEnabled !== historyEnabled || (task && (task.progress !== null ||
+                task.attempts.length || (!isTaskActive(task.status) && task.status !== "failed"))))
+                submissions.current.delete(taskId);
+        }
+    }, [tasks.tasks, tasks.revokedImageIds, spaceId, historyEnabled]);
+    function canRecoverImage(taskId: string) {
+        const payload = submissions.current.get(taskId);
+        if (!id || !payload || view.side || !can("images", "send") || (spaceId && !can("spaces", "send")) ||
+            payload.spaceId !== spaceId || payload.historyEnabled !== historyEnabled || tasks.revokedImageIds.has(taskId)) return false;
+        const task = tasks.tasks.find((item) => item.taskId === taskId);
+        return !!task && task.conversationId === id && task.status === "failed" && task.progress === null &&
+            !task.attempts.length && !uncertainOutcome(task) && (!task.expiresAt || task.expiresAt > Date.now());
+    }
+    function recoverImage(taskId: string) {
+        if (!canRecoverImage(taskId)) return;
+        setImage({ id: createRandomId(), kind: "generate", draft: submissions.current.get(taskId) });
     }
     useLayoutEffect(() => {
         const first = firstImage.current;
-        if (first && (first.owner !== accountId || first.taskId !== routeId))
-            firstImage.current = null;
-    }, [accountId, routeId]);
-    useEffect(() => {
-        const first = firstImage.current;
-        if (!first || first.taskId !== routeId || first.owner !== accountId || !aiHandoff) return;
+        if (!first || first.owner !== accountId || !aiHandoff ||
+            (routeId ? first.taskId !== routeId : first.taskId !== (id ?? adoptingImage))) return;
         const task = tasks.tasks.find((item) => item.taskId === first.taskId);
         if (!task || isTaskActive(task.status)) return;
         firstImage.current = null;
@@ -747,12 +806,24 @@ export function useAskSession(options: Options) {
                 reason: task.reason ? sanitizeFailureReason(task.reason) : "图片任务未启动，已恢复草稿。",
             },
         });
-        if (state) void navigate(routes.ask, { replace: true, state });
-    }, [accountId, routeId, tasks.tasks, aiHandoff, navigate]);
+        if (!state) return;
+        draft.followImage(null, payload.spaceId ? "space:" + payload.spaceId : null);
+        leaseOwner.forget();
+        view.reset();
+        setAdoptingImage(undefined);
+        setReturningImage(state);
+        setNewSpace(payload.spaceId);
+        options.setHistoryEnabled(payload.historyEnabled);
+        options.onImageReturn?.();
+        setData(null);
+    }, [accountId, routeId, id, adoptingImage, tasks.tasks, aiHandoff]);
+    useLayoutEffect(() => {
+        if (returningImage && !id) void navigate(routes.ask, { replace: true, state: returningImage });
+    }, [returningImage, id]);
     function recoverQuestion(text: string) {
         const current = inputRef.current;
         editor.replace(current.trim() && current !== text ? current + "\n" + text : text, editor.getSelection());
-        view.setNotice("已找回提问文字，请重新核对附件与引用。");
+        report("recovered", "已找回提问文字，请重新核对附件与引用。");
     }
     const openDocument = (documentId: string) =>
         navigate(routes.home, { state: { openDocumentId: documentId } });
@@ -765,7 +836,7 @@ export function useAskSession(options: Options) {
     function reset() {
         detach();
         setHome(null);
-        setImage(undefined);
+        resetImages();
         setMoving(undefined);
         setBring(undefined);
         setSideDraft(undefined);
@@ -857,7 +928,11 @@ export function useAskSession(options: Options) {
     useEffect(() => {
         if (routeId || id || !accountId || !ready) return;
         const value = aiHandoff?.takeDraft(location.state);
-        if (value) prepare(value);
+        if (value?.imageRecovery && returningImage) {
+            setReturningImage(undefined);
+            setImage({ id: createRandomId(), kind: "generate", draft: value.imageRecovery.draft });
+            report("image", value.imageRecovery.reason);
+        } else if (value) prepare(value);
     }, [routeId, id, accountId, ready, aiHandoff, location.state]);
     useLayoutEffect(() => {
         if (!pending || id || routeId) return;
@@ -876,7 +951,7 @@ export function useAskSession(options: Options) {
         }
         if (pending.imageRecovery) {
             setImage({ id: createRandomId(), kind: "generate", draft: pending.imageRecovery.draft });
-            onError(pending.imageRecovery.reason);
+            report("image", pending.imageRecovery.reason);
         } else if (pending.image) openImage("generate", pending.draft);
         if (pending.tool)
             choice.changeTools({ ...adaptedTools, [pending.tool]: true }, adaptedTools);
@@ -931,12 +1006,16 @@ export function useAskSession(options: Options) {
             // Storage belongs to the original account even if its view is gone.
             if (!result.historyEnabled) draft.forget(row.id);
             if (start !== epoch.current) return;
-            if (result.historyEnabled) leaseOwner.forget();
+            report("mode", null);
+            if (result.historyEnabled) {
+                leaseOwner.forget();
+                report("lease", null);
+            }
             else void leaseOwner.acquire(result.id, result.temporaryLease);
             setData((data) => mergeScope(data, result));
             refreshHistory();
         } catch (error) {
-            if (start === epoch.current) onError(errorMessage(error));
+            if (start === epoch.current) report("mode", errorMessage(error));
         }
     }
     const move = (row: AiConversationDto) => {
@@ -977,6 +1056,11 @@ export function useAskSession(options: Options) {
         image,
         imageSurface,
         imageDraft,
+        studio,
+        adoptingImage,
+        returningImage,
+        canRecoverImage,
+        recoverImage,
         setImageSurface,
         openImage,
         clearImage: useCallback(() => setImage(undefined), []),
@@ -995,7 +1079,8 @@ export function useAskSession(options: Options) {
             : undefined,
         branchId,
         activeConversationIds,
-        liveTask,
+        chatTask,
+        researchTask,
         localTaskId: options.localTaskId,
         researchId,
         setResearchId,
@@ -1025,6 +1110,7 @@ export function useAskSession(options: Options) {
                 notes: [],
                 spaceId: temporary ? undefined : (spaceId ?? undefined),
             }),
+        feedback,
         onError,
         models: options.models,
         setVision,

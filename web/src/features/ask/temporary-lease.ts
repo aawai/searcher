@@ -15,7 +15,10 @@ export class TemporaryLeaseOwner {
     private timer: ReturnType<typeof setTimeout> | null = null;
     private pending: string | null = null;
 
-    constructor(private readonly warn: (message: string) => void) {}
+    constructor(
+        private readonly warn: (message: string) => void,
+        private readonly onHealthy?: () => void,
+    ) {}
 
     private path(id: string) {
         return `/api/ai/conversations/${encodeURIComponent(id)}/temporary`;
@@ -86,6 +89,7 @@ export class TemporaryLeaseOwner {
             }
             this.pending = null;
             this.current = { conversationId: id, lease };
+            this.onHealthy?.();
             this.schedule();
         } catch (error) {
             if (epoch !== this.epoch) {
@@ -139,6 +143,7 @@ export class TemporaryLeaseOwner {
             );
             if (epoch !== this.epoch) return;
             this.current = { conversationId: current.conversationId, lease };
+            this.onHealthy?.();
             this.schedule();
         } catch (error) {
             if (epoch !== this.epoch) return;

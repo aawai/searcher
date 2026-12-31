@@ -508,3 +508,114 @@ it("恢复时按 ID 读到已到期终态也解除会话占用", async () => {
     expect(observer.getSnapshot()).toMatchObject({ recovering: [], hasActiveWork: false, tasks: [] });
     expect(settled).not.toHaveBeenCalled();
 });
+
+
+it.each(["image-generation", "image-editing"])("断流后 %s 的 404 只撤权，不降级到聊天控制", async (kind) => {
+    const second = { ...image, taskId: "other", status: "queued" };
+    observer.focusConversation("c");
+    request.mockResolvedValueOnce(reply([{ ...image, kind }, second]));
+    await tick();
+    streams[0]!.onerror({});
+    expect(observer.getSnapshot().recoveringImageIds.has("pic")).toBe(true);
+    expect(observer.getSnapshot().revokedImageIds.size).toBe(0);
+    expect(observer.getSnapshot().tasks).toEqual([second]);
+    expect(observer.getSnapshot().error).toBeNull();
+    request.mockResolvedValueOnce(Response.json({ status: false }, { status: 404 }));
+    await vi.advanceTimersByTimeAsync(1200);
+    observer.track({ ...image, kind, seq: 5, status: "succeeded" });
+    await observer.cancel("pic");
+    expect(request.mock.calls.map(([path]) => path)).toEqual(["/api/ai/tasks", "/api/ai/tasks/pic"]);
+    expect(observer.getSnapshot().revokedImageIds.has("pic")).toBe(true);
+    expect(observer.getSnapshot().recoveringImageIds.size).toBe(0);
+    expect(observer.getSnapshot().tasks).toEqual([second]);
+    expect(observer.getSnapshot().controls).toEqual([]);
+    expect(settled).not.toHaveBeenCalled();
+
+    request.mockResolvedValueOnce(reply([{ ...image, kind }, second]))
+        .mockResolvedValueOnce(Response.json({ status: false }, { status: 404 }));
+    observer.refresh();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(request.mock.calls.at(-1)?.[0]).toBe("/api/ai/tasks/pic");
+    expect(observer.getSnapshot().revokedImageIds.has("pic")).toBe(true);
+    expect(observer.getSnapshot().tasks).toEqual([second]);
+    expect(observer.getSnapshot().controls).toEqual([]);
+});
+
+it("缺帧后删除旧快照，新代即使序号较小也整体接管，旧代不能覆盖", async () => {
+    const prior = { ...image, seq: 8, progress: { saved: 2 } };
+    const current = { ...image, generation: 2, seq: 1, progress: { saved: 0 } };
+    request.mockResolvedValueOnce(reply([prior])).mockResolvedValueOnce(reply(current));
+    await tick();
+    streams[0]!.send({ taskId: "pic", generation: 1, seq: 10, changes: { status: "failed" } });
+    expect(observer.getSnapshot().tasks).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1000);
+    streams[1]!.send({ ...prior, seq: 11, status: "succeeded" });
+    expect(observer.getSnapshot().tasks).toEqual([current]);
+    streams[1]!.send({ ...current, generation: 3, seq: 1, progress: null });
+    expect(observer.getSnapshot().tasks[0]).toMatchObject({ generation: 3, progress: null });
+    expect(settled).not.toHaveBeenCalled();
+});
+
+it("按 ID 核实历史图片，合并并行读取，同序号仍返回权威快照，区分离线和撤权", async () => {
+    close();
+    observer = createChatObserver({ expectedUserId: "owner", onSettled: settled, onLease: lease });
+    close = observer.start();
+    const unknown = { ...image, status: "unknown" };
+    request.mockResolvedValueOnce(reply([])).mockResolvedValueOnce(reply(unknown)).mockResolvedValueOnce(reply(unknown))
+        .mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(Response.json({ status: false }, { status: 404 }));
+    await tick();
+    const verify = () => observer.verify("pic", "image");
+    await expect(Promise.all([verify(), verify()])).resolves.toEqual([unknown, unknown]);
+    await expect(verify()).resolves.toEqual(unknown);
+    await expect(verify()).rejects.toThrow("offline");
+    expect(observer.getSnapshot().tasks).toEqual([unknown]);
+    expect(observer.getSnapshot().revokedImageIds.size).toBe(0);
+    await expect(verify()).rejects.toMatchObject({ code: 404 });
+    expect(observer.getSnapshot().tasks).toEqual([]);
+    expect(observer.getSnapshot().revokedImageIds.has("pic")).toBe(true);
+    expect(request).toHaveBeenCalledTimes(5);
+    for (const [path, init] of request.mock.calls.slice(1)) {
+        expect(path).toBe("/api/ai/tasks/pic");
+        expect(init?.method ?? "GET").toBe("GET");
+        expect(new Headers(init?.headers).get("X-Expected-User-Id")).toBe("owner");
+    }
+});
+
+it("并发停止只提交一次，丢回执后仅在重新授权成功后再次开放", async () => {
+    const lost = Promise.withResolvers<Response>();
+    request.mockResolvedValueOnce(reply([image])).mockReturnValueOnce(lost.promise)
+        .mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(reply(image))
+        .mockResolvedValueOnce(reply({ ...image, seq: 2, status: "cancel_requested" }));
+    await tick();
+    const stop = observer.cancel("pic");
+    await observer.cancel("pic");
+    expect(observer.getSnapshot().cancellingIds.has("pic")).toBe(true);
+    lost.reject(new Error("offline"));
+    await expect(stop).rejects.toThrow("未能确认停止");
+    await tick();
+    await observer.cancel("pic");
+    expect(request.mock.calls.map(([path]) => path)).toEqual(["/api/ai/tasks", "/api/ai/tasks/pic/cancel", "/api/ai/tasks/pic"]);
+    await observer.verify("pic", "image");
+    expect(observer.getSnapshot().cancellingIds.has("pic")).toBe(false);
+    await observer.cancel("pic");
+    await observer.cancel("pic");
+    expect(request).toHaveBeenCalledTimes(5);
+    expect(observer.getSnapshot().tasks[0]?.status).toBe("cancel_requested");
+    expect(settled).not.toHaveBeenCalled();
+});
+
+it("撤权同时使在途核实与取消回执失效，不复活内容", async () => {
+    const read = Promise.withResolvers<Response>(), stop = Promise.withResolvers<Response>();
+    request.mockResolvedValueOnce(reply([image])).mockReturnValueOnce(read.promise).mockReturnValueOnce(stop.promise);
+    await tick();
+    const verification = observer.verify("pic", "image");
+    const cancelling = observer.cancel("pic");
+    streams[0]!.onerror({ data: "inaccessible" });
+    read.resolve(reply(image));
+    stop.resolve(reply({ ...image, seq: 2, status: "cancelled" }));
+    await expect(verification).rejects.toMatchObject({ code: 404 });
+    await cancelling;
+    expect(observer.getSnapshot().tasks).toEqual([]);
+    expect(observer.getSnapshot().revokedImageIds.has("pic")).toBe(true);
+    expect(settled).not.toHaveBeenCalled();
+});

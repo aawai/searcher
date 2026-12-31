@@ -5,14 +5,15 @@ import type { TaskSnapshot } from "@shared/ai/tasks.ts";
 import { StatusBanner } from "../../components/searcher/semantic.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { api } from "../../lib/api.ts";
-import { isDiscardedImageTask, type ChatTaskState } from "./useChatTasks.ts";
+import type { ChatTaskState } from "./useChatTasks.ts";
 import { sanitizeFailureReason } from "./assistant-message-adapter.ts";
 
 export const UncertainMessages = createContext<ReadonlySet<string> | undefined>(undefined);
 
 export function useGenerationNotice(message?: AiMessageDto | null) {
     const live = useContext(UncertainMessages);
-    if (!message || message.role !== "assistant") return;
+    if (!message || message.role !== "assistant" || message.parts?.some((part) =>
+        part.type === "image-result" || part.type === "image-failed" || part.type === "image-pending")) return;
     if (message.uncertainOutcome || live?.has(message.id))
         return { status: "unknown", label: "结果未知，可能已计费" } as const;
     if ((message.status === "interrupted" || message.status === "failed" || message.context?.verification === "partial") &&
@@ -21,24 +22,30 @@ export function useGenerationNotice(message?: AiMessageDto | null) {
 }
 
 export function RestrictedGenerations({ state }: { state: ChatTaskState }) {
-    const [pending, setPending] = useState<string>();
-    const [failed, setFailed] = useState(false);
+    const [failed, setFailed] = useState<ReadonlySet<string>>(() => new Set());
     if (!state.controls.length) return null;
+    const needsCheck = state.controls.some(({ taskId }) => failed.has(taskId) && state.cancellingIds.has(taskId));
     return <StatusBanner className="ask-generation-status" tone="warning" density="compact">
-        <span>{failed ? "未能确认停止，请刷新核实。" : "部分回答的内容已不可查看，仍可停止生成。"}</span>
-        {state.controls.map((task, index) => (
-            <Button key={task.taskId} variant="ghost-danger" size="sm" disabled={!!pending}
-                data-ask-action="cancel-task" onClick={async () => {
-                    setPending(task.taskId);
-                    setFailed(false);
-                    try { await state.cancel(task.taskId); }
-                    catch { setFailed(true); }
-                    finally { setPending(undefined); }
+        <span>{needsCheck ? "未能确认停止，请刷新核实。" : "部分回答的内容已不可查看，仍可停止生成。"}</span>
+        {state.controls.map(({ taskId, status }, index) => {
+            const pending = state.cancellingIds.has(taskId);
+            const refresh = pending && failed.has(taskId);
+            return <Button key={taskId} variant={refresh ? "ghost" : "ghost-danger"} size="sm" disabled={pending && !refresh}
+                data-ask-action={refresh ? "refresh-control" : "cancel-task"} onClick={async () => {
+                    if (refresh) return state.invalidateTask(taskId, "manual");
+                    setFailed((old) => {
+                        if (!old.has(taskId)) return old;
+                        const next = new Set(old);
+                        next.delete(taskId);
+                        return next;
+                    });
+                    try { await state.cancel(taskId); }
+                    catch { setFailed((old) => new Set(old).add(taskId)); }
                 }}>
-                {pending === task.taskId ? "正在停止…" : task.status === "queued" ? "取消等待" : "停止"}
+                {refresh ? "刷新核实" : pending ? "正在停止…" : status === "queued" ? "取消等待" : "停止"}
                 {state.controls.length > 1 && ` ${index + 1}`}
-            </Button>
-        ))}
+            </Button>;
+        })}
     </StatusBanner>;
 }
 
@@ -63,7 +70,7 @@ export function GenerationStatus({ state, owner, conversationId, onRecover }: St
     let failed: TaskSnapshot | undefined;
     let lastSuccess = -Infinity;
     for (const item of state.tasks) {
-        if (dismissed.has(item.taskId) || isDiscardedImageTask(item)) continue;
+        if (dismissed.has(item.taskId) || item.kind === "image-generation" || item.kind === "image-editing") continue;
         if (conversationId === null && item.status === "succeeded") {
             lastSuccess = Math.max(lastSuccess, item.updatedAt);
             continue;
@@ -73,12 +80,6 @@ export function GenerationStatus({ state, owner, conversationId, onRecover }: St
             if (!unresolved || item.updatedAt > unresolved.updatedAt) unresolved = item;
         } else if (item.status === "succeeded") lastSuccess = Math.max(lastSuccess, item.updatedAt);
         else if (item.status === "failed" || (item.kind === "chat" && item.status === "partial")) {
-            if (
-                conversationId !== null &&
-                (item.kind === "image-generation" || item.kind === "image-editing") &&
-                item.progress !== null
-            )
-                continue;
             if (!failed || item.updatedAt > failed.updatedAt) failed = item;
         }
     }
@@ -87,7 +88,7 @@ export function GenerationStatus({ state, owner, conversationId, onRecover }: St
         setRecovering(false);
         setError("");
         return () => pending.current?.abort();
-    }, [owner, conversationId, task?.taskId, task?.seq]);
+    }, [owner, conversationId, task?.taskId, task?.generation, task?.seq]);
     if (!owner) return null;
     const errorBanner = state.error ? (
         <StatusBanner tone="warning" density="compact" className="ask-generation-status">
@@ -104,7 +105,21 @@ export function GenerationStatus({ state, owner, conversationId, onRecover }: St
             <span>{uncertain ? "结果未知，可能已计费。请先核实，不要重复发送。" :
                 task.reason ? sanitizeFailureReason(task.reason) : "生成未完成。"}</span>
             {uncertain ? (
-                <Button variant="ghost" size="sm" data-ask-action="verify-task" onClick={() => state.invalidateTask(taskId, "manual")}>核实状态</Button>
+                <Button variant="ghost" size="sm" data-ask-action="verify-task" disabled={recovering}
+                    onClick={async () => {
+                        const request = new AbortController();
+                        pending.current = request;
+                        setRecovering(true);
+                        setError("");
+                        try {
+                            const latest = await state.verify(taskId);
+                            if (!request.signal.aborted && uncertainOutcome(latest)) setError("已核实，结果仍未知。");
+                        } catch {
+                            if (!request.signal.aborted) setError("暂时无法核实，请稍后再试。");
+                        } finally {
+                            if (!request.signal.aborted) setRecovering(false);
+                        }
+                    }}>{recovering ? "正在核实…" : "核实状态"}</Button>
             ) : task.kind === "chat" && (
                 <Button variant="ghost" size="sm" disabled={recovering} data-ask-action="recover-question"
                     onClick={async () => {

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../lib/api.ts";
+import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import type { AiConversationDto } from "./types.ts";
 
 type HistoryChange = (rows: AiConversationDto[]) => AiConversationDto[];
-type HistoryRead = { changes?: HistoryChange[] };
+type HistoryRead = { version: number; changes?: HistoryChange[] };
 
 export type ConversationEdit =
     | { closed: false }
@@ -61,14 +62,18 @@ export function conversationEdit(
 }
 
 /** The sidebar is shared by startup, stream completion, handoff and live events. */
-export function useConversationHistory(accountId: string | null) {
+export function useConversationHistory(accountId: string | null, onLoaded?: () => void) {
+    const loaded = useCommittedRef(onLoaded);
+    const version = useRef(0);
+    const reported = useRef(0);
     const [history, setHistory] = useState<AiConversationDto[]>([]);
     const [pending] = useState(() => new Set<HistoryRead>());
     const latestReportable = useRef<HistoryRead | null>(null);
     useEffect(() => () => pending.clear(), [accountId, pending]);
     const loadHistory = useCallback(async (mode: "report" | "silent" = "report") => {
         if (!accountId) return;
-        const request: HistoryRead = {};
+        const request: HistoryRead = { version: ++version.current };
+        const resolve = loaded.current;
         pending.add(request);
         if (mode === "report") latestReportable.current = request;
         let rows: AiConversationDto[];
@@ -76,7 +81,12 @@ export function useConversationHistory(accountId: string | null) {
             rows = await api<AiConversationDto[]>("/api/ai/conversations");
         } catch (error) {
             // Silent reads can supersede visible failures only by succeeding.
-            if (pending.delete(request) && (mode === "silent" || latestReportable.current === request)) throw error;
+            if (!pending.delete(request)) return;
+            if (mode === "silent") throw error;
+            if (latestReportable.current === request) {
+                reported.current = request.version;
+                throw error;
+            }
             return;
         } finally {
             if (latestReportable.current === request) latestReportable.current = null;
@@ -92,7 +102,8 @@ export function useConversationHistory(accountId: string | null) {
             for (const change of request.changes) rows = change(rows);
         }
         setHistory(rows);
-    }, [accountId, pending]);
+        if (request.version > reported.current) resolve?.();
+    }, [accountId, pending, loaded]);
     const updateHistory = useCallback((change: HistoryChange) => {
         // Replay local edits on older snapshots without losing other rows.
         for (const read of pending) (read.changes ??= []).push(change);

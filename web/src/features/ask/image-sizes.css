@@ -1,0 +1,111 @@
+.image-sizes {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-1-5);
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.image-sizes .image-sizes__trigger {
+    gap: var(--space-1);
+    padding-inline: var(--space-2);
+}
+
+.image-sizes > p {
+    flex-basis: 100%;
+    font-size: var(--font-metadata-size);
+    overflow-wrap: anywhere;
+}
+
+.image-sizes > [role="alert"],
+.image-sizes__panel > [role="alert"] {
+    color: var(--danger);
+    font-size: var(--font-body-size);
+}
+
+.image-sizes__auto {
+    width: 1em;
+    height: 1em;
+    border: 1px dashed currentColor;
+}
+
+.image-sizes__menu.menu-popup,
+.image-sizes__panel[data-slot="popover-content"] {
+    max-width: var(--available-width, 100%);
+    max-height: var(--available-height, 100%);
+    overflow: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: var(--space-2);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+}
+
+.image-sizes__menu.menu-popup {
+    min-width: 0;
+}
+
+.image-sizes__counts .menu-item {
+    gap: var(--space-4);
+}
+
+.image-sizes__panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+    font-size: var(--font-body-size);
+}
+
+.image-sizes__panel :is([data-slot="popover-title"], legend) {
+    font-weight: var(--font-label-weight);
+}
+
+.image-sizes__hint {
+    color: var(--muted);
+    font-size: var(--font-metadata-size);
+}
+
+.image-sizes__ratios,
+.image-sizes__fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 5em), 1fr));
+    gap: var(--space-2);
+}
+
+.image-sizes__ratios .button {
+    padding-inline: var(--space-1);
+    gap: var(--space-1);
+}
+
+.image-sizes__ratios .button[aria-pressed="true"] {
+    background: var(--surface-highlight);
+    color: var(--foreground);
+    border-color: currentColor;
+}
+
+.image-sizes__panel fieldset {
+    min-width: 0;
+    margin-block: var(--space-2);
+}
+
+.image-sizes__fields {
+    margin-top: var(--space-2);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.image-sizes__fields input {
+    width: 100%;
+    min-width: 0;
+    margin-top: var(--space-1);
+}
+
+@media (pointer: coarse) {
+    .image-sizes,
+    .image-sizes__ratios {
+        padding-block: var(--space-1);
+        row-gap: var(--space-2);
+    }
+    .image-sizes__menu .menu-item {
+        margin-block: var(--space-1);
+    }
+}

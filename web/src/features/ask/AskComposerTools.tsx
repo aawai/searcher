@@ -3,6 +3,7 @@ import { useAuiState } from "@assistant-ui/react";
 import { ScanText, Slash, X } from "lucide-react";
 import type { SourceVersion } from "@shared/ai/sources.ts";
 import { Button } from "../../components/ui/button.tsx";
+import { StatusBanner } from "../../components/searcher/semantic.tsx";
 import {
     Select,
     SelectContent,
@@ -16,6 +17,7 @@ import { toAttachmentInputs } from "./assistant-runtime.tsx";
 import { useSpaceResource } from "./space-resource.ts";
 import { ContextInspector } from "./ContextInspector.tsx";
 import { ImageStudio } from "./ImageStudio.tsx";
+import { ImageBatchStatus } from "./ImageBatchStatus.tsx";
 import { ResearchPanel } from "./ResearchPanel.tsx";
 import { ComparisonPanel } from "./ComparisonPanel.tsx";
 import WorkbenchDialog from "./WorkbenchActions.tsx";
@@ -27,9 +29,20 @@ interface Props {
 export function SessionImages({ session: s, entry, onReturn }: Props & { entry?: "generate" | "edit"; onReturn?: () => void }) {
     const { image, clearImage } = s;
     useEffect(() => { if (image) clearImage(); }, [image, clearImage]);
-    return (
+    return <>
+        <ImageBatchStatus session={s} />
+        {s.feedback.messages.image && (
+            <StatusBanner tone="error" density="compact" data-ask-notice="image" className="ask-scope-status">
+                <span>{s.feedback.messages.image}</span>
+                <Button type="button" variant="ghost" size="icon" aria-label="关闭图片任务提示"
+                    onClick={() => s.feedback.channel.report("image", null)}><X size="1em" /></Button>
+            </StatusBanner>
+        )}
         <ImageStudio
-            key={s.conversation?.id ?? s.editor.draft.imageDraftIdentity}
+            workspace={s.studio}
+            tasks={s.tasks.tasks}
+            onVerify={s.tasks.verify}
+            revokedImageIds={s.tasks.revokedImageIds}
             entry={entry}
             inline={!!onReturn}
             onReturn={onReturn}
@@ -44,7 +57,7 @@ export function SessionImages({ session: s, entry, onReturn }: Props & { entry?:
             onOpen={s.open}
             onSubmitted={s.imageSubmitted}
         />
-    );
+    </>;
 }
 
 export type SessionTool = "workbench" | "research" | "compare" | "context";
@@ -55,11 +68,11 @@ export function SessionToolActions({ session: s, select, text }: Props & {
 }) {
     return (
         <div className="ask-advanced-tools">
-            {s.can("images", "send") && (
+            {(s.can("images", "send") || s.studio.dirty) && (
                 <Button variant="ghost" type="button" data-ask-action="image-create" disabled={!!s.view.side} onClick={() => {
                     select(null);
                     s.openImage("generate", text);
-                }}>{s.view.side ? "返回主线后可生成图片" : "生成图片"}</Button>
+                }}>{s.view.side ? "返回主线后可生成图片" : s.studio.dirty ? "继续创作" : "生成图片"}</Button>
             )}
             <Button type="button" variant="ghost" data-ask-action="workbench"
                 aria-label="快捷操作与片段" title="快捷操作与片段（/）" onClick={() => select("workbench")}>
@@ -168,6 +181,15 @@ export function SessionContext({ session: s, open, onOpenChange, fallbackFocus }
 }
 
 export function AskComposerTools({ session: s, onReturn }: Props & { onReturn: () => void }) {
+    return (
+        <div className="ask-composer-tools">
+            <SessionImages session={s} onReturn={onReturn} />
+            {!s.studio.editing && <ChatNotices session={s} />}
+        </div>
+    );
+}
+
+function ChatNotices({ session: s }: Props) {
     const { editor, choice } = s;
     const draft = editor.draft;
     const showDraft =
@@ -178,8 +200,19 @@ export function AskComposerTools({ session: s, onReturn }: Props & { onReturn: (
         draft.versions.length > (draft.current ? 1 : 0) ||
         draft.alternatives.length > 0;
     return (
-        <div className="ask-composer-tools">
-            <SessionImages session={s} onReturn={onReturn} />
+        <>
+            {s.feedback.messages.send && !s.guard && (
+                <StatusBanner tone="error" density="compact" data-ask-notice="send" className="ask-scope-status">
+                    {s.feedback.messages.send}
+                </StatusBanner>
+            )}
+            {s.feedback.messages.recovered && (
+                <div className="ask-scope-status" data-ask-notice="recovered">
+                    <span role="status">{s.feedback.messages.recovered}</span>
+                    <Button type="button" variant="ghost" size="icon" aria-label="关闭找回提示"
+                        onClick={() => s.feedback.channel.report("recovered", null)}><X size="1em" /></Button>
+                </div>
+            )}
             {s.capabilityGap && (
                 <div
                     role="status"
@@ -296,7 +329,7 @@ export function AskComposerTools({ session: s, onReturn }: Props & { onReturn: (
                 </div>
             )}
             {showDraft && <DraftNotice draft={draft} mode="status" />}
-        </div>
+        </>
     );
 }
 export function SessionNavigation({ session: s }: Props) {
@@ -308,7 +341,7 @@ export function SessionNavigation({ session: s }: Props) {
         return [...entries.values()];
     }, [messages]);
     const [dismissed, dismiss] = useState<typeof view.focus>();
-    const showBottom = view.focus && !view.focus.restore && !view.side && view.leaf &&
+    const showBottom = view.focus && !view.focus.restore && !view.focus.image && !view.side && view.leaf &&
         view.focus.messageId !== view.leaf && view.focus !== dismissed;
     const side = view.side;
     if (

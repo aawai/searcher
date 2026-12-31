@@ -51,6 +51,14 @@ export function useConversationDraft(options: Options) {
     const callbacks = useRef(options);
     const editor = useRef<Editor | null>(null);
     const owner = useRef<DraftStore | null>(null);
+    // Only the initiating editor may follow an accepted image. The first read
+    // can expose the empty conversation before its image message exists.
+    const imageMoves = useRef(new Map<string | null, string | null>());
+    const followImage = useCallback((target: string | null, leaf: string | null) => {
+        const source = editor.current;
+        if (!source || (target && source.scope.conversationId && source.scope.conversationId !== target)) return;
+        imageMoves.current.set(leaf, target);
+    }, []);
     const [newId, setNewId] = useState(() => createRandomId());
     const [resetId, resetComposer] = useReducer((n: number) => n + 1, 0);
     const [, refresh] = useReducer((n: number) => n + 1, 0);
@@ -121,6 +129,7 @@ export function useConversationDraft(options: Options) {
         return () => {
             disconnect();
             owner.current = null;
+            imageMoves.current.clear();
             editor.current = null;
         };
     }, [accountId, restore]);
@@ -135,6 +144,23 @@ export function useConversationDraft(options: Options) {
             scopeKey(last.scope) === scopeKey(scope)
         )
             return;
+        const moves = imageMoves.current;
+        const atResult = moves.get(branchId) === conversationId;
+        const atQueue = !!conversationId && !last?.scope.conversationId && !branchId &&
+            Array.from(moves.values()).includes(conversationId);
+        if (last && last.store === store && store.active && last.scope.newId === newId &&
+            last.temporary === temporary && !last.pending && !last.superseded && (atResult || atQueue)) {
+            if (atResult) moves.delete(branchId);
+            last.scope = scope;
+            if (last.record) last.record = store.save(scope, temporary, last.record, last.record);
+            last.cleared = undefined;
+            // Keep local files and private one-turn text in the same editor. A
+            // normal restore would only have the persisted “needs reselect” flags.
+            refresh();
+            return;
+        }
+        moves.clear();
+        if (last) resetComposer();
         const e: Editor = {
             scope,
             store,
@@ -275,6 +301,7 @@ export function useConversationDraft(options: Options) {
         [store, restore],
     );
     const switchDraft = useCallback((id: string) => {
+        imageMoves.current.clear();
         callbacks.current.onNewDraft?.();
         setNewId(id);
     }, []);
@@ -371,7 +398,9 @@ export function useConversationDraft(options: Options) {
         superseded: !!e?.superseded && versions.length > 1,
         identity: JSON.stringify([accountId, temporary, scopeKey({ conversationId, branchId, newId }), resetId]),
         // Switching to temporary mode may also remove the space branch.
-        imageDraftIdentity: JSON.stringify([accountId, newId, resetId]),
+        imageDraftIdentity: JSON.stringify([accountId, newId]),
+        composerKey: resetId,
+        followImage,
         newDraft,
         change,
         attachments,

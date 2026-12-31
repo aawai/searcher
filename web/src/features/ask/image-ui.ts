@@ -23,6 +23,7 @@ export interface ImageDraft {
     count: number;
     sourceId?: string | null;
     sourceLabel?: string;
+    sourceTaskId?: string;
     modelPk?: string;
     size?: string;
     items?: ImageSpecItem[];
@@ -33,6 +34,7 @@ export function reusable(part: ImageResultPart): ImageDraft {
         count: 1,
         edit: !!part.sourceId,
         sourceId: part.sourceId,
+        sourceTaskId: part.taskId,
         modelPk: part.modelPk,
         size: part.size,
     };

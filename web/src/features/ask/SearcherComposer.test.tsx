@@ -158,6 +158,74 @@ function renderComposer({
     );
 }
 
+test("选词回车保留原生行为与输入焦点，换行后普通回车只发送一次", () =>
+    withMounted(async (ctx) => {
+        const sent = vi.fn(async () => true);
+        let aui!: ReturnType<typeof useAui>;
+        await ctx.render(renderComposer({ onNewMessage: sent, onComposer: (runtime) => { aui = runtime; } }));
+        await ctx.actFlush(() => aui.composer.setText("草稿"));
+        const field = ctx.mustQuery<HTMLTextAreaElement>('[aria-label="向 AI 提问"]');
+        await ctx.actFlush(() => {
+            field.focus();
+            field.dispatchEvent(new window.CompositionEvent("compositionstart", { bubbles: true }));
+            expect(ctx.keyDown(field, "Enter", { isComposing: true }).defaultPrevented).toBe(false);
+            expect(ctx.keyDown(field, "Enter").defaultPrevented).toBe(false);
+            field.dispatchEvent(new window.CompositionEvent("compositionend", { bubbles: true }));
+            expect(ctx.keyDown(field, "Enter", { keyCode: 229 }).defaultPrevented).toBe(false);
+            expect(ctx.keyDown(field, "Enter", { shiftKey: true }).defaultPrevented).toBe(false);
+        });
+        expect(sent).not.toHaveBeenCalled();
+        expect(ctx.document.activeElement).toBe(field);
+        expect(field.value).toBe("草稿");
+        await ctx.actFlush(() => { ctx.keyDown(field, "Enter"); });
+        expect(sent).toHaveBeenCalledTimes(1);
+    }));
+
+test("附件失败与字段关联，成功添加或重选只清除对应文件的错误", () =>
+    withMounted(async (ctx) => {
+        await ctx.render(renderComposer({}));
+        const field = ctx.mustQuery('[aria-label="向 AI 提问"]');
+        const input = ctx.mustQuery<HTMLInputElement>('input[type="file"]');
+        const upload = (files: File[]) => ctx.actFlush(() => {
+            Object.defineProperty(input, "files", { value: files, configurable: true });
+            input.dispatchEvent(new window.Event("change", { bubbles: true }));
+        }, 40);
+        await upload([new File([], "first.txt"), new File([], "second.txt"), makePngFile()]);
+        const alert = ctx.mustQuery('[role="alert"]');
+        const description = ctx.document.getElementById(field.getAttribute("aria-describedby")!);
+        expect(alert.contains(description)).toBe(true);
+        expect(description?.textContent).toContain("first.txt");
+        expect(description?.textContent).toContain("second.txt");
+        expect(ctx.mustQuery(".ask-composer__attachment-name").textContent).toBe("sample.png");
+        await upload([new File(["ok"], "first.txt")]);
+        expect(alert.textContent).not.toContain("first.txt");
+        expect(alert.textContent).toContain("second.txt");
+        await ctx.actFlush(() => ctx.mustQuery('[aria-label="关闭错误提示"]').click());
+        expect(ctx.query('[role="alert"]')).toBeNull();
+        expect(field.hasAttribute("aria-describedby")).toBe(false);
+        expect(ctx.document.activeElement).toBe(field);
+    }));
+
+test("同名旧读取晚到，不能清除后来重选的失败提示", () =>
+    withMounted(async () => {
+        const slow = makePngFile("photo.png");
+        const { reader, finishRead } = holdImageRead(slow);
+        const reported = vi.fn();
+        const adapter = new SearcherAttachmentAdapter(reported);
+        const invalid = makePngFile("photo.png");
+        Object.defineProperty(invalid, "size", { value: 6 * 1024 * 1024 });
+        try {
+            await expect(adapter.add({ file: invalid })).rejects.toThrow("5 MB");
+            const pending = adapter.add({ file: slow });
+            await expect(adapter.add({ file: invalid })).rejects.toThrow("5 MB");
+            finishRead();
+            await pending;
+            expect(reported).toHaveBeenLastCalledWith(expect.stringContaining("photo.png"));
+        } finally {
+            reader.mockRestore();
+        }
+    }));
+
 test("an attachment still being decoded cannot complete in another draft", async () => {
     await withMounted(async () => {
         const adapter = new SearcherAttachmentAdapter();

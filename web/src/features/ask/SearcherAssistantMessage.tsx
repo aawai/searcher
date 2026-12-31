@@ -78,6 +78,7 @@ function AssistantActionButton({
                     data-ask-action={action}
                     variant="ghost"
                     size="icon"
+                    focusableWhenDisabled
                     aria-disabled={disabled || undefined}
                     onClick={disabled ? undefined : onClick}
                     className="ask-action-icon-btn text-[var(--muted)]"

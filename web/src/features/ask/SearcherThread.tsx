@@ -1,12 +1,13 @@
 import { ResearchProgress } from "./ResearchPanel.tsx";
-import { ThreadPrimitive } from "@assistant-ui/react";
+import { ThreadPrimitive, useAuiState } from "@assistant-ui/react";
+import { useReadingAnchor } from "./useReadingAnchor.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { ArrowDown } from "lucide-react";
 import { usePageHost } from "../../app/page-host.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Illustration } from "../../components/illustrations/Illustration.tsx";
 import type { AiMessageDto } from "@shared/ai/types.ts";
+import { isTaskActive } from "@shared/ai/tasks.ts";
 import { SearcherUserMessage } from "./SearcherUserMessage.tsx";
 import { SearcherAssistantMessage } from "./SearcherAssistantMessage.tsx";
 import {
@@ -32,7 +33,6 @@ export interface SearcherThreadProps extends SearcherComposerProps {
     onSelectTurn?: (userMessageId: string) => void;
     isStreaming: boolean;
     isAwaitingMeta?: boolean;
-    streamingTextLength: number;
     terminalMessageStatus: AiMessageDto["status"] | null;
     viewport?: React.RefObject<HTMLDivElement | null>;
     onJumpToLatest?: () => void;
@@ -74,7 +74,6 @@ export function SearcherThread({
     onJumpToLatest,
     isStreaming,
     isAwaitingMeta = false,
-    streamingTextLength,
     terminalMessageStatus,
     viewport,
     modelsLoaded = true,
@@ -94,9 +93,12 @@ export function SearcherThread({
         lastActiveTurnIdRef.current = activeTurnId;
     }, [activeTurnId, conversationId]);
     const [liveAnnouncement, setLiveAnnouncement] = useState("");
-    const streamingTextLengthRef = useCommittedRef(streamingTextLength);
     const wasStreamingRef = useRef(false);
-    const lastAnnouncedLengthRef = useRef(0);
+    const otherTask = !!composerProps.session?.researchTask || composerProps.session?.tasks.tasks.some(task =>
+        task.conversationId === conversationId && (task.kind === "image-generation" || task.kind === "image-editing") &&
+        isTaskActive(task.status));
+    const empty = useAuiState(({ thread }) => thread.messages.length === 0);
+    useReadingAnchor(viewportRef, messagesInnerRef, conversationId, empty);
     useEffect(() => {
         const viewport = globalThis.visualViewport;
         const thread = threadRef.current;
@@ -135,21 +137,17 @@ export function SearcherThread({
         };
     }, [inWindow]);
     useEffect(() => {
-        if (!isStreaming) return;
-        wasStreamingRef.current = true;
-        lastAnnouncedLengthRef.current = streamingTextLengthRef.current;
-        setLiveAnnouncement("正在生成回答。");
-        const interval = globalThis.setInterval(() => {
-            const length = streamingTextLengthRef.current;
-            if (length <= lastAnnouncedLengthRef.current) return;
-            lastAnnouncedLengthRef.current = length;
-            setLiveAnnouncement(`回答仍在生成，已生成约 ${length} 个字。`);
-        }, 10_000);
-        return () => globalThis.clearInterval(interval);
-    }, [isStreaming, streamingTextLengthRef]);
-
-    useEffect(() => {
-        if (isStreaming || !wasStreamingRef.current) return;
+        if (!isStreaming && (otherTask || prevConversationIdRef.current !== conversationId)) {
+            wasStreamingRef.current = false;
+            setLiveAnnouncement("");
+            return;
+        }
+        if (isStreaming) {
+            wasStreamingRef.current = true;
+            setLiveAnnouncement(isAwaitingMeta ? "正在连接。" : "正在生成回答。");
+            return;
+        }
+        if (!wasStreamingRef.current) return;
         wasStreamingRef.current = false;
         setLiveAnnouncement(
             terminalMessageStatus === "failed"
@@ -160,7 +158,7 @@ export function SearcherThread({
                     ? "回答生成完成。"
                     : "回答生成已结束。",
         );
-    }, [isStreaming, terminalMessageStatus]);
+    }, [conversationId, otherTask, isStreaming, isAwaitingMeta, terminalMessageStatus]);
 
     useEffect(() => {
         const prevId = prevConversationIdRef.current;
@@ -286,8 +284,8 @@ export function SearcherThread({
 
     const hasModels = composerProps.models.length > 0;
     const { session } = composerProps;
-    const research = session?.liveTask?.kind === "research" && !session.view.side ? (
-        <ResearchProgress key={session.liveTask.taskId} taskId={session.liveTask.taskId} onDetails={session.setResearchId} />
+    const research = session?.researchTask && !session.view.side ? (
+        <ResearchProgress key={session.researchTask.taskId} taskId={session.researchTask.taskId} onDetails={session.setResearchId} />
     ) : null;
     const jumpToLatest = (
         <Button
@@ -307,12 +305,6 @@ export function SearcherThread({
             <span>{isStreaming ? "生成中" : "跳到最新"}</span>
         </Button>
     );
-    const emptyComposer = (
-        <SearcherComposer {...composerProps} layoutMode="full" />
-    );
-    const dockComposer = imageOnlyActions ?? (
-        <SearcherComposer {...composerProps} layoutMode="adaptive" />
-    );
 
     return (
         <ThreadPrimitive.Root
@@ -328,51 +320,11 @@ export function SearcherThread({
             >
                 {liveAnnouncement}
             </div>
-            {/* Empty state: welcome & composer centered together */}
-            <ThreadPrimitive.Empty>
-                <div className="ask-empty-layout flex h-full min-h-0 flex-col overflow-y-auto px-4 py-[var(--space-7)]">
-                    <div className="ask-empty-centered-unit m-auto flex w-full shrink-0 flex-col items-center gap-5">
-                        <div className="ask-empty-hero flex flex-col items-center gap-3 text-center">
-                            <Illustration
-                                name="empty-ask"
-                                size="sm"
-                                className="ask-empty-hero__illustration"
-                            />
-                            {modelsLoaded && !hasModels && !imageOnlyActions && (
-                                <h2 className="ask-empty-hero__title m-0 font-serif text-[length:var(--font-page-title-size)] leading-[var(--font-page-title-line-height)] font-semibold tracking-[-0.025em]">
-                                    请先配置模型
-                                </h2>
-                            )}
-                            {modelsLoaded && !hasModels && !imageOnlyActions && (
-                                <Button
-                                    variant="default"
-                                    className="ask-empty-hero__cta mt-1"
-                                    onClick={composerProps.session?.manageModels}
-                                    render={composerProps.session?.manageModels ? undefined : <Link to={routes.settings("ai")} />}
-                                >
-                                    前往 AI 设置
-                                </Button>
-                            )}
-                        </div>
-
-                        {research}
-                        {imageOnlyActions}
-                        {!imageOnlyActions && (hasModels || modelsLoaded) && (
-                            <div className="ask-empty-composer-wrap w-full">
-                                {isAwaitingMeta && (
-                                    <ConnectingIndicator empty />
-                                )}
-                                {emptyComposer}
-                            </div>
-                        )}
-                    </div>
-                </div>
-            </ThreadPrimitive.Empty>
-
             {/* Populated state: assistant-ui Viewport & Messages */}
             <ThreadPrimitive.If empty={false}>
                 <ThreadPrimitive.Viewport
                     ref={viewportRef}
+                    data-ask-region="messages"
                     className="ask-thread__viewport relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto"
                     turnAnchor="top"
                     topAnchorMessageClamp={{
@@ -416,19 +368,57 @@ export function SearcherThread({
                         onSelectTurn={handleSelectMapTurn}
                     />
                 )}
+            </ThreadPrimitive.If>
 
-                <div className="ask-thread__dock pointer-events-none relative shrink-0">
+            {/* One dock and one editor across the first message, including a
+                queued image that binds an otherwise empty conversation. */}
+            <div className={empty
+                ? "ask-empty-layout flex h-full min-h-0 flex-col overflow-y-auto px-4 py-[var(--space-7)]"
+                : "ask-thread__dock pointer-events-none relative shrink-0"}>
+                {!empty && <>
                     {onJumpToLatest ? jumpToLatest : (
                         <ThreadPrimitive.ScrollToBottom asChild>
                             {jumpToLatest}
                         </ThreadPrimitive.ScrollToBottom>
                     )}
                     <div className="ask-thread__dock-gradient" />
-                    <div className="ask-thread__dock-inner pointer-events-auto relative">
-                        {dockComposer}
+                </>}
+                <div className={empty
+                    ? "ask-empty-centered-unit m-auto flex w-full shrink-0 flex-col items-center gap-5"
+                    : "ask-thread__dock-inner pointer-events-auto relative"}>
+                    <ThreadPrimitive.Empty>
+                        <div className="ask-empty-hero flex flex-col items-center gap-3 text-center">
+                            <Illustration
+                                name="empty-ask"
+                                size="sm"
+                                className="ask-empty-hero__illustration"
+                            />
+                            {modelsLoaded && !hasModels && !imageOnlyActions && (
+                                <h2 className="ask-empty-hero__title m-0 font-serif text-[length:var(--font-page-title-size)] leading-[var(--font-page-title-line-height)] font-semibold tracking-[-0.025em]">
+                                    请先配置模型
+                                </h2>
+                            )}
+                            {modelsLoaded && !hasModels && !imageOnlyActions && (
+                                <Button
+                                    variant="default"
+                                    className="ask-empty-hero__cta mt-1"
+                                    onClick={composerProps.session?.manageModels}
+                                    render={composerProps.session?.manageModels ? undefined : <Link to={routes.settings("ai")} />}
+                                >
+                                    前往 AI 设置
+                                </Button>
+                            )}
+                        </div>
+                        {research}
+                        {isAwaitingMeta && <ConnectingIndicator empty />}
+                    </ThreadPrimitive.Empty>
+                    <div className={empty ? "ask-empty-composer-wrap w-full" : "ask-dock-composer-wrap"}>
+                        {imageOnlyActions ?? ((hasModels || modelsLoaded) && (
+                            <SearcherComposer {...composerProps} layoutMode={empty ? "full" : "adaptive"} />
+                        ))}
                     </div>
                 </div>
-            </ThreadPrimitive.If>
+            </div>
         </ThreadPrimitive.Root>
     );
 }

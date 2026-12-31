@@ -63,11 +63,9 @@ export function lossDescriptions(loss: AskLoss, leave: AskLeave): string[] {
                 : "回答将中断，已生成内容会保留。",
         );
     }
-    if (loss.temporary) {
-        items.push("临时对话离开后将清空且无法恢复。");
-        return items;
-    }
+    if (loss.temporary) items.push("临时对话离开后将清空且无法恢复。");
     if (loss.imageDraft) items.push("未提交的图片草稿和参考图选择将被丢弃。");
+    if (loss.temporary) return items;
     const losesDraft = loss.draft && leave !== "switch";
     if (loss.attachments && losesDraft) {
         items.push("未发送的内容和附件将被丢弃。");

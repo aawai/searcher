@@ -168,7 +168,7 @@ export function ConversationWorkspace({
     const scrollToMessage = useCallback(
         (
             msgId: string,
-            options: { block: ScrollLogicalPosition; selectBranch: boolean },
+            options: { block: ScrollLogicalPosition; selectBranch: boolean; image?: boolean },
         ) => {
             if (options.selectBranch) {
                 void onSelectLeafMessage(
@@ -184,10 +184,18 @@ export function ConversationWorkspace({
                     ? CSS.escape(msgId)
                     : msgId.replace(/"/g, '\\"');
             const scrollToTarget = (attempt: number) => {
-                const el = document.querySelector<HTMLElement>(
-                    `[data-message-id="${escapedId}"]`,
+                const viewport = viewRef.current?.viewport.current;
+                const el = (viewport ?? document).querySelector<HTMLElement>(
+                    `[data-message-id="${escapedId}"]` + (options.image ? " .image-message-grid" : ""),
                 );
                 if (el) {
+                    if (options.image && viewport) {
+                        const grid = el.getBoundingClientRect();
+                        const bounds = viewport.getBoundingClientRect();
+                        const inset = Math.max(0, (bounds.height - grid.height) / 2);
+                        viewport.scrollTop += grid.top - bounds.top - inset;
+                        return;
+                    }
                     const reducedMotion = globalThis.matchMedia?.(
                         "(prefers-reduced-motion: reduce)",
                     ).matches;
@@ -229,6 +237,7 @@ export function ConversationWorkspace({
         if (view?.focus && !view.focus.restore)
             scroll(view.focus.messageId, {
                 block: view.focus.block,
+                image: view.focus.image,
                 selectBranch: false,
             });
         return clearScrollTimers;
@@ -248,7 +257,7 @@ export function ConversationWorkspace({
     );
     const latest = view?.reading.next ? branchMessages.at(-1)?.id : undefined;
     const { session } = composerProps;
-    const task = session?.liveTask;
+    const task = session?.chatTask;
     const local = session?.streaming && (!session.localTaskId || session.localTaskId === task?.taskId);
     const projection = useMemo(() => view ? projectGeneration({
         all: allMessages, reading: view.reading, leaf: view.leaf,
@@ -264,7 +273,7 @@ export function ConversationWorkspace({
         }
         return ids;
     }, [session?.tasks.tasks, conversation?.id]);
-    const announcement = generationAnnouncement(branchMessages, view?.reading, projection);
+    const messageStatus = generationAnnouncement(branchMessages, view?.reading, projection);
     const activeModel = composerProps.models.find(
         (m) => m.id === composerProps.selectedModelId,
     );
@@ -375,11 +384,9 @@ export function ConversationWorkspace({
                             onSelectTurn={handleSelectMapTurn}
                             isStreaming={isStreaming}
                             isAwaitingMeta={
-                                isStreaming && (!task || task.kind === "chat") &&
-                                announcement.status !== "streaming"
+                                isStreaming && messageStatus !== "streaming"
                             }
-                            streamingTextLength={isStreaming ? announcement.length : 0}
-                            terminalMessageStatus={announcement.status}
+                            terminalMessageStatus={messageStatus}
                             modelsLoaded={modelsLoaded}
                         />
                     </>

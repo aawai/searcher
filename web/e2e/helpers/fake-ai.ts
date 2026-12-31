@@ -159,7 +159,7 @@ export async function startFakeAiProvider(
             }
             if (
                 options.images && request.method === "POST" &&
-                url.pathname === "/v1/images/generations"
+                (url.pathname === "/v1/images/generations" || url.pathname === "/v1/images/edits")
             ) return options.images(request);
             if (
                 url.pathname !== "/v1/chat/completions" ||

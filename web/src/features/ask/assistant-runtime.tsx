@@ -13,14 +13,12 @@ import type { PendingAttachmentProcessing } from "./SearcherAttachmentAdapter.ts
 
 interface AttachmentErrorContextValue {
     attachmentError: string | null;
-    setAttachmentError: (err: string | null) => void;
     clearAttachmentError: () => void;
     pendingAttachments: readonly PendingAttachmentProcessing[];
 }
 
 const AttachmentErrorContext = createContext<AttachmentErrorContextValue>({
     attachmentError: null,
-    setAttachmentError: () => {},
     clearAttachmentError: () => {},
     pendingAttachments: [],
 });
@@ -249,16 +247,7 @@ export function SearcherAssistantRuntimeProvider({
     const [pendingAttachments, setPendingAttachments] = useState<
         PendingAttachmentProcessing[]
     >([]);
-    const attachmentAdapter = useMemo(
-        () =>
-            new SearcherAttachmentAdapter(
-                (err) => setAttachmentError(err),
-                () => setAttachmentError(null),
-            ),
-        [],
-    );
-    attachmentAdapter.setOnError((err) => setAttachmentError(err));
-    attachmentAdapter.setOnClearError(() => setAttachmentError(null));
+    const attachmentAdapter = useMemo(() => new SearcherAttachmentAdapter(setAttachmentError), []);
     attachmentAdapter.setOnProcessingCallbacks(
         (item) => setPendingAttachments((prev) => [...prev, item]),
         (id) =>
@@ -421,11 +410,10 @@ export function SearcherAssistantRuntimeProvider({
     const errorContextValue = useMemo(
         () => ({
             attachmentError,
-            setAttachmentError,
-            clearAttachmentError: () => setAttachmentError(null),
+            clearAttachmentError: () => attachmentAdapter.clearErrors(),
             pendingAttachments,
         }),
-        [attachmentError, pendingAttachments],
+        [attachmentAdapter, attachmentError, pendingAttachments],
     );
 
     return (

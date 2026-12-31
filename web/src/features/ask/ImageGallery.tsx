@@ -189,7 +189,7 @@ export function ImageDetail({
                     </Button>
                 )}
                 <DropdownMenu>
-                    <DropdownMenuTrigger render={<Button variant="ghost" data-ask-action="image-more" aria-label="更多图片操作" />}>
+                    <DropdownMenuTrigger render={<Button variant="ghost" data-ask-action="image-detail-more" aria-label="更多图片操作" />}>
                         更多
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" aria-label="图片操作">

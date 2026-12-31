@@ -167,6 +167,9 @@ export interface UseAskStreamOptions {
     >;
     loadHistory?: (mode: "silent") => Promise<void>;
     setError: (error: string | null) => void;
+    /** The full workspace presents failures next to their answer, unlike the inline surface. */
+    inlineMessageErrors?: boolean;
+    onStopError?: (error: string) => void;
     setInput?: (text: string) => void;
     newConvHistoryEnabled: boolean;
     newConvSystemInstruction: string | null;
@@ -766,7 +769,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                         method: "POST", keepalive: true, expectedUserId: currentUser.id,
                     }).catch(() => {
                         if (isCurrent())
-                            latestRef.current.setError("未能确认停止，请核实生成状态。");
+                            (latestRef.current.onStopError ?? latestRef.current.setError)("未能确认停止，请核实生成状态。");
                     });
                 }
                 controller.abort();
@@ -846,6 +849,10 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 once: true,
             });
 
+            function reportFailure() {
+                if (isCurrent() && acc.errorMessage && !(acc.meta && opts.inlineMessageErrors))
+                    latestRef.current.setError(acc.errorMessage);
+            }
             const handleBlock = (block: string) => {
                 if (controller.signal.aborted) return;
                 const parseResult = parseSseBlock(block);
@@ -854,8 +861,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     tokenBatcher.cancel();
                     acc.streamFailed = true;
                     acc.errorMessage = "返回数据异常，生成未完成。";
-                    if (isCurrent())
-                        latestRef.current.setError(acc.errorMessage);
+                    reportFailure();
                     publishStream();
                     return;
                 }
@@ -883,9 +889,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                             !controller.signal.aborted,
                     );
                 }
-                if (acc.errorMessage && isCurrent()) {
-                    latestRef.current.setError(acc.errorMessage);
-                }
+                reportFailure();
                 publishStream();
             };
 
@@ -985,8 +989,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                     acc.streamFailed = true;
                     // A server error frame can arrive just before the connection drops.
                     acc.errorMessage ??= e instanceof Error ? e.message : errorMessage(e);
-                    if (isCurrent())
-                        latestRef.current.setError(acc.errorMessage);
+                    reportFailure();
                     publishStream();
                 }
             } finally {

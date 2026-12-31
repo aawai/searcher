@@ -105,7 +105,6 @@ it("keeps network error visible alongside unknown task banner, hides staged imag
             await render(<Surface recover={vi.fn()} />);
             await actFlush(() => {});
             await actFlush(() => mustQuery('[data-ask-action="verify-task"]').click());
-            await new Promise((resolve) => setTimeout(resolve, 150));
             await actFlush(() => {});
             expect(host.textContent).toContain("可能已计费");
             expect(query('[data-ask-action="refresh-progress"]')).not.toBeNull();
@@ -114,11 +113,14 @@ it("keeps network error visible alongside unknown task banner, hides staged imag
     await withMounted(async ({ render, actFlush, host }) => {
         const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(reply([
             { ...failed, taskId: "img-fail", kind: "image-generation", progress: { saved: 0, failed: [1], count: 1 } },
+            { ...failed, taskId: "img-before", kind: "image-editing" },
+            { ...failed, taskId: "img-unknown", kind: "image-generation", status: "unknown" },
         ]));
         try {
             await render(<Surface recover={vi.fn()} />);
             await actFlush(() => {});
             expect(host.textContent).not.toContain(failed.reason);
+            expect(host.textContent).not.toContain("可能已计费");
         } finally { fetch.mockRestore(); }
     });
     await withMounted(async ({ render, actFlush, host }) => {
@@ -130,6 +132,53 @@ it("keeps network error visible alongside unknown task banner, hides staged imag
             await render(<Surface recover={vi.fn()} scope={null as unknown as string} />);
             await actFlush(() => {});
             expect(host.textContent).not.toContain(failed.reason);
+        } finally { fetch.mockRestore(); }
+    });
+});
+
+
+it("受限停止失败仅核实原控制，不复用聊天快照或重复发送", async () => {
+    await withMounted(async ({ render, actFlush, mustQuery, host, query }) => {
+        const control = { taskId: "hidden", status: "running", redacted: true };
+        const pending = Promise.withResolvers<Response>();
+        const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(reply([control]))
+            .mockReturnValueOnce(pending.promise).mockRejectedValueOnce(new Error("offline"))
+            .mockResolvedValueOnce(reply(control));
+        try {
+            await render(<Surface recover={vi.fn()} />);
+            await actFlush(() => {});
+            await actFlush(() => {
+                const stop = mustQuery('[data-ask-action="cancel-task"]');
+                stop.click();
+                stop.click();
+            });
+            expect(host.textContent).toContain("正在停止");
+            await actFlush(() => pending.reject(new Error("offline")));
+            await actFlush(() => {});
+            expect(host.textContent).toContain("未能确认停止");
+            expect(query('[data-ask-action="cancel-task"]')).toBeNull();
+            await actFlush(() => mustQuery('[data-ask-action="refresh-control"]').click());
+            await actFlush(() => {});
+            expect(query('[data-ask-action="cancel-task"]')).not.toBeNull();
+            expect(host.textContent).not.toContain("未能确认停止");
+            expect(host.textContent).not.toContain("hidden");
+            expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+                "/api/ai/tasks", "/api/ai/tasks/hidden/cancel", "/api/ai/tasks/hidden/control", "/api/ai/tasks/hidden/control",
+            ]);
+        } finally { fetch.mockRestore(); }
+    });
+});
+
+it("核实相同版本的未知聊天结果时给出明确反馈", async () => {
+    await withMounted(async ({ render, actFlush, mustQuery, host }) => {
+        const task = { ...failed, status: "unknown" };
+        const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(reply([task])).mockResolvedValueOnce(reply(task));
+        try {
+            await render(<Surface recover={vi.fn()} />);
+            await actFlush(() => {});
+            await actFlush(() => mustQuery('[data-ask-action="verify-task"]').click());
+            expect(host.textContent).toContain("已核实，结果仍未知");
+            expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/ai/tasks", "/api/ai/tasks/answer"]);
         } finally { fetch.mockRestore(); }
     });
 });

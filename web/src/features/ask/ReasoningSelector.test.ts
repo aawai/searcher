@@ -60,7 +60,7 @@ test("ReasoningSelector: resolves effort with capability, user preference, model
     assertEquals(REASONING_EFFORT_LABELS.max, "最高");
 });
 
-test("ReasoningSelector: desktop hides popover duplicate while mobile narrow breakpoint keeps it visible", async () => {
+test("ReasoningSelector: compact and narrow composers offer reasoning through the portal", async () => {
     const html = ReactDOMServer.renderToString(
         createElement(ReasoningSelector, {
             model: makeModel(true, ["low", "medium", "high"]),
@@ -75,31 +75,21 @@ test("ReasoningSelector: desktop hides popover duplicate while mobile narrow bre
     );
     assertStringIncludes(html, "推理强度");
 
-    const composerSource = await readFile(
-        new URL("./SearcherComposer.tsx", import.meta.url), "utf8");
-    assertStringIncludes(composerSource, "<ReasoningSelector");
-    assertStringIncludes(composerSource, "ask-composer__popover-reasoning");
-
     const css = await readFile(
         new URL("./ask-workspace.css", import.meta.url), "utf8");
-    // Desktop hides duplicate popover ReasoningSelector by default
     assertMatch(
         css,
-        /\.ask-composer__section\.ask-composer__popover-reasoning\s*\{[^}]*display:\s*none;/,
+        /\.ask-composer__section\.ask-composer__popover-reasoning\s*\{\s*display: none;/,
     );
-    // Same @media (max-width: 520px) breakpoint hides toolbar trigger and shows popover ReasoningSelector
-    const narrowBlockMatch = css.match(
-        /@media\s*\(max-width:\s*520px\)\s*\{([\s\S]*)\}\s*$/,
-    );
-    assertEquals(narrowBlockMatch !== null, true);
-    const narrowBlock = narrowBlockMatch![1];
+    // The popover may be portaled outside the measured composer.
     assertMatch(
-        narrowBlock,
-        /\.ask-composer-surface\s+\.ask-composer__reasoning-trigger\s*\{[^}]*display:\s*none;/,
+        css,
+        /\[data-compact-composer="true"\] \.ask-composer__section\.ask-composer__popover-reasoning\s*\{\s*display: flex;/,
     );
+    const narrow = css.match(/@container ask-composer \(max-width: 520px\) \{([\s\S]*?)\n\}/);
     assertMatch(
-        narrowBlock,
-        /\.ask-composer__section\.ask-composer__popover-reasoning\s*\{[^}]*display:\s*flex;/,
+        narrow?.[1] ?? "",
+        /\.ask-composer-surface \.ask-composer__reasoning-trigger\s*\{\s*display: none;/,
     );
 });
 

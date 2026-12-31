@@ -28,6 +28,7 @@ export interface ReadingFocus {
     messageId: string;
     block: ScrollLogicalPosition;
     restore?: boolean;
+    image?: boolean;
 }
 interface VisiblePosition {
     id: string;
@@ -45,6 +46,7 @@ interface Options {
     data: ConversationFullData | null;
     setData: React.Dispatch<React.SetStateAction<ConversationFullData | null>>;
     onError: (text: string | null) => void;
+    onRead?: (text: string | null) => void;
     routeMessage?: string;
     routeId?: string;
     isStreaming: boolean;
@@ -69,6 +71,7 @@ export function useConversationView({
     data,
     setData,
     onError,
+    onRead,
     routeMessage,
     routeId,
     isStreaming,
@@ -116,7 +119,7 @@ export function useConversationView({
     }
     const live = useCommittedRef(data);
     const liveRoute = useCommittedRef(routeId);
-    const followed = useRef<{ conversationId: string; answerId: string; image: boolean } | null>(null);
+    const followed = useRef<{ conversationId: string; answerId: string; image: boolean; positioned?: boolean } | null>(null);
     const viewport = useRef<HTMLDivElement | null>(null);
     const at = useRef<VisiblePosition | undefined>(undefined);
     const resumeTop = useRef<number | undefined>(undefined);
@@ -276,7 +279,7 @@ export function useConversationView({
         if (loadFull || anchor) setLoading(true);
         try {
             const target = anchor ?? options.anchor ??
-                (options.afterTask ? undefined : (focus?.messageId ?? current?.leaf ?? undefined));
+                (options.afterTask || focus?.image ? undefined : (focus?.messageId ?? current?.leaf ?? undefined));
             let previous: ConversationFullData | null;
             let next: ConversationFullData;
             // A PATCH can finish between the server read and its delivery, even
@@ -322,6 +325,7 @@ export function useConversationView({
                         : m,
                 );
             }
+            onRead?.(null);
             if (loadFull) setFull(true);
             if (!anchor && !restore) at.current = visiblePosition();
             if (
@@ -337,6 +341,14 @@ export function useConversationView({
             let preferred = pending.current.path ?? current;
             const pendingResult = followed.current?.conversationId === requested ? followed.current : null;
             const ownImage = pendingResult?.image && pendingResult.answerId === next.conversation.activeLeafMessageId;
+            if (pendingResult?.image && !pendingResult.positioned && !anchor && !restore && !preferred?.side &&
+                next.messages.some(m => m.id === pendingResult.answerId && !m.unloaded)) {
+                // Locate only the first authorized frame of our submission. A
+                // later checkpoint or image decode must not reclaim the reader.
+                pendingResult.positioned = true;
+                at.current = undefined;
+                setFocus({ messageId: pendingResult.answerId, block: "center", image: true });
+            }
             if (ownImage) followed.current = null;
             if (
                 previous && !restore && !options.afterTask && !ownImage && !preferred?.side &&
@@ -387,7 +399,7 @@ export function useConversationView({
                 setData(null);
                 reset();
             }
-            onError(errorMessage(error));
+            (onRead ?? onError)(errorMessage(error));
         } finally {
             if (ticket.current === seq) {
                 pending.current = {};
@@ -428,6 +440,7 @@ export function useConversationView({
         if (!id) return;
         cancelNavigation();
         setFocus(undefined);
+        followed.current = null;
         const thread: SideThread = {
             id: createRandomId(),
             parentId,
@@ -545,7 +558,7 @@ export function useConversationView({
             readingWindow(
                 data?.messages ?? [],
                 branch,
-                focus?.messageId,
+                focus?.image ? undefined : focus?.messageId,
                 side?.id,
             ),
         [data?.messages, branch, focus?.messageId, side?.id],
