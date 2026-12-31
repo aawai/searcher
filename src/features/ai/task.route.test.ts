@@ -41,7 +41,7 @@ test("会话通过认证后、解析参数前退出，不允许旧请求入队",
         const pending = app.request("/api/ai/tasks", {
             method: "POST",
             headers: { "Content-Type": "application/json", Cookie: SESSION_COOKIE_NAME + "=" + token },
-            body: JSON.stringify({ kind: "race", requestKey: "logout", payload: {}, confirmUnknownCost: true }),
+            body: JSON.stringify({ kind: "race", requestKey: "logout", payload: {} }),
         });
         await authenticated.promise;
         await auth.revokeSession(token);

@@ -1,6 +1,6 @@
 import { useAiPolicy } from "../ask/ai-access.tsx";
 import { useCommittedRef } from "../../lib/use-committed-ref.ts";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { AiModelDto } from "@shared/ai/types.ts";
 import type { TaskSnapshot } from "@shared/ai/tasks.ts";
 import { purposes, requiresChat, type ModelPurpose } from "@shared/ai/capability.ts";
@@ -8,6 +8,8 @@ import { useAiSubmission } from "../../lib/use-ai-submission.ts";
 import { errorMessage } from "../../app/state.tsx";
 import { api, json } from "../../lib/api.ts";
 import { createRandomId } from "../../lib/random-id.ts";
+import { declarationLabel, sourceLabel } from "./CatalogEvidence.tsx";
+import { Checkbox } from "../../components/ui/checkbox.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { StatusBanner } from "../../components/searcher/semantic.tsx";
 import {
@@ -21,6 +23,23 @@ const statusNames = {
     expired: "验证已过期",
     unverified: "未验证",
 };
+const probes: Record<ModelPurpose, string> = {
+    chat: "请求回复 OK",
+    reasoning: "按已配置的推理档位计算 137 × 11",
+    vision: "识别测试方块的颜色",
+    tools: "请求调用一次测试函数",
+    nativeWebSearch: "联网搜索 example.com 并引用来源",
+    imageGeneration: "生成一张白底黄圆图",
+    imageEditing: "发送测试图，编辑为白底黄圆图",
+};
+
+function declaration(model: AiModelDto, purpose: ModelPurpose, declared: boolean) {
+    const item = model.fields?.[purpose];
+    const suggestion = purpose === "imageGeneration" ? model.suggestedImageGeneration
+        : purpose === "chat" || purpose === "imageEditing" ? false : model.chatSuggestion?.[purpose];
+    return declarationLabel(item, declared, !!suggestion);
+}
+
 export function CapabilityChecks({
     model,
     allowed,
@@ -37,7 +56,8 @@ export function CapabilityChecks({
     onRefresh: () => Promise<void>;
 }) {
     const { can, authorize } = useAiPolicy();
-    const unavailable = !model.providerEnabled ? "请先启用服务商。"
+    const unavailable = model.missing ? "请先恢复模型，再验证用途。"
+        : !model.providerEnabled ? "请先启用服务商。"
         : !model.enabled ? "请先启用模型。"
         : !model.visibleToUsers ? "请先设为用户可见。"
         : !model.configurationId ? "缺少配置版本，请刷新模型后再验证。" : null;
@@ -54,43 +74,57 @@ export function CapabilityChecks({
     const latest = useCommittedRef(permitted);
     const submissionSignal = useAiSubmission(canCheck ? model.configurationId : undefined);
     const [error, setError] = useState("");
-    async function check(purpose: ModelPurpose) {
-        if (!permitted(purpose) || busy) return;
+    const [selected, setSelected] = useState<ModelPurpose[]>([]);
+    const [stopping, setStopping] = useState(false);
+    const [running, setRunning] = useState<ModelPurpose>();
+    const stop = useRef(false);
+    const pending = selected.filter(permitted);
+    async function check() {
+        if (!pending.length || busy) return;
         onBusy(true);
+        stop.current = false;
+        setStopping(false);
         setError("");
         const signal = submissionSignal();
-        const extra = requiresChat(purpose) ? undefined : "images";
-        const verifyAiPermission = async () => (await authorize("send", extra)) && !!latest.current(purpose);
         try {
-            if (!(await verifyAiPermission()) || signal.aborted) return;
-            const task = await api<TaskSnapshot>("/api/ai/capability-checks", {
-                ...json("POST", {
-                    purpose,
-                    requestKey: createRandomId(),
-                    modelPk: model.id,
-                    configurationId: model.configurationId,
-                }),
-                signal,
-                verifyAiPermission,
-            });
-            if (task.status !== "succeeded")
-                setError(task.reason ?? "验证未完成，请在任务记录中核对用量。");
-            await onRefresh();
-            notifyAiModelsChanged();
+            for (const purpose of pending) {
+                if (stop.current || signal.aborted || !latest.current(purpose)) break;
+                setRunning(purpose);
+                const extra = requiresChat(purpose) ? undefined : "images";
+                if (!(await authorize("send", extra)) || stop.current || signal.aborted || !latest.current(purpose)) break;
+                const task = await api<TaskSnapshot>("/api/ai/capability-checks", {
+                    ...json("POST", {
+                        purpose,
+                        requestKey: createRandomId(),
+                        modelPk: model.id,
+                        configurationId: model.configurationId,
+                    }),
+                    signal,
+                });
+                if (signal.aborted) break;
+                setSelected((prev) => prev.filter((item) => item !== purpose));
+                notifyAiModelsChanged();
+                await onRefresh();
+                if (task.status !== "succeeded") {
+                    setError(task.reason ?? "验证未完成，请在任务记录中核对用量。");
+                    break;
+                }
+            }
         } catch (err) {
             if (!signal.aborted) setError(errorMessage(err));
         } finally {
+            setRunning(undefined);
             onBusy(false);
         }
     }
     return (
-        <details>
+        <details open={!!model.capabilityStates}>
             <summary className="cursor-pointer py-3 font-medium">
                 {canCheck ? "逐项验证已保存的配置" : "能力验证记录"}
             </summary>
             {canCheck && !unavailable && (
                 <p className="[overflow-wrap:anywhere]">
-                    {recipient ?? model.providerName} · {model.modelId}。验证使用已保存的配置，不发送对话内容。
+                    {recipient ?? model.providerName} · {model.modelId}。选中项依次验证，每项最多调用一次，可能收费。不发送对话内容。
                 </p>
             )}
             {canCheck && unavailable && <p>{unavailable}</p>}
@@ -110,12 +144,13 @@ export function CapabilityChecks({
                         className="flex gap-3 items-center justify-between min-h-11"
                     >
                         <div>
-                            <span>
-                                {purposeNames[purpose]} ·{" "}
-                                {state.declared
-                                    ? statusNames[state.status]
-                                    : "未配置"}
-                            </span>
+                            <span className="font-medium">{purposeNames[purpose]}</span>
+                            <span> · {declaration(model, purpose, state.declared)} · {statusNames[state.status]}</span>
+                            <div className="text-sm text-[var(--muted)]">
+                                {sourceLabel(model.fields?.[purpose]?.source ?? "unknown")}
+                                {state.declared && !state.effective && " · 当前不可用"}
+                                {permitted(purpose) && " · " + probes[purpose]}
+                            </div>
                             {state.checkedAt !== undefined && (
                                 <div className="text-xs">
                                     {new Date(state.checkedAt).toLocaleString()}
@@ -126,20 +161,28 @@ export function CapabilityChecks({
                             )}
                         </div>
                         {permitted(purpose) && (
-                            <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                disabled={busy}
-                                onClick={() => void check(purpose)}
-                                aria-label={"验证" + purposeNames[purpose]}
-                            >
+                            <label className="flex shrink-0 items-center gap-2">
+                                <Checkbox aria-label={"验证" + purposeNames[purpose]} disabled={busy}
+                                    checked={selected.includes(purpose)} onCheckedChange={(checked) => setSelected((prev) =>
+                                        checked ? [...prev, purpose] : prev.filter((item) => item !== purpose))} />
                                 验证
-                            </Button>
+                            </label>
                         )}
                     </div>
                 );
             })}
+            {running ? <div className="flex flex-wrap items-center gap-2">
+                <p role="status">正在验证：{purposeNames[running]}</p>
+                <Button type="button" variant="outline" size="sm" disabled={stopping} onClick={() => {
+                    stop.current = true;
+                    setStopping(true);
+                    setSelected([running]);
+                }}>{stopping ? "不再验证后续用途" : "停止后续验证"}</Button>
+            </div> : pending.length > 0 && (
+                <Button type="button" size="sm" disabled={busy} onClick={() => void check()}>
+                    逐项验证（{pending.length}）
+                </Button>
+            )}
             {error && <StatusBanner tone="error">{error}</StatusBanner>}
         </details>
     );

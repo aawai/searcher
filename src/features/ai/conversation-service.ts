@@ -18,7 +18,9 @@ import type {
     ConversationPatch,
 } from "./types.ts";
 import { projectMessage, projectTitle, visibleMessageText } from "@shared/ai/projection.ts";
+import { readBackground } from "./context-references.ts";
 import { AiServiceError } from "./errors.ts";
+import { decodeInteraction, encodeInteraction } from "./chat-request.ts";
 import { TEMP_LEASE_TTL_MS } from "./temporary-lease-service.ts";
 import { publishAiChange } from "./ai-events.ts";
 import { collectAiAssets } from "./asset-service.ts";
@@ -58,7 +60,10 @@ async function conversationDto(
     db: Handle,
     r: ConversationRow,
 ): Promise<AiConversationDto> {
-    const { temporaryDeletePending: _, ...dto } = r;
+    const { temporaryDeletePending: _, interactionJson, ...fields } = r;
+    const dto: AiConversationDto = fields;
+    if (r.historyEnabled && interactionJson)
+        dto.interaction = decodeInteraction(interactionJson);
     if (!r.titleManual && r.title.startsWith("<referenced_notes>")) {
         const [first] = await db
             .select({
@@ -82,6 +87,16 @@ async function conversationDto(
         );
     }
     return dto;
+}
+
+function includeRoutingContext(db: SearchDatabase, conversation: AiConversationDto, now: number) {
+    const native = DatabaseStore.activeConnection(db);
+    if (!native.prepare("SELECT 1 FROM ai_conversation_contexts WHERE conversation_id=?").get(conversation.id)) return;
+    const { summary, references } = readBackground(native, conversation.userId, conversation.id, now);
+    if (references.length)
+        conversation.pinnedReferences = references.map(({ type, id, start }) => ({ type, id, start }));
+    if (summary?.valid && !references.some(r => r.type === "message" && r.start !== undefined))
+        conversation.summaryThroughId = summary.throughId;
 }
 
 function messageDto(row: MessageRow): AiMessageDto {
@@ -197,6 +212,7 @@ export class AiConversationService {
                 { notFoundMessage: "对话不存在或已删除" },
             );
             const conversation = await conversationDto(db, row);
+            includeRoutingContext(db, conversation, this.#now());
             const scope = eq(aiMessages.conversationId, conversationId);
             const sort = [asc(aiMessages.createdAt), sql`rowid ASC`];
             if (!window) {
@@ -234,6 +250,10 @@ export class AiConversationService {
                     favoriteAt,
                     excluded,
                     sideThreadId,
+                    hasImageInput: sql<boolean>`CASE WHEN ${role}='user' AND json_valid(${aiMessages.partsJson}) THEN
+                        EXISTS (SELECT 1 FROM json_each(${aiMessages.partsJson}) part
+                            WHERE part.type='object' AND part.value->>'type'='attachment'
+                                AND part.value->>'mimeType' GLOB 'image/*') ELSE 0 END`.mapWith(Boolean),
                 })
                 .from(aiMessages)
                 .where(scope)
@@ -366,12 +386,25 @@ export class AiConversationService {
                         .where(eq(aiConversationContexts.conversationId, id))
                         .run();
                 }
-                if (changingScope || input.systemInstruction !== undefined) {
+                if (changingScope || input.systemInstruction !== undefined || input.interaction !== undefined) {
                     requireRevision(row.revision, input.expectedRevision);
                     changes.revision = row.revision + 1;
                     changes.updatedAt = now;
                     if (input.systemInstruction !== undefined)
                         changes.systemInstruction = input.systemInstruction;
+                }
+                if (input.interaction !== undefined) {
+                    if (!history || !row.historyEnabled)
+                        throw new AiServiceError("临时对话不保存模型和工具偏好。", 409);
+                    changes.interactionJson = encodeInteraction(input.interaction);
+                    const pk = input.interaction.modelPk;
+                    if (pk && !DatabaseStore.activeConnection(db).prepare(
+                        `SELECT 1 FROM ai_models m JOIN ai_providers p ON p.id=m.provider_id
+                         WHERE m.id=? AND p.enabled=1 AND m.enabled=1 AND m.visible_to_users=1
+                         AND m.supports_text=1 AND m.supports_streaming=1
+                         AND (p.scope='system' OR (p.scope='user' AND p.owner_user_id=?))`,
+                    ).get(pk, userId))
+                        throw new AiServiceError("对话模型不可用，请重新选择。", 409);
                 }
                 if (changingScope) {
                     const native = DatabaseStore.activeConnection(db);
@@ -409,6 +442,7 @@ export class AiConversationService {
                 let lease: AiConversationDto["temporaryLease"];
                 if (historyChanged) {
                     changes.historyEnabled = history;
+                    changes.interactionJson = null;
                     changes.temporaryDeletePending = false;
                     await tx
                         .delete(aiTemporaryLeases)
@@ -420,6 +454,12 @@ export class AiConversationService {
                                 "转为临时对话会移除历史、收藏、空间关联和本机草稿，请确认。",
                                 409,
                             );
+                        // Settled first-turn tasks otherwise keep a second copy until retention expires.
+                        DatabaseStore.activeConnection(db).prepare(
+                            `UPDATE ai_tasks SET payload_json=json_remove(payload_json,'$.interaction')
+                             WHERE conversation_id=? AND user_id=? AND kind='chat'
+                             AND json_type(payload_json,'$.interaction') IS NOT NULL`,
+                        ).run(id, userId);
                         changes.closedAt =
                             changes.favoriteAt =
                             changes.archivedAt =
@@ -483,6 +523,7 @@ export class AiConversationService {
                 if (!updated)
                     throw new AiServiceError("对话已变化，请刷新后重试。", 409);
                 const dto = await conversationDto(tx, updated);
+                if (input.activeLeafMessageId !== undefined) includeRoutingContext(db, dto, now);
                 if (lease) dto.temporaryLease = lease;
                 return dto;
             }),
@@ -633,6 +674,7 @@ export class AiConversationService {
                     (p) =>
                         p.type === "metrics" ||
                         p.type === "image-result" ||
+                        p.type === "image-deleted" ||
                         p.type === "image-proposal",
                 );
             delete m.context;

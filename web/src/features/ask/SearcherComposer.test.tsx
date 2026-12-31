@@ -104,6 +104,7 @@ function ComposerHarness({
 }
 
 function renderComposer({
+    onComposer,
     draftKey = 0,
     mentionCommand,
     onReady,
@@ -112,6 +113,7 @@ function renderComposer({
     appsAvailable,
     alternateSearch,
 }: {
+    onComposer?: (api: ReturnType<typeof useAui>) => void;
     incompatible?: boolean;
     appsAvailable?: boolean;
     alternateSearch?: boolean;
@@ -148,6 +150,7 @@ function renderComposer({
                         alternateSearch={alternateSearch}
                         mentionCommand={mentionCommand}
                         onReady={onReady}
+                        onComposer={onComposer}
                     />
                 </ThreadPrimitive.Root>
             </SearcherAssistantRuntimeProvider>
@@ -166,6 +169,72 @@ test("an attachment still being decoded cannot complete in another draft", async
         expect(adapter.count).toBe(1);
     });
 });
+
+function holdImageRead(pending: File) {
+    let finish!: () => void;
+    const reader = vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementation(function (this: FileReader, file) {
+        const complete = () => {
+            Object.defineProperty(this, "result", { value: "data:image/png;base64,iVBORw0KGgo=" });
+            this.onload?.(new ProgressEvent("load") as ProgressEvent<FileReader>);
+        };
+        if (file === pending) finish = complete;
+        else complete();
+    });
+    return { finishRead: () => finish(), reader };
+}
+
+test("a slow image blocks partial sends by button, Enter and submit until the whole picker batch is ready", () =>
+    withMounted(async (ctx) => {
+        const pending = makePngFile("slow.png");
+        const { reader, finishRead } = holdImageRead(pending);
+        const sent = vi.fn(async () => true);
+        try {
+            let aui!: ReturnType<typeof useAui>;
+            await ctx.render(renderComposer({ onNewMessage: sent, onComposer: (runtime) => { aui = runtime; } }));
+            await ctx.actFlush(() => aui.composer.setText("Compare these"));
+            const field = ctx.mustQuery<HTMLTextAreaElement>(".ask-composer__textarea");
+            const input = ctx.mustQuery<HTMLInputElement>('input[type="file"]');
+            const files = [makePngFile("first.png"), pending, makePngFile("last.png")];
+            Object.defineProperty(input, "files", { value: files, configurable: true });
+            await ctx.actFlush(() => {
+                input.dispatchEvent(new window.Event("change", { bubbles: true }));
+            }, 40);
+            const send = () => ctx.mustQuery<HTMLButtonElement>('[data-ask-action="send"]');
+            expect(ctx.mustQuery(".is-processing").textContent).toContain("slow.png");
+            await ctx.actFlush(() => {
+                send().click();
+                ctx.keyDown(field, "Enter");
+                ctx.mustQuery(".ask-composer-surface").dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true }));
+            });
+            expect(sent).not.toHaveBeenCalled();
+            expect(field.value).toBe("Compare these");
+            await ctx.actFlush(finishRead, 40);
+            await ctx.actFlush(() => send().click(), 40);
+            expect(sent).toHaveBeenCalledExactlyOnceWith("Compare these", files.map(({ name }) => expect.objectContaining({ name })));
+        } finally {
+            reader.mockRestore();
+        }
+    }));
+
+test("a picker batch cannot follow the shared runtime into a replacement composer", () =>
+    withMounted(async (ctx) => {
+        const pending = makePngFile("pending.png");
+        const { reader, finishRead } = holdImageRead(pending);
+        try {
+            await ctx.render(renderComposer({ draftKey: 1 }));
+            const input = ctx.mustQuery<HTMLInputElement>('input[type="file"]');
+            Object.defineProperty(input, "files", { value: [pending, makePngFile("private.png")], configurable: true });
+            await ctx.actFlush(() => { input.dispatchEvent(new window.Event("change", { bubbles: true })); });
+            let add!: (file: File) => Promise<void>;
+            await ctx.render(renderComposer({ draftKey: 2, onReady: c => { add = c.addAttachment; } }));
+            await ctx.actFlush(() => finishRead());
+            await ctx.actFlush(() => add(makePngFile("next.png")));
+            expect(Array.from(ctx.host.querySelectorAll(".ask-composer__attachment-name"), node => node.textContent))
+                .toEqual(["next.png"]);
+        } finally {
+            reader.mockRestore();
+        }
+    }));
 
 test("application search follows server availability even for a tool-capable model", async () => {
     await withMounted(async (ctx) => {

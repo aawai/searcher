@@ -471,6 +471,25 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
         [onDeleteConversation],
     );
 
+    const renderItem = (item: AiConversationDto) => (
+        <ConversationSidebarItem
+            key={item.id}
+            item={item}
+            isSelected={item.id === activeId}
+            isStreaming={item.id === streamingConversationId}
+            filter={filter}
+            renaming={renamingId === item.id}
+            onSelect={handleItemSelect}
+            onStartRename={handleItemStartRename}
+            onCommitRename={handleItemCommitRename}
+            onCancelRename={handleItemCancelRename}
+            onDelete={handleItemDelete}
+            onOrganize={onOrganize}
+            onMoveConversation={onMoveConversation}
+            spaceName={item.spaceId ? spaceNames?.get(item.spaceId) : undefined}
+        />
+    );
+
     const handleListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
         if (event.ctrlKey || event.metaKey || event.altKey) return;
         const target = event.target as HTMLElement;
@@ -614,7 +633,7 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
                               if (!keepDrawerOpenOnSelect)
                                   onDrawerOpenChange(false);
                           } else handleItemSelect(id);
-                      })
+                      }, renderItem)
                     : (
                           [
                               "置顶",
@@ -636,41 +655,7 @@ const ConversationSidebarContent = memo(function ConversationSidebarContent({
                                       {group}
                                   </h3>
                                   <div className="ask-sidebar__group-items flex min-w-0 flex-col gap-0.5">
-                                      {items.map((item) => (
-                                          <ConversationSidebarItem
-                                              key={item.id}
-                                              item={item}
-                                              isSelected={item.id === activeId}
-                                              isStreaming={
-                                                  item.id ===
-                                                  streamingConversationId
-                                              }
-                                              filter={filter}
-                                              renaming={renamingId === item.id}
-                                              onSelect={handleItemSelect}
-                                              onStartRename={
-                                                  handleItemStartRename
-                                              }
-                                              onCommitRename={
-                                                  handleItemCommitRename
-                                              }
-                                              onCancelRename={
-                                                  handleItemCancelRename
-                                              }
-                                              onDelete={handleItemDelete}
-                                              onOrganize={onOrganize}
-                                              onMoveConversation={
-                                                  onMoveConversation
-                                              }
-                                              spaceName={
-                                                  item.spaceId
-                                                      ? spaceNames?.get(
-                                                            item.spaceId,
-                                                        )
-                                                      : undefined
-                                              }
-                                          />
-                                      ))}
+                                      {items.map(renderItem)}
                                   </div>
                               </div>
                           );
@@ -756,8 +741,6 @@ export const ConversationSidebar = memo(function ConversationSidebar({
                     return item.archivedAt != null;
                 case "closed":
                     return item.closedAt != null;
-                case "favorite":
-                    return item.favoriteAt != null;
                 case "pinned":
                     return item.pinnedAt != null;
                 default:

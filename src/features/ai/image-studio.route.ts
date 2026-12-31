@@ -115,6 +115,8 @@ export function registerImageStudioRoutes(
     routes.post("/api/ai/images/references", (c) =>
         aiResponse(c, async () => {
             const userId = c.get("user").id;
+            if (c.req.header("X-Expected-User-Id") !== userId)
+                throw new AiServiceError("账户已变更，请重新登录", 401);
             if (Number(c.req.header("Content-Length")) > maxImageBytes + 64000)
                 throw new AiServiceError("图片过大", 413);
             const data = await c.req.formData();

@@ -20,6 +20,16 @@ const google = "https://generativelanguage.googleapis.com/v1beta";
 const anthropic = "https://api.anthropic.com/v1";
 const proxy = "https://proxy.example.org/tenant/v1";
 
+test("header-only pagination cannot prove that later models disappeared", async () => {
+    for (const [header, value] of [["X-Next-Page", "2"], ["X-Total-Count", "2"], ["X-Total-Pages", "2"]]) {
+        const response = jsonResponse({ data: [{ id: "first" }] });
+        response.headers.set(header, value);
+        const { fetchFn, requests } = upstream(response);
+        assertEquals((await discoverProviderCatalog(proxy, "opaque", { fetchFn })).complete, false);
+        assertEquals(requests.length, 1);
+    }
+});
+
 test("V03 Gemini: only native root uses header and opaque pageToken, preserves limits and exact image ID", async () => {
     const { requests, fetchFn } = upstream({ models: [
         { name: "models/gemini-2.5-flash-image", supportedGenerationMethods: ["generateContent"], supports_image_editing: false },

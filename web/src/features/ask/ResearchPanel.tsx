@@ -30,6 +30,7 @@ import {
     AlertDialogTitle,
 } from "../../components/ui/alert-dialog.tsx";
 import { Button } from "../../components/ui/button.tsx";
+import { Input } from "../../components/ui/input.tsx";
 import { Textarea } from "../../components/ui/textarea.tsx";
 import {
     Select,
@@ -67,45 +68,34 @@ const status = {
 function toggle<T>(list: T[], value: T, checked: boolean) {
     return checked ? [...list, value] : list.filter((v) => v !== value);
 }
-export function ResearchPanel(props: Props) {
-    const [open, setOpen] = useState(false);
+export function ResearchPanel({ onClose, sourceError, ...props }: Props & {
+    onClose: () => void;
+    sourceError?: React.ReactNode;
+}) {
     return (
-        <>
-            <Button
-                variant="ghost"
-                data-ask-action="research"
-                onClick={() => setOpen(true)}
-            >
-                深度研究
-            </Button>
-            <Dialog open={open} onOpenChange={setOpen}>
-                <DialogContent size="lg" scrollable className="research-panel">
-                    <DialogHeader className="research-line">
-                        <DialogTitle>深度研究</DialogTitle>
-                        <DialogClose>关闭</DialogClose>
-                    </DialogHeader>
-                    {open &&
-                        (props.conversation?.historyEnabled ? (
-                            <Workspace
-                                key={JSON.stringify([
-                                    props.conversation.userId,
-                                    props.conversation.id,
-                                    props.conversation.spaceId,
-                                    props.spaceId,
-                                ])}
-                                {...props}
-                                conversation={props.conversation}
-                                onOpen={(id, mid) => {
-                                    setOpen(false);
-                                    props.onOpen(id, mid);
-                                }}
-                            />
-                        ) : (
-                            <p>请先打开已保存的对话，以便回看进度和报告。</p>
-                        ))}
-                </DialogContent>
-            </Dialog>
-        </>
+        <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+            <DialogContent size="lg" scrollable className="research-panel">
+                <DialogHeader className="research-line">
+                    <DialogTitle>深度研究</DialogTitle>
+                    <DialogClose>关闭</DialogClose>
+                </DialogHeader>
+                {sourceError}
+                {props.conversation?.historyEnabled ? (
+                    <Workspace
+                        key={JSON.stringify([
+                            props.conversation.userId,
+                            props.conversation.id,
+                            props.conversation.spaceId,
+                            props.spaceId,
+                        ])}
+                        {...props}
+                        conversation={props.conversation}
+                    />
+                ) : (
+                    <p>请先打开已保存的对话，以便回看进度和报告。</p>
+                )}
+            </DialogContent>
+        </Dialog>
     );
 }
 type Saved = Props & { conversation: AiConversationDto };
@@ -222,6 +212,13 @@ function useCurrentResearch() {
 }
 
 type ResearchSeed = { request: ResearchRequest; budget: TaskSnapshot["budget"] };
+function sameSource(a: SourceSelection, b: SourceSelection) {
+    return a.sourceId === b.sourceId && a.versionId === b.versionId;
+}
+function sourceLabel(sources: readonly SourceVersion[], selection: SourceSelection) {
+    const source = sources.find((s) => sameSource(s, selection) && s.revision === selection.revision);
+    return source ? `${source.title} · 第 ${source.version} 版` : "历史或不可用版本";
+}
 function Plan({
     conversation,
     spaceId,
@@ -251,8 +248,10 @@ function Plan({
         () => initial?.sources ?? [],
     );
     const chosen = canUseSources ? selected : [];
-    const calls = 30;
-    const minutes = 5;
+    const [calls, setCalls] = useState(seed?.budget.maxCalls ?? 6);
+    const [minutes, setMinutes] = useState(
+        (seed?.budget.maxDurationMs ?? 300000) / 60000,
+    );
     const [channel, setChannel] = useState<ResearchChannel | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
@@ -317,19 +316,27 @@ function Plan({
             setBusy(false);
         }
     }
+    const estimatedCalls = pages.length + Number(web) + 1;
+    const invalidLimits = !Number.isInteger(calls) || calls < 1 || calls > 42 ||
+        !Number.isInteger(minutes) || minutes < 1 || minutes > 10;
+    const pageError = pages.length > 10
+        ? "最多指定 10 个网页。"
+        : new Set(pages).size !== pages.length
+          ? "请移除重复的网址。"
+          : pages.some((page) => {
+                const url = URL.canParse(page) ? new URL(page) : null;
+                return !url || page.length > 2048 || url.protocol !== "https:" || url.username || url.password;
+            })
+            ? "请输入不含账号密码的 HTTPS 地址，每行不超过 2048 个字符。"
+            : "";
     const invalid =
         !model ||
         !plan.trim() ||
-        pages.length > 10 ||
+        !!pageError ||
         (!chosen.length && !pages.length && !web) ||
         chosen.length > 12 ||
         (web && !channel) ||
-        !Number.isInteger(calls) ||
-        calls < 1 ||
-        calls > 42 ||
-        !Number.isInteger(minutes) ||
-        minutes < 1 ||
-        minutes > 10;
+        invalidLimits;
     return (
         <fieldset className="research-stack" disabled={busy}>
             <label>
@@ -343,30 +350,29 @@ function Plan({
                     onInput={(e) => setPlan(e.currentTarget.value)}
                 />
             </label>
-            <p>按计划检索资料、读取网页，再交叉核验分歧。不会发送对话历史。</p>
+            <p>至少选择一种来源。研究只核验以下范围，不发送对话历史。</p>
             {canUseSources && (
                 <div>
                     <strong>资料 · {chosen.length}/12</strong>
                     <SourcePicker
+                        uniqueVersions
                         spaceId={spaceId}
                         value={chosen}
                         onChange={setChosen}
                     />
                     {chosen.map((s) => (
                         <Button
-                            key={s.versionId}
+                            key={`${s.sourceId}:${s.versionId}`}
                             variant="ghost"
                             onClick={() =>
                                 setChosen(
                                     chosen.filter(
-                                        (v) => v.versionId !== s.versionId,
+                                        (v) => !sameSource(v, s),
                                     ),
                                 )
                             }
                         >
-                            移除 ·{" "}
-                            {sources.find((v) => v.versionId === s.versionId)
-                                ?.title ?? s.versionId}
+                            移除 · {sourceLabel(sources, s)}
                         </Button>
                     ))}
                 </div>
@@ -385,16 +391,18 @@ function Plan({
                     checked={web}
                     onCheckedChange={(next) => setWeb(next)}
                 />
-                同时允许全网搜索
+                允许全网搜索（不限指定站点）
             </label>
+            {pageError && <p role="alert">{pageError}</p>}
             <p>
+                {!!pages.length && "指定网页只允许同源重定向。"}
                 {web
                     ? channel
                         ? "仅研究计划发送给 " +
                           channel.name +
                           "，不发送文件或历史。"
                         : "没有可用的外部搜索通道，请关闭全网搜索。"
-                    : "仅访问指定站点，重定向限同源。不调用原生搜索。"}
+                    : pages.length ? "仅访问指定站点，不搜索全网。" : "不访问网页或搜索全网。"}
             </p>
             <div className="flex flex-col gap-1">
                 <span className="text-sm font-medium">核验模型</span>
@@ -416,6 +424,43 @@ function Plan({
                     </SelectContent>
                 </Select>
             </div>
+            <p>
+                核验模型将收到计划和所选资料、网页的标题与摘录。
+                预计 {estimatedCalls} 次调用（网页 {pages.length}、搜索 {Number(web)}、核验 1），
+                每次重定向另计。暂停计入时长。
+            </p>
+            <details>
+                <summary>调整上限 · 最多 {calls} 次调用，{minutes} 分钟</summary>
+                <div className="research-fields">
+                    <label>
+                        调用上限（1–42）
+                        <Input
+                            type="number"
+                            min={1}
+                            max={42}
+                            value={calls}
+                            onInput={(e) => setCalls(Number(e.currentTarget.value))}
+                        />
+                    </label>
+                    <label>
+                        分钟（1–10）
+                        <Input
+                            type="number"
+                            min={1}
+                            max={10}
+                            value={minutes}
+                            onInput={(e) =>
+                                setMinutes(Number(e.currentTarget.value))
+                            }
+                        />
+                    </label>
+                </div>
+            </details>
+            {invalidLimits ? (
+                <p role="alert">请展开调整上限，填写 1–42 次调用和 1–10 分钟的整数。</p>
+            ) : calls < estimatedCalls && (
+                <p role="status">调用上限低于预计次数，可能只能保留部分证据，无法完成核验。</p>
+            )}
             {error && <p role="alert">{error}</p>}
             <Button
                 variant="default"
@@ -453,6 +498,7 @@ function Run({
     conversation,
     onOpen,
     sources,
+    models,
     onScope,
 }: RunProps & { onScope: (scope: readonly SourceSelection[]) => void }) {
     const can = useAiAccess();
@@ -488,6 +534,7 @@ function Run({
                     signal: ac.signal,
                 });
                 if (ac.signal.aborted) return;
+                if (!next.paused || next.revision !== editRevision.current) setEdit(undefined);
                 if (next.task.expiresAt !== undefined && next.task.expiresAt <= Date.now()) {
                     revoke();
                     setError("研究记录已到期。已保存的报告仍可在对话中查看。");
@@ -547,6 +594,8 @@ function Run({
     );
     if (!r) return warning || <p>读取中…</p>;
     const { request: p, task } = r;
+    const provider = models.find((model) => model.providerId === task.providerId)?.providerName;
+    const recipient = provider ? provider + " · " + task.modelId : task.modelId;
     const canSend =
         can("research", "send") &&
         (!(spaceId || p.spaceId || conversation.spaceId) ||
@@ -581,43 +630,42 @@ function Run({
                 {r.evidence.length} 条证据
             </strong>
             <p>{p.plan}</p>
-            {active && (
-                <p>
-                    {step} · 暂停不会延长 {task.budget.maxDurationMs / 60000}{" "}
-                    分钟时限。
-                </p>
-            )}
+            <p>
+                {step && `${step} · `}时限 {task.budget.maxDurationMs / 60000} 分钟
+                {active && "，暂停仍计时。关闭面板不会中止研究。"}
+            </p>
             {task.reason && <p>{task.reason}</p>}
-            <details>
-                <summary>授权范围与用量</summary>
+            <section className="research-usage">
+                <strong>授权范围与用量</strong>
                 <p>
-                    {task.providerId} · {task.modelId} ·{" "}
+                    {recipient} ·{" "}
                     {p.web ? p.search?.name : "不搜索全网"}
                 </p>
                 {p.pages.map((url) => (
                     <p key={url}>{url}</p>
                 ))}
                 {p.sources.map((s) => (
-                    <p key={s.versionId}>
-                        {sources.find((v) => v.versionId === s.versionId)
-                            ?.title ?? s.versionId}
+                    <p key={`${s.sourceId}:${s.versionId}`}>
+                        {sourceLabel(sources, s)}
                     </p>
                 ))}
                 {attempts.map((a) => (
                     <p key={a.attemptId}>
-                        {a.providerId} · {a.modelId} · {attemptUsage(a)}
+                        {a.providerId === task.providerId ? "模型调用"
+                            : a.modelId === "web-search" ? "联网搜索"
+                            : a.providerId} · {attemptUsage(a)}
                     </p>
                 ))}
-            </details>
+            </section>
             {active && task.status !== "cancel_requested" && (
                 <fieldset className="research-stack" disabled={busy}>
                     <div className="research-line">
-                        {canSend && (
+                        {canSend && !edit && (
                             <>
                                 <Button onClick={() => control(!r.paused)}>
                                     {r.paused ? "恢复" : "暂停"}
                                 </Button>
-                                <Button
+                                {r.paused && <Button
                                     onClick={() => {
                                         editRevision.current = r.revision;
                                         setEdit({
@@ -629,7 +677,7 @@ function Run({
                                     }}
                                 >
                                     调整范围
-                                </Button>
+                                </Button>}
                             </>
                         )}
                         <Button
@@ -639,7 +687,8 @@ function Run({
                             中止
                         </Button>
                     </div>
-                    {canSend && edit && (
+                    {canSend && !r.paused && <p>暂停后可以修改计划、收窄范围。已派发的请求无法撤回。</p>}
+                    {canSend && r.paused && edit && (
                         <>
                             <label>
                                 修改计划
@@ -657,11 +706,11 @@ function Run({
                             {p.sources.map((s) => (
                                 <label
                                     className="research-check"
-                                    key={s.versionId}
+                                    key={`${s.sourceId}:${s.versionId}`}
                                 >
                                     <Checkbox
                                         checked={edit.sources.some(
-                                            (x) => x.versionId === s.versionId,
+                                            (x) => sameSource(x, s),
                                         )}
                                         onCheckedChange={(next) =>
                                             setEdit({
@@ -669,16 +718,12 @@ function Run({
                                                 sources: next
                                                     ? [...edit.sources, s]
                                                     : edit.sources.filter(
-                                                          (x) =>
-                                                              x.versionId !==
-                                                              s.versionId,
+                                                          (x) => !sameSource(x, s),
                                                       ),
                                             })
                                         }
                                     />
-                                    {sources.find(
-                                        (x) => x.versionId === s.versionId,
-                                    )?.title ?? s.versionId}
+                                    {sourceLabel(sources, s)}
                                 </label>
                             ))}
                             {p.pages.map((url) => (
@@ -714,7 +759,8 @@ function Run({
                                 </label>
                             )}
                             <p>
-                                已派发的请求无法撤回。新计划按以上范围发送，修改计划可能重新搜索，不增加预算。
+                                至少保留一种来源。继续后仅按以上范围取材，可能重新搜索或核验，不增加预算。
+                                已派发的请求无法撤回。扩大范围需中止后重新研究并授权。
                             </p>
                             <div className="research-line">
                                 <Button onClick={() => setEdit(undefined)}>
@@ -722,6 +768,7 @@ function Run({
                                 </Button>
                                 <Button
                                     variant="default"
+                                    disabled={!edit.plan.trim() || (!edit.sources.length && !edit.pages.length && !edit.web)}
                                     onClick={() => control(false, edit)}
                                 >
                                     确认范围并继续

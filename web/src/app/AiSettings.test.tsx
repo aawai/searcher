@@ -21,7 +21,7 @@ vi.mock("../features/ask/BoundedUsageSettings.tsx", () => ({ BoundedUsageSetting
 vi.mock("../features/ai-settings/WebSearchSettingsSection.tsx", () => ({ WebSearchSettingsSection: () => null }));
 vi.mock("./AiIconPromptSettings.tsx", () => ({ AiIconPromptSettings: () => null }));
 
-const provider = { id: "p", ownerUserId: "owner", name: "Provider", enabled: true, scope: "user" };
+const provider = { updatedAt: 1, id: "p", ownerUserId: "owner", name: "Provider", enabled: true, scope: "user" };
 function model(id: string, enabled = true) {
     return {
         id, modelId: id, displayName: id, providerId: provider.id,
@@ -41,12 +41,18 @@ for (const outcome of ["success", "refresh failure", "patch failure", "default",
         const c = createDeferred<Response>();
         const writes: string[] = [];
         let reads = 0;
-        await withMockFetch(async (url) => {
+        await withMockFetch(async (url, init) => {
+            if (requestPath(url) === "/api/ai/providers/p/toggle-models") {
+                const body = JSON.parse(String(init?.body));
+                expect(body.expectedUpdatedAt).toBe(1);
+                writes.push(body.ids.join(""));
+                if (outcome === "batch removed") return jsonResponse({ status: false, message: "Model unavailable" }, 404);
+                if (outcome === "batch reverses") return okEnvelopeResponse([{ ...model("A"), isDefault: false }]);
+                return outcome === "batch overlap" ? b.promise : a.promise;
+            }
             if (requestPath(url).startsWith("/api/ai/models/")) {
                 writes.push(requestPath(url).slice(-1));
-                if (outcome === "batch removed") {
-                    return jsonResponse({ status: false, message: "Model unavailable" }, 404);
-                }
+
             }
             if (outcome === "batch removed" && writes.length &&
                 ["/api/ai/models", "/api/ai/providers"].includes(requestPath(url))) return okEnvelopeResponse([]);
@@ -56,14 +62,12 @@ for (const outcome of ["success", "refresh failure", "patch failure", "default",
                 case "/api/ai/models":
                     if (++reads === 1) return okEnvelopeResponse(
                         outcome === "defaults" || outcome.startsWith("batch")
-                            ? Array.from("ABCDEF", (id) => model(id))
+                            ? Array.from("ABCDEF", (id) => outcome === "batch reverses" && id === "F" ? { ...model(id, false), missing: true } : model(id))
                             : [model("A"), model("B")],
                     );
                     return reads === 2 ? first.promise : last.promise;
                 case "/api/ai/models/A":
-                    if (outcome === "batch reverses" && writes.length > 1) {
-                        return okEnvelopeResponse({ ...model("A"), isDefault: false });
-                    }
+
                     return writes.length === 1 ? a.promise : okEnvelopeResponse(model("A", false));
                 case "/api/ai/models/B": return b.promise;
                 case "/api/ai/models/C": return c.promise;
@@ -95,7 +99,7 @@ for (const outcome of ["success", "refresh failure", "patch failure", "default",
                         last.resolve(okEnvelopeResponse([{ ...model("A"), isDefault: false }]));
                     });
                     expect(toggle("A").getAttribute("aria-checked")).toBe("true");
-                    expect(ctx.host.textContent).toContain("已启用 1 个模型");
+                    expect(ctx.host.textContent).toContain("已启用 1 个模型，已跳过 1 个下架模型");
                     expect(ctx.host.textContent).not.toContain("已停用并取消默认");
                     return;
                 }
@@ -104,7 +108,7 @@ for (const outcome of ["success", "refresh failure", "patch failure", "default",
                     await ctx.actFlush(() => batch.click());
                     expect(writes).toEqual(["A"]);
                     await ctx.actFlush(() => a.resolve(okEnvelopeResponse(model("A", false))));
-                    expect(writes).toEqual(["A", "A", "B"]);
+                    expect(writes).toEqual(["A", "ABCDEF"]);
                     await ctx.render(<div />);
                     await ctx.actFlush(() => b.resolve(okEnvelopeResponse(model("B", false))));
                     expect(changed).toHaveBeenCalledTimes(2);
@@ -112,33 +116,27 @@ for (const outcome of ["success", "refresh failure", "patch failure", "default",
                 }
                 await ctx.actFlush(() => batch.click());
                 if (outcome === "batch removed") {
-                    expect(writes).toEqual(Array.from("ABCDEF"));
+                    expect(writes).toEqual(["ABCDEF"]);
                     expect(toggle("A")).toBeNull();
                     expect(ctx.host.querySelector('[aria-label="启用服务商 Provider"]')).toBeNull();
                     expect(ctx.host.textContent).toContain("Model unavailable");
                     expect(changed).not.toHaveBeenCalled();
                     return;
                 }
-                if (outcome === "batch success") {
-                    await ctx.render(<div />);
-                    await ctx.actFlush(() => a.resolve(okEnvelopeResponse(model("A", false))));
-                    expect(writes).toEqual(["A"]);
-                    expect(changed).toHaveBeenCalledTimes(1);
-                    return;
-                }
-                await ctx.actFlush(() => a.resolve(okEnvelopeResponse(model("A", false))));
-                expect(writes).toEqual(["A", "B"]);
                 if (outcome === "batch expired") authSession.isCurrent.mockReturnValue(false);
                 await ctx.render(<div />);
-                await ctx.actFlush(() => b.reject(new Error("PATCH failed")));
-                expect(writes).toEqual(["A", "B"]);
+                await ctx.actFlush(() => {
+                    if (outcome === "batch leave") a.reject(new Error("Batch failed"));
+                    else a.resolve(okEnvelopeResponse(Array.from("ABCDEF", id => model(id, false))));
+                });
+                expect(writes).toEqual(["ABCDEF"]);
                 expect(reads).toBe(1);
-                expect(changed).toHaveBeenCalledTimes(outcome === "batch leave" ? 1 : 0);
+                expect(changed).toHaveBeenCalledTimes(outcome === "batch success" ? 1 : 0);
                 return;
             }
             if (outcome === "default" || outcome === "defaults" || outcome === "withdrawn") {
                 const star = (id: string) => ctx.host.querySelector<HTMLElement>(
-                    `[aria-label="设为本服务商默认 ${id}"]`,
+                    `[aria-label="设为本服务商默认对话 ${id}"]`,
                 )!;
                 await ctx.actFlush(() => star("B").click());
                 if (outcome === "withdrawn") {
@@ -231,7 +229,6 @@ test("批量操作只刷新一次用途策略，不阻塞其他服务商的更�
     changed.mockClear();
     const other = { ...provider, id: "q", name: "Other" };
     const batch = Array.from("ABCDEF", (id) => model(id));
-    const a = createDeferred<Response>();
     const b = createDeferred<Response>();
     const otherRead = createDeferred<Response>();
     const writes: string[] = [];
@@ -239,12 +236,9 @@ test("批量操作只刷新一次用途策略，不阻塞其他服务商的更�
     let policies = 0;
     await withMockFetch(async (url) => {
         const path = requestPath(url);
-        if (path.startsWith("/api/ai/models/")) {
-            const id = path.slice(-1);
-            writes.push(id);
-            if (id === "A") return a.promise;
-            if (id === "B") return b.promise;
-            return okEnvelopeResponse(model(id, false));
+        if (path === "/api/ai/providers/p/toggle-models") {
+            writes.push(path);
+            return b.promise;
         }
         switch (path) {
             case "/api/ai/model-defaults":
@@ -271,21 +265,18 @@ test("批量操作只刷新一次用途策略，不阻塞其他服务商的更�
         )!;
         const otherToggle = () => ctx.mustQuery<HTMLElement>('[aria-label="启用服务商 Other"]');
         await ctx.actFlush(() => disable.click());
-        expect(writes).toEqual(["A"]);
+        expect(writes).toEqual(["/api/ai/providers/p/toggle-models"]);
         await ctx.actFlush(() => otherToggle().click());
         expect(reads).toBe(2);
         const beforeBatch = policies;
-        await ctx.actFlush(() => a.resolve(okEnvelopeResponse(model("A", false))));
-        expect(writes).toEqual(["A", "B"]);
-        expect(policies).toBe(beforeBatch);
         await ctx.actFlush(() => otherRead.resolve(okEnvelopeResponse(batch)));
         expect(otherToggle().getAttribute("aria-checked")).toBe("false");
         expect(ctx.host.textContent).toContain("已禁用“Other”");
-        await ctx.actFlush(() => b.resolve(okEnvelopeResponse(model("B", false))));
-        expect(writes).toEqual(Array.from("ABCDEF"));
+        await ctx.actFlush(() => b.resolve(okEnvelopeResponse(batch.map(m => model(m.id, false)))));
+        expect(writes).toHaveLength(1);
         expect(policies).toBe(beforeBatch + 1);
         expect(ctx.host.textContent).toContain("GET failed");
-        for (const id of writes) {
+        for (const { id } of batch) {
             expect(ctx.mustQuery('[aria-label="启用 ' + id + '"]').getAttribute("aria-checked")).toBe("false");
         }
     }));
@@ -428,15 +419,15 @@ test("手动添加已成功但列表读取失败，只重试读取", async () =>
         await fill("ai-provider-name", "Provider");
         await fill("ai-provider-base-url", "https://example.test/v1");
         await fill("ai-api-key", "test-key");
-        await click("手动添加");
+        await click("按 ID 添加");
         await fill("ai-manual-ids", "a");
         await ctx.actFlush(() => ctx.mustQuery('[aria-label="a 对话"]').click());
         await click("添加并应用");
         expect(ctx.host.textContent).toContain("服务商已保存，列表刷新失败");
         expect(button("添加服务商").disabled).toBe(true);
-        await click("重新刷新列表");
+        await click("重新加载列表");
         offline = false;
-        await click("重新刷新列表");
+        await click("重新加载列表");
         expect(ctx.host.textContent).toContain("Provider");
         expect(button("添加服务商").disabled).toBe(false);
         expect(writes).toBe(1);

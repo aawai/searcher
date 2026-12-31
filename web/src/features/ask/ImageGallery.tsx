@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
     GalleryItem,
     GalleryPage,
@@ -65,7 +65,9 @@ export function ImageDetail({
     useEffect(() => {
         const ctl = new AbortController();
         api<Version[]>(path + "/versions", { signal: ctl.signal })
-            .then(setVersions)
+            .then((items) => {
+                if (!ctl.signal.aborted) setVersions(items);
+            })
             .catch((e) => {
                 if (!ctl.signal.aborted) setError(e.message);
             });
@@ -144,6 +146,7 @@ export function ImageDetail({
                             edit: true,
                             prompt: "",
                             sourceId: part.imageId,
+                            sourceLabel: names.get(part.imageId) ?? `第 ${part.position} 张`,
                             count: 1,
                         })
                     }
@@ -189,6 +192,7 @@ export function ImageDetail({
                     下载原图
                 </a>
             </div>
+            {can("images", "send") && <p className="image-studio-meta">修改会保留原图并创建新版本。重新生成是新任务，可能再次收费。</p>}
             {versions.length > 1 && (
                 <details open>
                     <summary>版本关系与比较</summary>
@@ -219,6 +223,11 @@ export function ImageDetail({
                             ) : (
                                 <span>当前</span>
                             )}
+                            {version.id !== part.imageId && can("images", "send") && (
+                                <Button onClick={() => actions.compose({
+                                    edit: true, sourceId: version.id, sourceLabel: names.get(version.id), prompt: "", count: 1,
+                                })}>修改{names.get(version.id)}</Button>
+                            )}
                             <Button
                                 variant="link"
                                 onClick={() =>
@@ -236,6 +245,7 @@ export function ImageDetail({
             )}
             <Button
                 variant="ghost-danger"
+                data-ask-action="image-remove"
                 onClick={() =>
                     api<Impact>(path + "/impact")
                         .then(setImpact)
@@ -266,6 +276,7 @@ export function ImageDetail({
                         <AlertDialogCancel>取消</AlertDialogCancel>
                         <AlertDialogAction
                             onClick={remove}
+                            data-ask-action="image-remove-confirm"
                             data-agent-confirm="永久移除原图"
                         >
                             永久删除
@@ -291,6 +302,22 @@ export function ImageGallery({
     actions: ImageActions;
     pick?: (item: GalleryItem) => void;
 }) {
+    const filters = useRef<HTMLFieldSetElement>(null);
+    function filter() {
+        const q = new URLSearchParams();
+        for (const field of filters.current!.querySelectorAll<HTMLInputElement | HTMLSelectElement>("input,select")) {
+            const key = field.name;
+            const val = field.value.trim();
+            if (!val) continue;
+            if (key === "from" || key === "to") {
+                const date = new Date(val + "T00:00");
+                if (key === "to") date.setDate(date.getDate() + 1);
+                q.set(key, String(date.getTime()));
+            } else q.set(key, val);
+        }
+        setQuery(q.toString());
+        refresh();
+    }
     const [spaces, setSpaces] = useState<AiSpace[]>([]);
     const [spaceFilter, setSpaceFilter] = useState("");
     const [query, setQuery] = useState("");
@@ -366,26 +393,14 @@ export function ImageGallery({
         );
     return (
         <div className="image-studio-panel">
-            <form
-                className="image-studio-fields"
-                onSubmit={(e) => {
-                    e.preventDefault();
-                    const data = new FormData(e.currentTarget);
-                    const q = new URLSearchParams();
-                    for (const [key, val] of data) {
-                        if (typeof val === "string" && val.trim()) {
-                            if (key === "from" || key === "to") {
-                                const date = new Date(val + "T00:00");
-                                if (key === "to")
-                                    date.setDate(date.getDate() + 1);
-                                q.set(key, String(date.getTime()));
-                            } else q.set(key, val.trim());
-                        }
-                    }
-                    setQuery(q.toString());
-                    refresh();
-                }}
-            >
+            <fieldset className="image-studio-fields" ref={filters} aria-label="筛选图库"
+                onKeyDown={(event) => {
+                    if (event.key !== "Enter" || event.nativeEvent.isComposing ||
+                        !(event.target instanceof HTMLInputElement)) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    filter();
+                }}>
                 <label>
                     起始日期
                     <input type="date" name="from" />
@@ -430,15 +445,15 @@ export function ImageGallery({
                         </Select>
                     </div>
                 )}
-                <Button type="submit">筛选</Button>
-            </form>
+                <Button type="button" onClick={filter}>筛选</Button>
+            </fieldset>
             {error && <p role="alert">{error}</p>}
             {page ? (
                 <>
                     <p className="image-studio-meta">
                         {page.total
                             ? page.total + " 张 · 占用 " + storage(page.bytes)
-                            : "没有符合条件的图片"}
+                            : query ? "没有符合条件的图片，请调整筛选条件。" : "图库暂无图片。生成成功后可在这里查看。"}
                     </p>
                     <div className="image-studio-grid">
                         {page.items.map((item) => (

@@ -20,11 +20,36 @@ export interface ContextSelection {
     reading?: ReadingMode;
     excludeMemoryIds?: string[];
     omittedIds?: string[];
+    /** Rendered excerpts require live source access but never grant full-text replay. */
+    excerptMessageIds?: string[];
+    /** Rendered selection only. Origin IDs without text are exclusions. */
+    excerptBackground?: string;
+    /** One turn only; never copied to the message manifest. */
     background?: string;
     skipSummary?: boolean;
     excludeHistoricalImages?: boolean;
     expectedSpaceRevision?: number;
 }
+/** Routing and planning must agree on which pins and full messages survive this turn. */
+export function selectContextReferences(selection: ContextSelection, pins?: ContextReference[]) {
+    const excerpts = new Set(selection.excerptMessageIds);
+    const skip = new Set(selection.omittedIds);
+    const explicit = selection.references ?? [];
+    for (const ref of explicit)
+        if (ref.type === "message" && ref.start !== undefined) excerpts.add(ref.id);
+    const background = selection.mode === "strict" ? undefined : pins;
+    // Omitting a pin must not put its full message back into automatic history.
+    for (const ref of background ?? [])
+        if (ref.type === "message" && skip.has(ref.id)) excerpts.add(ref.id);
+    const saved = background?.filter((r) =>
+        !skip.has(r.id) && !(r.type === "message" && excerpts.has(r.id))) ?? [];
+    for (const ref of saved)
+        if (ref.type === "message" && ref.start !== undefined) excerpts.add(ref.id);
+    const references = [...saved, ...explicit].filter((ref) =>
+        ref.type !== "message" || ref.start !== undefined || ref.end !== undefined || !excerpts.has(ref.id));
+    return { saved, references, excerpts, skip };
+}
+
 export interface ContextEntry extends ContextReference {
     /** Only a resolved, user-selected document range can be an edit anchor. */
     origin?: "selection" | "tool";
@@ -58,6 +83,9 @@ export interface SourceCoverage {
     gaps: string[];
 }
 export interface MessageContext {
+    omittedIds?: string[];
+    excludeMemoryIds?: string[];
+    excludeHistoricalImages?: boolean;
     spaceId?: string | null;
     spaceRevision?: number;
     mode: AnswerMode;
@@ -73,6 +101,8 @@ export interface MessageContext {
         | "invalid"
         | "partial";
     summary?: boolean;
+    excerptMessageIds?: string[];
+    excerptBackground?: string;
     memories: { id: string; topic: string; scope: string; revision: number }[];
     historyIds: string[];
     /** Direct edges only. Ancestors are checked through their persisted manifests. */

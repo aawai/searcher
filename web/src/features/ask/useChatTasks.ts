@@ -3,6 +3,8 @@ import {
     isTaskActive,
     mergeTaskEvent,
     type TaskEvent,
+    type TaskCancellation,
+    type TaskControl,
     type TaskRequest,
     type TaskSnapshot,
 } from "@shared/ai/tasks.ts";
@@ -22,11 +24,15 @@ interface Options extends Callbacks {
 }
 interface View {
     tasks: TaskSnapshot[];
+    controls: TaskControl[];
+    reminders: ReadonlySet<string>;
+    recovering: readonly string[];
     error: string | null;
 }
 const root = "/api/ai/tasks";
 const route = (id: string) => root + "/" + encodeURIComponent(id);
 export function chatProgress(task: TaskSnapshot) {
+    if (task.kind !== "chat") return null;
     return task.progress as {
         text?: string;
         meta?: {
@@ -61,13 +67,17 @@ function submissionError(e: unknown) {
 
 // One owner per signed-in account, independent of the visible branch.
 export function createChatObserver(callbacks: Callbacks) {
-    let view: View = { tasks: [], error: null };
+    let reminders = new Set<string>();
+    let view: View = { tasks: [], controls: [], reminders, recovering: [], error: null };
     let publish = () => {};
     let account = new AbortController();
     account.abort();
     let reads = new AbortController();
     const tasks = new Map<string, TaskSnapshot>();
-    const activeIds = new Set<string>();
+    const controls = new Map<string, TaskControl>();
+    // Retain only routing identity during snapshot repair, never stale content.
+    // Images still need snapshot repair but must never block chat delivery.
+    const activeIds = new Map<string, string | null>();
     const settled = new Set<string>();
     let foreground = false;
     const streams = new Map<string, EventSource>();
@@ -75,7 +85,7 @@ export function createChatObserver(callbacks: Callbacks) {
     type PendingRead = {
         timer?: ReturnType<typeof setTimeout>;
         // A lifecycle event can bring a slow poll forward. Never overlap in-flight reads.
-        mode: "poll" | "refresh" | "dirty" | "reauthorize";
+        mode: "poll" | "refresh" | "dirty" | "reauthorize" | "control";
     };
     const pending = new Map<string, PendingRead>();
     const leases = new Map<string, Lease>();
@@ -88,8 +98,15 @@ export function createChatObserver(callbacks: Callbacks) {
     const expirations = new Map<string, ReturnType<typeof setTimeout>>();
     const interrupted = new Set<string>();
     function emit() {
+        const recovering: string[] = [];
+        for (const [id, conversation] of activeIds) {
+            if (conversation && !tasks.has(id)) recovering.push(conversation);
+        }
         view = {
             tasks: Array.from(tasks.values()),
+            controls: Array.from(controls.values()),
+            reminders,
+            recovering,
             error:
                 listError || interrupted.size
                     ? "任务进度暂时中断，请刷新查看最新状态。"
@@ -114,8 +131,22 @@ export function createChatObserver(callbacks: Callbacks) {
         clearTimeout(expirations.get(id));
         expirations.delete(id);
         tasks.delete(id);
+        controls.delete(id);
         if (recheck) schedule(id, 0, "reauthorize");
-        else activeIds.delete(id);
+        else {
+            activeIds.delete(id);
+            if (reminders.has(id)) {
+                reminders = new Set(reminders);
+                reminders.delete(id);
+            }
+        }
+    }
+    function restrict(id: string) {
+        const chat = activeIds.get(id) != null || tasks.get(id)?.kind === "chat";
+        remove(id);
+        if (chat) schedule(id, 100, "control");
+        emit();
+        sync();
     }
     function accept(event: TaskEvent, submitted = false, refreshed = false) {
         const id = event.taskId,
@@ -123,7 +154,7 @@ export function createChatObserver(callbacks: Callbacks) {
         if (revoked.has(id) || (old && event.generation < old.generation))
             return;
         const task = mergeTaskEvent(old, event);
-        if (task.kind !== "chat") {
+        if (task.kind !== "chat" && task.kind !== "image-generation" && task.kind !== "image-editing") {
             ignored.add(id);
             return;
         }
@@ -141,7 +172,7 @@ export function createChatObserver(callbacks: Callbacks) {
         const active = isTaskActive(task.status);
         const notify =
             !active && (submitted || activeIds.has(id)) && !settled.has(id);
-        if (active) activeIds.add(id);
+        if (active) activeIds.set(id, task.kind === "chat" ? task.conversationId : null);
         else {
             stop(id);
             activeIds.delete(id);
@@ -164,18 +195,31 @@ export function createChatObserver(callbacks: Callbacks) {
                 callbacks.onLease(meta.conversationId, lease);
             }
         }
-        if (notify) {
+        if (!active && reminders.has(id)) {
+            reminders = new Set(reminders);
+            reminders.delete(id);
+            if (notify && task.status !== "cancelled" &&
+                task.updatedAt - task.createdAt >= 30_000 &&
+                typeof Notification !== "undefined" && Notification.permission === "granted") {
+                try {
+                    new Notification(task.kind === "chat" ? "对话任务已结束" : "图片任务已结束", { body: "请到任务列表查看状态。" });
+                } catch {
+                    // Some browsers only support service worker notifications.
+                }
+            }
+        }
+        if (notify && task.kind === "chat") {
             settled.add(id);
             callbacks.onSettled(task);
         }
     }
-    function reconnect(id: string) {
+    function reconnect(id: string, control = false) {
         disconnect(id);
         const n = (failures.get(id) ?? 0) + 1;
         failures.set(id, n);
         interrupted.add(id);
         emit();
-        if (n <= 5) schedule(id, 1000 * 2 ** (n - 1));
+        if (n <= 5) schedule(id, 1000 * 2 ** (n - 1), control ? "control" : "refresh");
     }
     function schedule(id: string, delay: number, mode: PendingRead["mode"] = "refresh") {
         if (pending.has(id) || reads.signal.aborted) return;
@@ -185,14 +229,27 @@ export function createChatObserver(callbacks: Callbacks) {
         read.timer = setTimeout(async () => {
             read.timer = undefined;
             try {
+                if (mode === "control") {
+                    const control = await api<TaskControl>(route(id) + "/control", { signal, expectedUserId: callbacks.expectedUserId });
+                    if (signal.aborted || pending.get(id) !== read) return;
+                    if (control.taskId !== id || !control.redacted) throw new Error("任务回执不匹配");
+                    pending.delete(id);
+                    failures.delete(id);
+                    const recovered = interrupted.delete(id);
+                    const old = controls.get(id);
+                    controls.set(id, control);
+                    schedule(id, 10_000, "control");
+                    if (recovered || old?.status !== control.status) emit();
+                    return;
+                }
                 const task = await api<TaskSnapshot>(route(id), { signal, expectedUserId: callbacks.expectedUserId });
                 if (signal.aborted || pending.get(id) !== read) return;
+                if (task.taskId !== id) throw new Error("任务快照不匹配");
                 pending.delete(id);
                 revoked.delete(id);
                 const recovered = interrupted.delete(id);
                 if (
                     !isTaskActive(task.status) ||
-                    task.kind !== "chat" ||
                     typeof EventSource === "undefined"
                 )
                     failures.delete(id);
@@ -200,7 +257,7 @@ export function createChatObserver(callbacks: Callbacks) {
                 accept(task, false, mode === "reauthorize");
                 if (
                     read.mode === "dirty" &&
-                    task.kind === "chat" &&
+                    !ignored.has(id) &&
                     !revoked.has(id)
                 )
                     schedule(id, 100);
@@ -209,11 +266,12 @@ export function createChatObserver(callbacks: Callbacks) {
             } catch (e) {
                 if (signal.aborted || pending.get(id) !== read) return;
                 pending.delete(id);
-                if (inaccessible(e)) {
+                if (mode !== "control" && e instanceof ApiError && e.code === 404) restrict(id);
+                else if (inaccessible(e)) {
                     remove(id);
                     emit();
                     sync();
-                } else reconnect(id);
+                } else reconnect(id, mode === "control");
             }
         }, delay);
     }
@@ -246,9 +304,7 @@ export function createChatObserver(callbacks: Callbacks) {
             if (streams.get(id) !== source) return;
             // The route sends an explicit error frame only on lost access.
             if ("data" in e) {
-                remove(id);
-                emit();
-                sync();
+                restrict(id);
             } else {
                 // A native EventSource error can also be an HTTP authorization failure.
                 revoked.add(id);
@@ -276,6 +332,7 @@ export function createChatObserver(callbacks: Callbacks) {
     function invalidateTask(id: string) {
         if (ignored.has(id) || streams.has(id)) return;
         const waiting = pending.get(id);
+        if (waiting?.mode === "control" || controls.has(id)) return;
         if (waiting && waiting.timer === undefined) {
             waiting.mode = "dirty";
             return;
@@ -300,24 +357,34 @@ export function createChatObserver(callbacks: Callbacks) {
         for (const timer of expirations.values()) clearTimeout(timer);
         expirations.clear();
         tasks.clear();
+        controls.clear();
         ignored.clear();
         listError = false;
         emit();
     }
     async function load(signal: AbortSignal) {
         try {
-            const list = await api<TaskSnapshot[]>(root, { signal, expectedUserId: callbacks.expectedUserId });
+            const list = await api<(TaskSnapshot | TaskControl)[]>(root, { signal, expectedUserId: callbacks.expectedUserId });
             if (signal.aborted) return;
             listFailures = 0;
             listError = false;
-            for (const task of list) accept(task);
+            for (const task of list) {
+                if (!("redacted" in task)) accept(task);
+                else if (!revoked.has(task.taskId) && !tasks.has(task.taskId)) {
+                    remove(task.taskId);
+                    controls.set(task.taskId, task);
+                    schedule(task.taskId, 10_000, "control");
+                }
+            }
             // Recent history is capped; recheck missing active tasks by ID.
-            for (const id of activeIds) if (!tasks.has(id)) schedule(id, 0);
+            for (const id of activeIds.keys()) if (!tasks.has(id)) schedule(id, 0);
             sync();
             emit();
         } catch (e) {
             if (signal.aborted) return;
             if (inaccessible(e)) {
+                activeIds.clear();
+                reminders = new Set();
                 clear();
                 return;
             }
@@ -340,8 +407,9 @@ export function createChatObserver(callbacks: Callbacks) {
     }
     function close() {
         account.abort();
-        clear();
+        reminders = new Set();
         activeIds.clear();
+        clear();
         settled.clear();
         leases.clear();
     }
@@ -365,6 +433,20 @@ export function createChatObserver(callbacks: Callbacks) {
             close();
         };
     }
+    async function setReminder(id: string, enabled: boolean) {
+        const signal = account.signal;
+        if (enabled) {
+            if (typeof Notification === "undefined") return false;
+            if (Notification.permission === "default") await Notification.requestPermission();
+            if (Notification.permission !== "granted") return false;
+        }
+        if (signal.aborted || !activeIds.has(id)) return false;
+        reminders = new Set(reminders);
+        if (enabled) reminders.add(id);
+        else reminders.delete(id);
+        emit();
+        return true;
+    }
     async function submit(input: TaskRequest) {
         const signal = account.signal,
             observation = reads.signal;
@@ -386,7 +468,7 @@ export function createChatObserver(callbacks: Callbacks) {
         if (revoked.has(task.taskId) || (task.expiresAt !== undefined && task.expiresAt <= Date.now()))
             throw new Error("任务已不可访问。");
         if (observation.aborted) {
-            activeIds.add(task.taskId);
+            activeIds.set(task.taskId, task.conversationId);
             schedule(task.taskId, 0);
         } else {
             accept(task, true);
@@ -402,7 +484,7 @@ export function createChatObserver(callbacks: Callbacks) {
         const signal = account.signal,
             observation = reads.signal;
         signal.throwIfAborted();
-        const task = tasks.get(id);
+        const task = tasks.get(id) ?? controls.get(id);
         if (
             !task ||
             !isTaskActive(task.status) ||
@@ -410,16 +492,34 @@ export function createChatObserver(callbacks: Callbacks) {
         )
             return;
         try {
-            const next = await api<TaskSnapshot>(route(id) + "/cancel", {
+            const next = await api<TaskCancellation>(route(id) + "/cancel", {
                 method: "POST",
                 signal,
                 expectedUserId: callbacks.expectedUserId,
             });
             if (observation.aborted) {
-                if (!signal.aborted) schedule(id, 0);
+                if (!signal.aborted) {
+                    if (controls.has(id)) {
+                        stop(id);
+                        schedule(id, 0, "control");
+                    } else schedule(id, 0);
+                }
+                return;
+            }
+            if ("redacted" in task || controls.has(id) || pending.get(id)?.mode === "control") {
+                if (next.taskId !== id) throw new Error("任务回执不匹配");
+                remove(id);
+                emit();
                 return;
             }
             if (revoked.has(id)) return;
+            if ("redacted" in next) {
+                if (next.taskId !== id || task.kind !== "chat") throw new Error("任务回执不匹配");
+                remove(id);
+                emit();
+                return;
+            }
+            if (next.taskId !== id || next.kind !== task.kind) throw new Error("任务快照不匹配");
             accept(next);
             sync();
             emit();
@@ -435,6 +535,7 @@ export function createChatObserver(callbacks: Callbacks) {
     return {
         start,
         refresh,
+        setReminder,
         invalidateTask,
         submit,
         cancel,
@@ -486,6 +587,7 @@ export function useChatTasks({
         running: TaskSnapshot | null = null;
     for (const task of view.tasks) {
         if (
+            task.kind !== "chat" ||
             !conversationId ||
             task.conversationId !== conversationId ||
             !isTaskActive(task.status)
@@ -503,6 +605,8 @@ export function useChatTasks({
     return {
         ...view,
         active,
+        recovering: !!conversationId && view.recovering.includes(conversationId),
+        setReminder: observer.setReminder,
         running,
         submit,
         cancel,

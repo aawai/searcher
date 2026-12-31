@@ -14,12 +14,13 @@ import type {
     GenerationConfig,
     ToolsConfig,
 } from "./types.ts";
-import type { ContextSelection } from "@shared/ai/context.ts";
+import { selectContextReferences, type ContextSelection } from "@shared/ai/context.ts";
 import {
     chatPurposes,
     effectiveCapability,
     matchModelsForRequirements,
     preferredChatModel,
+    pickDefaultAiModel,
     type ModelPurpose,
     type PurposePolicy,
 } from "@shared/ai/capability.ts";
@@ -42,7 +43,7 @@ import type { useAskCapabilities } from "./useAskCapabilities.ts";
 import { useAskDelivery } from "./useAskDelivery.ts";
 import { useSpaces } from "./SpaceNavigator.tsx";
 import { useSpaceResource } from "./space-resource.ts";
-import { pickDefaultModelId } from "./ask-ui-helpers.ts";
+import type { useConversationInteraction } from "./useConversationInteraction.ts";
 
 function mergeScope(data: ConversationFullData | null, result: AiConversationDto) {
     if (!data || data.conversation.id !== result.id) return data;
@@ -53,6 +54,9 @@ function mergeScope(data: ConversationFullData | null, result: AiConversationDto
         conversation: {
             ...row,
             ...conversationRevision(row, result),
+            // Moving or converting clears the persisted background in the same transaction.
+            ...((row.spaceId ?? null) !== (result.spaceId ?? null) || row.historyEnabled !== result.historyEnabled
+                ? { pinnedReferences: undefined, summaryThroughId: undefined } : {}),
             spaceId: result.spaceId,
             historyEnabled: result.historyEnabled,
             temporaryLease: result.temporaryLease,
@@ -85,10 +89,13 @@ interface Options {
     historyEnabled: boolean;
     setHistoryEnabled: (v: boolean) => void;
     instruction: string | null;
+    requestDraftSwitch: (proceed: () => void) => void;
     onDraftSwitch: () => void;
     retryOpen: (id: string) => Promise<void>;
     tools: ToolsConfig;
-    setTools: React.Dispatch<React.SetStateAction<ToolsConfig>>;
+    choice: ReturnType<typeof useConversationInteraction>;
+    saveDefaults: () => Promise<void>;
+    manageModels?: () => void;
     generation: GenerationConfig;
     models: AiModelDto[];
     model: AiModelDto | null;
@@ -98,9 +105,52 @@ interface Options {
     runtime: ReturnType<typeof useAskCapabilities>;
     clearReasoning: () => void;
     onDefault: (id: string | null) => void;
-    onSelectModel?: (id: string, opts?: { automatic?: boolean }) => void;
 }
+const capabilityLabels: Record<ModelPurpose, string> = {
+    chat: "对话",
+    vision: "识别图片",
+    tools: "调用工具",
+    reasoning: "推理",
+    nativeWebSearch: "联网搜索",
+    imageGeneration: "生成图片",
+    imageEditing: "编辑图片",
+};
 const emptyMessages: ConversationFullData["messages"] = [];
+
+function turnScope(
+    context: ContextSelection,
+    pins: AiConversationDto["pinnedReferences"],
+    tools: ToolsConfig,
+) {
+    const { excerpts, references } = selectContextReferences(context, pins);
+    // An explicit reading scope replaces broad document search, not the user's preference.
+    const scoped = tools.documents && (context.sources?.length || references.length);
+    return { excerpts, tools: scoped ? { ...tools, documents: false } : tools };
+}
+
+function replaysImage(
+    nodes: ReadonlyMap<string, ConversationFullData["messages"][number]>,
+    leaf: string | null | undefined,
+    context: ContextSelection,
+    excerpts: ReadonlySet<string>,
+    summaryThroughId?: string,
+) {
+    if (context.mode === "strict" || context.excludeHistoricalImages) return false;
+    const boundary = !context.skipSummary && !context.omittedIds?.length && !context.excludeMemoryIds?.length &&
+        !excerpts.size
+        ? summaryThroughId : undefined;
+    let cursor = leaf;
+    for (let remaining = nodes.size; cursor && cursor !== boundary && remaining; remaining--) {
+        const message = nodes.get(cursor);
+        if (!message) break;
+        if (message.role === "user" && !message.excluded && message.status !== "failed" && message.status !== "streaming" &&
+            !excerpts.has(cursor) &&
+            (message.hasImageInput || message.parts?.some(p => p.type === "attachment" && p.mimeType.startsWith("image/"))))
+            return true;
+        cursor = message.parentMessageId;
+    }
+    return false;
+}
 export function useAskSession(options: Options) {
     const can = useAiAccess();
     const authSession = useOptionalAppState()?.authSession;
@@ -130,7 +180,18 @@ export function useAskSession(options: Options) {
         conversation?.historyEnabled ?? options.historyEnabled;
     const [home, setHome] = useState<string | null>(null);
     const [moving, setMoving] = useState<AiConversationDto>();
-    const [image, setImage] = useState<{ id: string; prompt: string }>();
+    const imageDraft = useRef(false);
+    const [imageSurface, setImageSurface] = useState<"inline" | "generate" | "edit">();
+    const [image, setImage] = useState<{
+        id: string; kind: "generate" | "gallery"; prompt?: string;
+    }>();
+    function openImage(kind: "generate" | "gallery", prompt?: string) {
+        if (kind === "generate" && view.side) {
+            onError("请返回主线后生成图片，单独讨论不会写入主线。");
+            return;
+        }
+        setImage({ id: createRandomId(), kind, prompt });
+    }
     const [waiting, setWaiting] = useState<string>();
     const [pending, setPending] = useState<
         Omit<NewDraft, "notes"> & Partial<Pick<NewDraft, "notes">>
@@ -153,6 +214,7 @@ export function useAskSession(options: Options) {
             !!(
                 inputRef.current.trim() ||
                 attachments.current ||
+                imageDraft.current ||
                 editor.draft.current?.refs.length ||
                 editor.draft.current?.limits
             ),
@@ -205,6 +267,10 @@ export function useAskSession(options: Options) {
         },
     });
     const { draft } = editor;
+    const interactionError = options.choice.error;
+    useEffect(() => {
+        if (interactionError) void view.refresh();
+    }, [interactionError]);
     const tasks = useChatTasks({
         accountId,
         conversationId: id,
@@ -236,6 +302,7 @@ export function useAskSession(options: Options) {
         ) {
             if (binding.current === tracked.taskId) return;
             binding.current = tracked.taskId;
+            options.choice.adopt(meta.conversationId);
             if (meta.temporaryLease)
                 void leaseOwner.acquire(
                     meta.conversationId,
@@ -264,19 +331,49 @@ export function useAskSession(options: Options) {
         spaces.epoch,
         accountId ?? "",
     );
-    const [vision, setVision] = useState(false);
-    const tools = space?.toolPreference === "off" ? {} : options.tools;
+    const [draftVision, setVision] = useState(false);
+    // The composer clears attachments while submission is pending. A new
+    // draft must not change the recipient of the already submitted request.
+    const [heldVision, setHeldVision] = useState<boolean>();
+    const nodes = useMemo(() => new Map(messages.map(m => [m.id, m])), [messages]);
+    const leaf = view.side ? view.leaf : conversation?.activeLeafMessageId;
+    const summary = view.side ? undefined : conversation?.summaryThroughId;
+    const toolsBlocked = space?.toolPreference === "off"
+        ? "此空间已关闭工具"
+        : editor.selection.mode === "strict" ? "仅依据资料时不使用其他工具" : null;
+    const tools = toolsBlocked ? {} : options.tools;
+    const pins = conversation?.pinnedReferences;
+    const turn = useMemo(() => turnScope(editor.selection, pins, tools), [editor.selection, pins, tools]);
+    const historyVision = useMemo(() => replaysImage(nodes, leaf, editor.selection, turn.excerpts, summary),
+        [nodes, leaf, editor.selection, turn.excerpts, summary]);
+    const vision = heldVision ?? (draftVision || historyVision);
     const { data: capabilities, status, isCurrent } = options.runtime;
     const defaults = capabilities?.defaults;
-    const purposes = chatPurposes({
-        vision,
-        tools,
-        reasoningEffort: options.generation.reasoningEffort,
-    });
-    const preferred = preferredChatModel(purposes, policy.data?.defaults, defaults)
-        ?? pickDefaultModelId(options.models);
-    const target = options.models.find((m) => m.id === preferred);
+    const effort = options.generation.reasoningEffort;
+    const { documents, apps, images, webSearch } = turn.tools;
+    const purposes = useMemo(() => chatPurposes({
+        vision, tools: { documents, apps, images, webSearch }, reasoningEffort: effort,
+    }), [vision, documents, apps, images, webSearch, effort]);
+    const scoped = policy.data?.defaults;
+    function defaultFor(requested: ModelPurpose[]) {
+        const preferred = preferredChatModel(requested, scoped, defaults);
+        return preferred === undefined ? pickDefaultAiModel(options.models, capabilities?.withdrawnDefault)
+            : options.models.find(m => m.id === preferred) ?? null;
+    }
+    const target = defaultFor(purposes);
     const automatic = !options.modelPinned;
+    const choice = options.choice;
+    const spacePurpose = purposes.find((key) => scoped?.[key] !== undefined);
+    const userPurpose = purposes.find((key) => defaults?.[key] !== undefined);
+    const source = !automatic
+        ? choice.value.modelPk === undefined ? "沿用上次模型" : "固定在此对话"
+        : spacePurpose ? "自动 · 空间专项"
+          : userPurpose ? "自动 · 个人专项"
+          : scoped?.chat !== undefined ? "自动 · 空间对话默认"
+          : defaults?.chat !== undefined ? "自动 · 个人对话默认"
+          : target?.isDefault ? "自动 · 服务商默认对话"
+          : capabilities?.withdrawnDefault ? "默认对话模型已下架"
+          : "自动 · 可用对话模型";
     function recipientFor(purpose: ModelPurpose) {
         if (!automatic || options.lockedProviderId) return model;
         const id = preferredChatModel([purpose], policy.data?.defaults, defaults);
@@ -287,40 +384,25 @@ export function useAskSession(options: Options) {
         return !!recipient && effectiveCapability(recipient, purpose);
     };
     const reasoningModel = recipientFor("reasoning");
-    const effort = options.generation.reasoningEffort;
     const externalWebSearch = Boolean(capabilities?.webSearch?.externalConfigured ?? capabilities?.tools.webSearch);
     const lockedProviderId = options.lockedProviderId ?? null;
-    const autoPool = useMemo(
-        () =>
-            lockedProviderId
-                ? options.models.filter((m) => m.providerId === lockedProviderId)
-                : options.models,
-        [options.models, lockedProviderId],
-    );
-    // History can adapt to attachments only within the original provider.
-    const baseAutoTarget = useMemo(() => {
-        if (lockedProviderId) {
-            if (model && model.providerId === lockedProviderId) return model;
-            return null;
-        }
-        return target ?? null;
-    }, [lockedProviderId, model, target]);
-    const autoMatch = useMemo(
-        () =>
-            matchModelsForRequirements({
-                models: autoPool,
-                currentModel: baseAutoTarget,
-                required: purposes,
-                externalWebSearch,
-                reasoningEffort: effort,
-            }),
-        [autoPool, baseAutoTarget, purposes, externalWebSearch, effort],
-    );
-    const autoTarget = useMemo(() => {
-        if (!baseAutoTarget) return null;
-        if (autoMatch.compatible) return baseAutoTarget;
-        return autoMatch.sameProviderCandidate ?? baseAutoTarget;
-    }, [baseAutoTarget, autoMatch]);
+    function nativeProblem(candidate: AiModelDto, required: ModelPurpose[]) {
+        return automatic && required.includes("nativeWebSearch") &&
+            (scoped?.nativeWebSearch ?? defaults?.nativeWebSearch) === candidate.id &&
+            !effectiveCapability(candidate, "nativeWebSearch")
+            ? "默认模型的原生联网不可用，请重新选择模型或关闭联网搜索。" : null;
+    }
+    const automaticTarget = useCallback((preferred: AiModelDto | null, required: ModelPurpose[]) => {
+        // Historical recipients may adapt only within the original provider.
+        const base = lockedProviderId ? model?.providerId === lockedProviderId ? model : null : preferred;
+        if (!base) return null;
+        const candidate = matchModelsForRequirements({
+            models: options.models, currentModel: base, required, externalWebSearch, reasoningEffort: effort,
+        }).sameProviderCandidate;
+        return candidate ?? base;
+    }, [lockedProviderId, model, options.models, externalWebSearch, effort]);
+    const autoTarget = useMemo(() => automatic ? automaticTarget(target, purposes) : null,
+        [automatic, automaticTarget, target, purposes]);
     const activeForGap = automatic && autoTarget ? autoTarget : model;
     const match = useMemo(
         () =>
@@ -334,15 +416,12 @@ export function useAskSession(options: Options) {
             }),
         [options.models, activeForGap, purposes, externalWebSearch, effort],
     );
-    const capabilityLabels: Record<ModelPurpose, string> = {
-        chat: "对话",
-        vision: "识别图片",
-        tools: "调用工具",
-        reasoning: "推理",
-        nativeWebSearch: "联网搜索",
-        imageGeneration: "生成图片",
-        imageEditing: "编辑图片",
-    };
+    const incompatibility = useCallback((candidate: AiModelDto) => {
+        const { missing } = matchModelsForRequirements({
+            models: [], currentModel: candidate, required: purposes, externalWebSearch, reasoningEffort: effort,
+        });
+        if (missing.length) return "不支持" + missing.map(p => capabilityLabels[p]).join("、");
+    }, [purposes, externalWebSearch, effort]);
     const missingForDraft = match.missing;
     const invalidEffort = effort && missingForDraft.includes("reasoning");
     const suggestedModel = match.sameProviderCandidate ?? match.anyCandidate;
@@ -352,7 +431,7 @@ export function useAskSession(options: Options) {
                   reason: `当前模型不支持${missingForDraft.map((p) => capabilityLabels[p]).join("、")}`,
                   suggestedModel,
                   switchToSuggested: suggestedModel
-                      ? () => options.onSelectModel?.(suggestedModel.id)
+                      ? () => choice.change({ ...choice.value, modelPk: suggestedModel.id })
                       : undefined,
               }
             : null;
@@ -380,6 +459,7 @@ export function useAskSession(options: Options) {
               : !can("chat", "send") &&
                   (view.side ||
                       selection?.background ||
+                      selection?.excerptMessageIds?.length ||
                       selection?.references?.some(
                           (r) =>
                               r.type === "conversation" || r.type === "message",
@@ -388,23 +468,25 @@ export function useAskSession(options: Options) {
                 : null;
     const historyGuard = !accountId || draft.revoked
         ? "重新登录后才能发送。"
+        : choice.saving ? "正在保存对话设置…"
+        : choice.error ? "对话设置未保存，请核对最新设置后重试。"
         : status === "failed"
           ? "请重试读取模型设置。"
           : status !== "ready" || (automatic && autoTarget && autoTarget.id !== model?.id) || !ready || policy.loading || !!(routeId && routeId !== id)
           ? "正在读取对话设置…"
           : scopeError ||
-            (model && missingForDraft.some((purpose) => purpose !== "vision") ? unsupported : null) ||
             (view.side && !can("chat", "send")
                 ? "旁支已暂停，请返回主线。"
                 : waiting
                   ? "后台任务正在建立对话…"
-                  : !model || !effectiveCapability(model, "chat")
+                  : !automatic && (!model || !effectiveCapability(model, "chat"))
                     ? "请选择可用的对话模型。"
                     : null);
     const guard =
         historyGuard ||
         (draft.superseded ? "草稿已在其他窗口更新，请先选择保留的版本。" : null) ||
-        (vision && !match.compatible ? unsupported : null) ||
+        (!model || !effectiveCapability(model, "chat") ? "请选择可用的对话模型。"
+            : nativeProblem(model, purposes) ?? (!match.compatible ? unsupported : null)) ||
         restricted(editor.selection) ||
         editor.referenceError ||
         (editor.missingBackground
@@ -428,7 +510,28 @@ export function useAskSession(options: Options) {
         systemInstruction: conversation
             ? (conversation.systemInstruction ?? null)
             : options.instruction,
-        tools,
+        tools: turn.tools,
+        interaction: historyEnabled && can("chat", "write") ? choice.value : undefined,
+        automaticModel: automatic,
+        draftVision,
+        routeHistory(original, previous, attachments) {
+            const { tools: historyTools, excerpts } = turnScope(previous, pins,
+                space?.toolPreference === "off" || previous.mode === "strict" ? {} : options.tools);
+            const requested = chatPurposes({
+                vision: attachments?.some(a => a.type === "image") || replaysImage(nodes, original.parentMessageId, previous, excerpts),
+                tools: historyTools,
+                reasoningEffort: effort,
+            });
+            const recipient = automatic ? automaticTarget(defaultFor(requested), requested) : model;
+            const compatible = recipient && !nativeProblem(recipient, requested) && matchModelsForRequirements({
+                models: [], currentModel: recipient, required: requested, externalWebSearch, reasoningEffort: effort,
+            }).compatible;
+            return { model: compatible ? recipient : null, tools: historyTools };
+        },
+        onAdopt: choice.adopt,
+        inheritedTools: (["documents", "apps", "webSearch"] as const)
+            .filter((tool) => options.tools[tool] && choice.value.tools?.[tool] === undefined),
+        holdVision: (hold) => setHeldVision(hold ? vision : undefined),
         generation: options.generation,
         context: editor.selection,
         isCurrent,
@@ -493,16 +596,18 @@ export function useAskSession(options: Options) {
         setVision(false);
     }
     function prepare(value: NewDraft, replaceNotes = false) {
-        draft.newDraft();
-        setHome(null);
-        options.closeDrawer();
-        setNewSpace(value.temporary ? null : (value.spaceId ?? null));
-        options.setHistoryEnabled(!value.temporary);
-        // A carried selection owns its references. Workbench edits, including
-        // removing the final document, explicitly replace that list.
-        setPending({
-            ...value,
-            notes: replaceNotes || value.notes.length ? value.notes : undefined,
+        options.requestDraftSwitch(() => {
+            draft.newDraft();
+            setHome(null);
+            options.closeDrawer();
+            setNewSpace(value.temporary ? null : (value.spaceId ?? null));
+            options.setHistoryEnabled(!value.temporary);
+            // A carried selection owns its references. Workbench edits, including
+            // removing the final document, explicitly replace that list.
+            setPending({
+                ...value,
+                notes: replaceNotes || value.notes.length ? value.notes : undefined,
+            });
         });
     }
     function create(value: NewDraft) {
@@ -515,22 +620,30 @@ export function useAskSession(options: Options) {
             void navigate(routes.ask, { state });
         } else prepare(value);
     }
+    // An unnamed first send owns a snapshot until the server binds it. A local
+    // change in this interval would otherwise disappear when the saved row arrives.
+    const bindingChoices = !id && !!(delivery.busy || streaming || waiting);
     function apply(value: WorkbenchDraft) {
+        if ((bindingChoices || choice.saving) && value.tool) {
+            onError("正在保存对话设置，请稍后再更改工具。");
+            return false;
+        }
         if (!conversation) {
             if (value.spaceId && !historyEnabled) {
                 onError("请先切换为保留历史的对话。");
-                return;
+                return false;
             }
             if ((value.spaceId ?? null) !== spaceId) {
                 prepare({ ...value, selection: editor.selection }, true);
-                return;
+                return true;
             }
         }
         editor.replace(value.draft, editor.selection, value.notes);
         if (value.image)
-            setImage({ id: createRandomId(), prompt: value.draft });
+            openImage("generate", value.draft);
         if (value.tool)
-            options.setTools((old) => ({ ...old, [value.tool!]: true }));
+            choice.changeTools({ ...options.tools, [value.tool]: true }, options.tools);
+        return true;
     }
     useEffect(() => {
         if (routeId || id || !accountId || !ready) return;
@@ -547,9 +660,9 @@ export function useAskSession(options: Options) {
             true,
         );
         if (pending.image)
-            setImage({ id: createRandomId(), prompt: pending.draft });
+            openImage("generate", pending.draft);
         if (pending.tool)
-            options.setTools((old) => ({ ...old, [pending.tool!]: true }));
+            choice.changeTools({ ...options.tools, [pending.tool]: true }, options.tools);
     }, [pending, id, routeId]);
     useLayoutEffect(() => {
         if (!view.side || !sideDraft) return;
@@ -626,6 +739,24 @@ export function useAskSession(options: Options) {
         moved,
         applyHistoryMode,
         image,
+        imageSurface,
+        imageDraft,
+        setImageSurface,
+        openImage,
+        clearImage: useCallback(() => setImage(undefined), []),
+        choice: bindingChoices ? { ...choice, saving: true } : choice,
+        source,
+        automatic,
+        incompatibility,
+        purposes,
+        tools,
+        toolsBlocked,
+        manageModels: options.manageModels,
+        saveDefaults: options.saveDefaults,
+        enableWebSearch: space?.toolPreference !== "off" && !bindingChoices && !choice.saving &&
+            (capable("nativeWebSearch") || (capabilities?.tools.webSearch && capable("tools")))
+            ? () => choice.changeTools({ ...options.tools, webSearch: true }, options.tools)
+            : undefined,
         branchId,
         waiting,
         refreshHistory,
@@ -637,8 +768,10 @@ export function useAskSession(options: Options) {
         create,
         setNewSpace,
         makeIndependent() {
-            draft.makeIndependent();
-            setNewSpace(null);
+            options.requestDraftSwitch(() => {
+                draft.makeIndependent();
+                setNewSpace(null);
+            });
         },
         setBring,
         setSideDraft,

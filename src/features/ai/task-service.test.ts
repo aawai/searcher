@@ -28,7 +28,6 @@ const request = {
     kind: "test",
     requestKey: "once",
     payload: { question: "hello" },
-    confirmUnknownCost: true,
 };
 const quote = { upperMicros: 100, currency: "USD", priceVersion: "2026-01" };
 function register(service: AiTaskService, execute: TaskExecutor["execute"]) {

@@ -19,6 +19,7 @@ import type { ChatStreamRequest } from "./types.ts";
 
 import { checkTaskAnswer, createConversation } from "./chat-persistence.ts";
 import { checkChatReferences } from "./chat-plan.ts";
+import { chatRoute } from "./provider-service.ts";
 import { assertVisible } from "./task-state.ts";
 import { projectMessage } from "@shared/ai/projection.ts";
 import { requireBranch } from "./branch.ts";
@@ -37,7 +38,8 @@ function chatDisclosure(plan: PreparedChat) {
     if (manifest.summary) scopes.push("阶段摘要");
     if (manifest.historyIds.length) scopes.push("空间历史消息");
     if (plan.crossProvider) scopes.push("跨服务商转发历史消息");
-    if (manifest.references.some((ref) => ref.origin !== "tool") || request.context?.background) scopes.push("所选引用");
+    if (manifest.references.some((ref) => ref.origin !== "tool") ||
+        manifest.excerptBackground || request.context?.background) scopes.push("所选引用");
     if (manifest.retrieved.length || manifest.coverage.length) scopes.push("知识资料");
     if (request.attachments?.some((a) => a.type === "text")) scopes.push("本次文本附件");
     if (request.attachments?.some((a) => a.type === "image")) scopes.push("本次图片附件");
@@ -139,6 +141,8 @@ export class ChatTaskExecutor implements TaskExecutor {
                 // Store the checked scope with the queued payload.
                 const { branch } = plan;
                 Object.assign(payload, {
+                    ...(!request.providerId && !request.modelId
+                        ? { automaticModel: true } : {}),
                     providerId: plan.target.provider.id,
                     modelId: plan.target.model.modelId,
                     configurationId: plan.target.configurationId,
@@ -160,6 +164,7 @@ export class ChatTaskExecutor implements TaskExecutor {
         return {
             recipients: search ? [search, publicWebRecipient] : undefined,
             disclosure: chatDisclosure(plan),
+            localOnly: plan.preview.expectedCalls === 0 ? true : undefined,
             providerId: plan.target.provider.id,
             modelId: plan.target.model.modelId,
             conversationId: request.conversationId,
@@ -207,6 +212,7 @@ export class ChatTaskExecutor implements TaskExecutor {
             const inSpace = plan.spaceId || manifest.memories.length || manifest.historyIds.length;
             const hasSources = manifest.references.some((r) => r.type === "source");
             const extendedChat = request.sideThreadId || request.context?.background ||
+                manifest.excerptMessageIds?.length ||
                 manifest.summary || manifest.references.some(
                     (r) => r.type === "message" || r.type === "conversation",
                 );
@@ -218,6 +224,17 @@ export class ChatTaskExecutor implements TaskExecutor {
                 requireSharedApproval(db, plan.target.provider.id);
         }
         plan.guard(db, phase === "submit" || phase === "claim");
+        if (phase === "claim" && plan.request.automaticModel) {
+            // A restarted worker has no in-memory plan. Bind recovery to the same
+            // server-selected purposes and route, never to caller-supplied hints.
+            const route = {
+                preferred: plan.preferred,
+                spaceId: plan.spaceId,
+                fingerprint: plan.target.routingFingerprint,
+            };
+            db.prepare("UPDATE ai_tasks SET target_json=json_set(target_json,'$.chatRoute',json(?)) WHERE id=? AND user_id=?")
+                .run(JSON.stringify(route), input.taskId, input.userId);
+        }
         if (!plan.branch && phase !== "submit") {
             const binding = db
                 .prepare(
@@ -251,19 +268,19 @@ export class ChatTaskExecutor implements TaskExecutor {
     interrupt(db: DatabaseSync, { taskId, userId, payload }: TaskIdentity) {
         const row = db
             .prepare(
-                `SELECT m.id, m.conversation_id, t.progress_json, c.revision
+                `SELECT m.id, m.conversation_id, t.progress_json, c.revision,
+                    json_extract(t.target_json,'$.chatRoute') AS route
              FROM ai_messages m JOIN ai_tasks t ON t.id=m.task_id AND t.conversation_id=m.conversation_id
              JOIN ai_conversations c ON c.id=m.conversation_id AND c.user_id=t.user_id
              WHERE t.id=? AND t.user_id=? AND m.role='assistant' AND m.status='streaming'`,
             )
             .get(taskId, userId);
-        if (!row) return;
-        const progress = row.progress_json
+        const progress = row?.progress_json
             ? (JSON.parse(String(row.progress_json)) as ChatProgress)
             : undefined;
         let text = "";
         if (
-            progress?.text &&
+            row && progress?.text &&
             progress.meta?.assistantMessageId === row.id &&
             progress.meta.revision === row.revision
         ) {
@@ -274,12 +291,16 @@ export class ChatTaskExecutor implements TaskExecutor {
                     String(row.conversation_id),
                     this.#deps.now(),
                 );
-                checkChatReferences(
-                    db,
-                    userId,
-                    parseChatRequest(payload),
-                    this.#deps.now(),
-                );
+                const request = parseChatRequest(payload);
+                const plan = this.#plans.get(payload as object);
+                if (plan) {
+                    plan.guard(db, false);
+                } else if (row.route || request.automaticModel) {
+                    const route = row.route && JSON.parse(String(row.route));
+                    if (!route || chatRoute(db, userId, route.spaceId, route.preferred) !== route.fingerprint)
+                        throw new AiServiceError("自动模型已变化，无法恢复回答。", 409);
+                }
+                checkChatReferences(db, userId, request, this.#deps.now());
                 const context = checkTaskAnswer(
                     db,
                     userId,
@@ -297,11 +318,10 @@ export class ChatTaskExecutor implements TaskExecutor {
                 // Revocation wins over recovery, including the task's previous checkpoint.
             }
         }
-        if (!text) {
-            db.prepare("DELETE FROM ai_messages WHERE id=?").run(row.id);
-            db.prepare("UPDATE ai_tasks SET progress_json=NULL WHERE id=?").run(
-                taskId,
-            );
+        if (!row || !text) {
+            if (row) db.prepare("DELETE FROM ai_messages WHERE id=?").run(row.id);
+            db.prepare("UPDATE ai_tasks SET progress_json=NULL, result_id=NULL WHERE id=? AND user_id=? AND (progress_json IS NOT NULL OR result_id IS NOT NULL)")
+                .run(taskId, userId);
             return;
         }
         db.prepare(
@@ -324,7 +344,12 @@ export class ChatTaskExecutor implements TaskExecutor {
         let storedRefs = plan.manifest.references.length;
         const checkpoint = () =>
             ctx.checkpoint(progress, (db) => {
-                plan.guard(db, false);
+                plan.guardProgress(db);
+                if (plan.resultRejected) {
+                    progress.text = "";
+                    delete progress.step;
+                    return;
+                }
                 // Persist the provenance before any text derived from a tool can be observed.
                 if (
                     storedRefs !== plan.manifest.references.length ||
@@ -359,6 +384,11 @@ export class ChatTaskExecutor implements TaskExecutor {
         );
         for await (const event of stream) {
             if (event.event === "done" || ctx.signal.aborted) continue;
+            if (plan.resultRejected) {
+                // Live stream checks run even between throttled checkpoints.
+                if (progress.text || progress.step) await checkpoint();
+                continue;
+            }
             if (event.event === "meta") {
                 progress.meta = event.data as ChatProgress["meta"];
                 await checkpoint();
@@ -375,7 +405,8 @@ export class ChatTaskExecutor implements TaskExecutor {
             } else if (storedRefs !== plan.manifest.references.length) {
                 await checkpoint();
             }
-            if (!ctx.signal.aborted) this.#live.get(ctx.taskId)?.(event);
+            if (!ctx.signal.aborted && !plan.resultRejected)
+                this.#live.get(ctx.taskId)?.(event);
         }
         if (!terminal)
             throw new AiServiceError("对话没有返回终态，请核对任务状态。", 409);

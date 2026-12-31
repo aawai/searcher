@@ -36,8 +36,7 @@ import {
 } from "../../components/ui/tooltip.tsx";
 import { AssistantMarkdown } from "./AssistantMarkdown.tsx";
 import { MessageDetailsDialog } from "./MessageDetailsDialog.tsx";
-import { AnswerEvidence, MessageActions, reusable } from "./AnswerActions.tsx";
-import { SaveToNoteDialog } from "./SaveToNoteDialog.tsx";
+import { AnswerEvidence, MessageActions, reusable, useAnswerActions } from "./AnswerActions.tsx";
 import { AskBranchPager } from "./SearcherUserMessage.tsx";
 import type { AskMessageDto } from "./types.ts";
 import { orderSources } from "../inline-ai/inline-answer.ts";
@@ -45,10 +44,8 @@ import { routes } from "../../app/routes.ts";
 import { sanitizeFailureReason } from "./assistant-message-adapter.ts";
 import { useStreamingCadence } from "./streaming-cadence.ts";
 import {
-    extractMessageMetrics,
     formatDurationMs,
     formatLiveElapsedMs,
-    formatTimingSummary,
 } from "./timing.ts";
 
 const TOOL_LABELS: Record<string, string> = {
@@ -154,11 +151,14 @@ export const SearcherAssistantMessage = memo(
         const { navigate } = usePageHost();
         const [detailsOpen, setDetailsOpen] = useState(false);
         const detailsAnchorRef = useRef<HTMLElement | null>(null);
-        const [saveNoteOpen, setSaveNoteOpen] = useState(false);
+        const actions = useAnswerActions();
         const [toolsExpanded, setToolsExpanded] = useState(false);
 
         // Extract tool calls, tool results, and sources from parts
         const messageParts = rawMessage?.parts;
+        const hasImageResult = messageParts?.some((part) =>
+            part.type === "image-result" || part.type === "image-deleted"
+        );
         const { toolCallParts, toolResultParts, allSources, hasPendingTool } =
             useMemo(() => {
                 const parts = messageParts ?? [];
@@ -195,27 +195,12 @@ export const SearcherAssistantMessage = memo(
         const thinkingLabel = hasPendingTool ? "调用工具…" : "思考中…";
         const canSaveToNote =
             !!rawMessage && reusable(rawMessage) && hasContent;
-        const messageMetrics = useMemo(
-            () => extractMessageMetrics(messageParts),
-            [messageParts],
-        );
         const setDetailsAnchorRef = useCallback((node: HTMLElement | null) => {
             detailsAnchorRef.current = node;
         }, []);
         const handleToggleDetails = useCallback(() => {
             setDetailsOpen((prev) => !prev);
         }, []);
-        const handleOpenSaveNote = useCallback(() => {
-            setSaveNoteOpen(true);
-        }, []);
-        const handleOpenDocument = useCallback(
-            (documentId: string) => {
-                void navigate(routes.home, {
-                    state: { openDocumentId: documentId },
-                });
-            },
-            [navigate],
-        );
 
         const {
             exitingThinkingLabel,
@@ -519,7 +504,7 @@ export const SearcherAssistantMessage = memo(
                                 )}
                             </div>
                         </div>
-                        <ActionBarPrimitive.Root className="ask-interrupted-banner__actions flex shrink-0 items-center">
+                        {!hasImageResult && <ActionBarPrimitive.Root className="ask-interrupted-banner__actions flex shrink-0 items-center">
                             <ActionBarPrimitive.Reload asChild>
                                 <Button
                                     type="button"
@@ -537,7 +522,7 @@ export const SearcherAssistantMessage = memo(
                                     重试
                                 </Button>
                             </ActionBarPrimitive.Reload>
-                        </ActionBarPrimitive.Root>
+                        </ActionBarPrimitive.Root>}
                     </div>
                 )}
 
@@ -581,13 +566,14 @@ export const SearcherAssistantMessage = memo(
                         />
                         <AssistantActionButton
                             action="save-answer"
-                            label="存为文档"
+                            label="保存到"
                             icon={<FilePlus2 size="1em" className="icon-sm" />}
-                            disabled={!canSaveToNote}
-                            onClick={handleOpenSaveNote}
+                            disabled={!canSaveToNote || !actions}
+                            onClick={() => rawMessage && actions?.select("save", rawMessage)}
                         />
-                        {!isInterrupted && !isFailed && (
+                        {!hasImageResult && !isInterrupted && !isFailed && (
                             <AssistantActionButton
+                                action="regenerate"
                                 label="重新生成"
                                 icon={
                                     <ChromeIcon
@@ -605,47 +591,14 @@ export const SearcherAssistantMessage = memo(
                             />
                         )}
                         {rawMessage && <MessageActions message={rawMessage} />}
-                        {rawMessage &&
-                            (isStreamingMessage || !messageMetrics) && (
-                                <span
-                                    ref={setDetailsAnchorRef}
-                                    className="inline-flex"
-                                >
-                                    <AssistantActionButton
-                                        label="消息详情"
-                                        icon={
-                                            <Info
-                                                size="1em"
-                                                className="icon-sm"
-                                            />
-                                        }
-                                        onClick={handleToggleDetails}
-                                    />
-                                </span>
-                            )}
-                        {!isStreamingMessage && messageMetrics && (
-                            <Tooltip>
-                                <TooltipTrigger
-                                    render={
-                                        <button
-                                            ref={setDetailsAnchorRef}
-                                            type="button"
-                                            className="ask-duration-meta"
-                                            aria-label={`耗时 ${formatDurationMs(
-                                                messageMetrics.durationMs,
-                                            )}，点击查看消息详情`}
-                                            onClick={handleToggleDetails}
-                                        >
-                                            {formatDurationMs(
-                                                messageMetrics.durationMs,
-                                            )}
-                                        </button>
-                                    }
+                        {rawMessage && (
+                            <span ref={setDetailsAnchorRef} className="inline-flex">
+                                <AssistantActionButton
+                                    label="消息详情"
+                                    icon={<Info size="1em" className="icon-sm" />}
+                                    onClick={handleToggleDetails}
                                 />
-                                <TooltipContent>
-                                    {formatTimingSummary(messageMetrics)}
-                                </TooltipContent>
-                            </Tooltip>
+                            </span>
                         )}
                     </ActionBarPrimitive.Root>
                 </div>
@@ -659,17 +612,6 @@ export const SearcherAssistantMessage = memo(
                     />
                 )}
 
-                {rawMessage && (
-                    <SaveToNoteDialog
-                        messageId={rawMessage.id}
-                        context={rawMessage.context}
-                        open={saveNoteOpen}
-                        onOpenChange={setSaveNoteOpen}
-                        content={contentText}
-                        sources={allSources}
-                        onOpenDocument={handleOpenDocument}
-                    />
-                )}
             </MessagePrimitive.Root>
         );
     },

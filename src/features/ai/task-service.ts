@@ -1,9 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
 import { projectMessage } from "@shared/ai/projection.ts";
 import type { DatabaseStore } from "../../db/database.ts";
+import type { ImageRecoveryScope, ImageRequest, RecoveredImageDraft } from "@shared/ai/image-studio.ts";
 import {
     isTaskActive,
     type TaskBudget,
+    type TaskCancellation,
+    type TaskControl,
     type TaskRequest,
     type TaskSnapshot,
     type UsageLimits,
@@ -70,9 +73,11 @@ export type {
 function compatible(target: TaskTarget, next: TaskTarget) {
     if (
         target.authorizationVersion !== next.authorizationVersion ||
+        target.localOnly !== next.localOnly ||
         target.disclosure?.scope !== next.disclosure?.scope ||
         target.disclosure?.spaceId !== next.disclosure?.spaceId ||
         !!target.disclosure?.eachTime !== !!next.disclosure?.eachTime ||
+        (target.recipients?.length ?? 0) !== (next.recipients?.length ?? 0) ||
         (target.recipients ?? []).some(
             (entry) =>
                 !next.recipients?.some(
@@ -107,7 +112,10 @@ const taskSnapshot = taskReader(
     "budget_json", "status", "generation", "seq", "progress_json", "result_id",
     "reason", "created_at", "updated_at", "terminal_at",
 );
-const taskPayload = taskReader("conversation_id", "payload_json");
+const taskPayload = taskReader("conversation_id", "payload_json", "status");
+const taskKind = taskReader("kind");
+const controlState = taskReader("kind", "status", "conversation_id");
+const imageRequest = taskReader("kind", "conversation_id", "status", "payload_json", "progress_json", "result_id", "terminal_at");
 const priorTask = taskReader("target_json", "result_id", "status", "conversation_id");
 type TaskState = Pick<TaskRow, "status" | "generation" | "conversation_id">;
 
@@ -311,11 +319,10 @@ export class AiTaskService {
                 }
                 guardTaskStage(db, userId, request.kind, input.payload, target);
                 executor.guard?.(db, input, "submit");
-                if (request.kind !== "source-index") assertAiDispatchAllowed(db);
                 if (request.kind !== "source-index") {
+                    assertAiDispatchAllowed(db);
                     target.connectionFingerprint = connectionFingerprint(db, target);
                 }
-                const confirmed = false;
                 db.prepare(
                     `insert into ai_tasks(id,user_id,key_hash,request_hash,kind,payload_json,target_json,provider_id,model_id,conversation_id,predecessor_id,budget_json,confirmed,status,created_at,updated_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?)`,
                 ).run(
@@ -331,7 +338,7 @@ export class AiTaskService {
                     target.conversationId ?? null,
                     request.predecessorId ?? null,
                     JSON.stringify(budget),
-                    confirmed ? 1 : 0,
+                    0,
                     now,
                     now,
                 );
@@ -349,18 +356,58 @@ export class AiTaskService {
     }
     async originalQuestion(userId: string, id: string) {
         const task = await this.get(userId, id);
-        if (
-            task.kind !== "chat" ||
-            task.status === "succeeded" ||
-            isTaskActive(task.status)
-        )
-            throw new AiServiceError("任务不存在", 404);
+        if (task.kind !== "chat") throw new AiServiceError("任务不存在", 404);
         return this.#store.nativeTransaction((db) => {
             const row = taskPayload(db, id, userId);
+            if (row.status === "succeeded" || row.status === "running" || row.status === "cancel_requested")
+                throw new AiServiceError("任务不存在", 404);
             assertVisible(db, userId, row.conversation_id, this.#now());
             const request = JSON.parse(row.payload_json);
             return { message: projectMessage("user", request.message ?? "") };
         });
+    }
+    async originalImage(userId: string, id: string, scope: ImageRecoveryScope): Promise<RecoveredImageDraft> {
+        await this.#sweep();
+        const missing = () => new AiServiceError("任务不存在", 404);
+        const read = (db: DatabaseSync) => {
+            const row = imageRequest(db, id, userId);
+            const now = this.#now();
+            if ((row.kind !== "image-generation" && row.kind !== "image-editing") ||
+                row.status !== "failed" || row.result_id || row.terminal_at == null ||
+                row.terminal_at + retentionMs <= now || !requestSessionValid(db, userId))
+                throw missing();
+            assertVisible(db, userId, row.conversation_id, now);
+            const p: ImageRequest = JSON.parse(row.payload_json);
+            const progress = row.progress_json && JSON.parse(row.progress_json);
+            // A temporary first request already owns a conversation and a lease.
+            if (row.conversation_id !== (p.conversationId ?? (p.historyEnabled ? null : id)) ||
+                row.conversation_id !== scope.conversationId || p.spaceId !== scope.spaceId ||
+                p.historyEnabled !== scope.historyEnabled || p.expectedRevision !== scope.expectedRevision ||
+                p.expectedBranchRevision !== scope.expectedBranchRevision ||
+                p.expectedActiveLeafMessageId !== scope.expectedActiveLeafMessageId ||
+                progress?.saved !== 0 || !progress.failed?.length ||
+                !db.prepare(`SELECT count(*) FROM ai_task_attempts WHERE task_id=? AND user_id=?
+                    HAVING count(*)=? AND min(status='settled' AND receipt_conflict=0 AND images=0)=1`)
+                    .get(id, userId, progress.failed.length))
+                throw missing();
+            return { kind: row.kind, payload: p, raw: row.payload_json };
+        };
+        try {
+            const original = await this.#store.nativeTransaction(read);
+            const executor = this.#executor(original.kind);
+            const target = await executor.authorize({ userId, taskId: id, payload: original.payload }, "submit");
+            return await this.#store.nativeTransaction((db) => {
+                const { kind, payload, raw } = read(db);
+                if (raw !== original.raw || kind !== original.kind || !executor.guard) throw missing();
+                guardTaskStage(db, userId, kind, payload, target);
+                executor.guard(db, { userId, taskId: id, payload }, "submit");
+                const { prompt, edit, sourceId, modelPk, size } = payload;
+                return { prompt, edit, sourceId, modelPk, size, count: 1 as const };
+            });
+        } catch (error) {
+            if (error instanceof AiServiceError) throw missing();
+            throw error;
+        }
     }
     async get(userId: string, id: string): Promise<TaskSnapshot> {
         await this.#sweep();
@@ -419,6 +466,16 @@ export class AiTaskService {
             return snapshot(db, current);
         });
     }
+    // Match cancel's ownership and conversation checks without reading derived content.
+    async control(userId: string, id: string): Promise<TaskControl> {
+        return this.#store.nativeTransaction((db) => {
+            const row = controlState(db, id, userId);
+            if (row.kind !== "chat" || (row.status !== "running" && row.status !== "queued"))
+                throw new AiServiceError("任务不存在", 404);
+            assertVisible(db, userId, row.conversation_id, this.#now());
+            return { taskId: id, status: row.status, redacted: true as const };
+        });
+    }
     async recent(userId: string) {
         await this.#sweep();
         const ids = await this.#store.nativeTransaction((db) => {
@@ -431,11 +488,15 @@ export class AiTaskService {
                 )
                 .all(userId, this.#now() - retentionMs);
         });
-        const list: TaskSnapshot[] = [];
+        const list: (TaskSnapshot | TaskControl)[] = [];
         let history = 0;
         for (const r of ids) {
             try {
-                const task = await this.get(userId, String(r.id));
+                const task = await this.get(userId, String(r.id)).catch((error) => {
+                    if (!r.active || !(error instanceof AiServiceError) || error.statusCode !== 404)
+                        throw error;
+                    return this.control(userId, String(r.id));
+                });
                 list.push(task);
                 // Do not spend the history allowance on tasks finishing during authorization.
                 if (!r.active) history++;
@@ -488,12 +549,16 @@ export class AiTaskService {
             if (!isTaskActive(s.status)) return s;
         throw new AiServiceError("任务观察已停止");
     }
-    async cancel(userId: string, id: string) {
-        await this.get(userId, id);
+    async cancel(userId: string, id: string): Promise<TaskCancellation> {
+        // Stopping an owned chat does not require access to its derived answer.
+        await this.#sweep();
+        const chat = await this.#store.nativeTransaction((db) => taskKind(db, id, userId).kind === "chat");
+        if (!chat) await this.get(userId, id);
         const changed = await this.#store.nativeTransaction((db) => {
             const row = taskState(db, id, userId);
+            assertVisible(db, userId, row.conversation_id, this.#now());
             if (row.status !== "queued" && row.status !== "running")
-                return false;
+                return null;
             if (row.status === "queued") abandon(db, id);
             db.prepare(
                 `update ai_tasks set status=?,updated_at=?,seq=seq+1 where id=?`,
@@ -502,14 +567,20 @@ export class AiTaskService {
                 this.#now(),
                 id,
             );
-            return true;
+            return row.status;
         });
         if (changed) {
             this.#running.get(id)?.abort();
             this.#notify(userId, id);
             this.#kick();
         }
-        return this.get(userId, id);
+        try {
+            return await this.get(userId, id);
+        } catch (error) {
+            if (!chat || !changed || !(error instanceof AiServiceError) || error.statusCode !== 404)
+                throw error;
+            return { taskId: id, status: changed === "queued" ? "cancelled" : "cancel_requested", redacted: true };
+        }
     }
     async recover() {
         if (!this.#closed && !this.#maintenance) {
@@ -1178,6 +1249,11 @@ export class AiTaskService {
                     )
                 )
                     return;
+                // A returned completion failed result authorization or commit. Never
+                // downgrade it to a recoverable interruption, even if the route has
+                // changed back since the async check. Receipts are independent.
+                if (completion && row.kind === "chat")
+                    db.prepare("UPDATE ai_tasks SET progress_json=NULL, result_id=NULL WHERE id=?").run(id);
                 executor?.interrupt?.(db, input);
                 const unknown = abandon(db, id);
                 const cancelled = current.status === "cancel_requested";

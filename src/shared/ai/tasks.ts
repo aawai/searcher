@@ -18,6 +18,7 @@ export interface TaskRequest {
     requestKey: string;
     kind: string;
     payload: unknown;
+    /** Legacy input only; never grants or gates dispatch. */
     confirmUnknownCost?: boolean;
     budget?: Partial<TaskBudget>;
     predecessorId?: string;
@@ -41,6 +42,16 @@ export interface TaskSnapshot {
     attempts: TaskAttempt[];
 }
 export type BillingScope = "personal" | "shared" | "legacy_unknown";
+export interface TaskControl {
+    taskId: string;
+    status: "queued" | "running";
+    redacted: true;
+}
+export type TaskCancellation = TaskSnapshot | {
+    taskId: string;
+    status: "cancelled" | "cancel_requested";
+    redacted: true;
+};
 export interface TaskAttempt {
     attemptId: string;
     providerId: string;

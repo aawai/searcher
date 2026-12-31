@@ -93,6 +93,16 @@ function pageState(response: Response, raw: unknown, protocol: ProviderProtocol)
     let total: number | undefined;
     let pages: number | undefined;
     let more: boolean | undefined;
+    const headerCount = (name: string) => {
+        const value = response.headers.get(name);
+        if (value === null) return undefined;
+        if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) valid = false;
+        return Number(value);
+    };
+    total = headerCount("x-total-count");
+    pages = headerCount("x-total-pages");
+    if (response.headers.get("x-next-page") || response.headers.get("x-next-cursor") ||
+        response.headers.get("x-next-page-token") || /^(true|1)$/i.test(response.headers.get("x-has-more") ?? "")) valid = false;
     for (const info of [data, data.pagination, data.meta, data.links, data.pageInfo, data.page_info, object(data.meta)?.pagination]) {
         const page = object(info);
         if (!page) continue;

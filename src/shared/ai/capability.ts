@@ -23,6 +23,7 @@ export interface CapabilityState {
 }
 export type CapabilityMatrix = Record<ModelPurpose, CapabilityState>;
 export interface PurposePolicy {
+    withdrawnDefault?: boolean;
     models: AiModelDto[];
     defaults: PurposeDefaults;
 }
@@ -72,7 +73,11 @@ function automaticChatCandidate({ isDefault, deprecated, fields }: ChatCandidate
 }
 
 /** Only called on usable chat models. Unclassified models remain manually selectable. */
-export function pickDefaultAiModel<T extends ChatCandidate>(models: readonly T[]): T | null {
+export function pickDefaultAiModel<T extends ChatCandidate>(
+    models: readonly T[],
+    withdrawnDefault = false,
+): T | null {
+    if (withdrawnDefault) return null;
     return models.find((model) => model.isDefault) ?? models.find(automaticChatCandidate) ?? null;
 }
 

@@ -65,8 +65,10 @@ describe("M3 V10–V13 共享治理、周期限额与单用户覆盖", () => {
 
             // Refreshing new models does not silently expand visibility either
             models = ["shared-a", "shared-b"];
-            await service.providers.refreshProviderModels(ADMIN_USER.id, shared.id, true);
+            const { previewId } = await service.providers.previewExisting(ADMIN_USER.id, shared.id, shared.updatedAt, true);
+            await service.providers.applyExisting(ADMIN_USER.id, shared.id, { previewId, selected: models }, true);
             const refreshed = await service.providers.listModels(ADMIN_USER.id, shared.id, true);
+            expect(refreshed.map((m) => m.modelId).sort()).toEqual(models);
             expect(refreshed.every((m) => !m.visibleToUsers)).toBe(true);
 
             // Seed a personal attempt and a legacy_unknown attempt

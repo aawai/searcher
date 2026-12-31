@@ -1,5 +1,6 @@
 import { useAiAccess } from "./ai-access.tsx";
 import { type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
+import { ScanText } from "lucide-react";
 import type {
     AiConversationDto,
     AiMessageDto,
@@ -60,16 +61,22 @@ interface Props {
     onOpenMessage: (conversationId: string, messageId?: string) => void;
     onOpenDocument: (id: string) => void;
     onPreview: (preview: ContextPreview | null) => void;
+    onEnableWebSearch?: () => void;
 }
 export function ContextInspector(props: Props) {
     const [open, setOpen] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
+    const reviewed = useRef<Review | null>(null);
+    useEffect(() => {
+        reviewed.current = null;
+    }, [props.conversation?.id, props.request.spaceId, props.request.expectedBranchRevision, props.epoch]);
     const { context } = props.request;
     const count =
         (context?.references?.length ?? 0) +
         (context?.sources?.length ?? 0) +
         (props.request.attachments?.length ?? 0) +
-        Number(!!context?.background?.trim());
+        Number(!!context?.background?.trim()) +
+        Number(!!context?.excerptBackground);
     return (
         <>
             {!props.hideTrigger && (
@@ -77,13 +84,17 @@ export function ContextInspector(props: Props) {
                     ref={trigger}
                     type="button"
                     variant="ghost"
-                    size="sm"
+                    size="icon"
+                    className="ask-composer__icon-btn ask-range-trigger"
+                    title="发送范围"
+                    aria-label={count ? `发送范围，已添加资料 ${count}` : "发送范围"}
                     data-ask-action="context"
                     aria-haspopup="dialog"
                     aria-expanded={open}
                     onClick={() => setOpen(true)}
                 >
-                    本次使用 · {count}
+                    <ScanText aria-hidden="true" />
+                    {count > 0 && <span aria-hidden="true">{count}</span>}
                 </Button>
             )}
             <Dialog open={open} onOpenChange={(next) => {
@@ -99,7 +110,7 @@ export function ContextInspector(props: Props) {
                 >
                     <DialogHeader>
                         <div className="ask-context-row">
-                            <DialogTitle>本次使用</DialogTitle>
+                            <DialogTitle>发送范围</DialogTitle>
                             <DialogClose render={<Button variant="ghost" />}>
                                 完成
                             </DialogClose>
@@ -108,6 +119,7 @@ export function ContextInspector(props: Props) {
                     {open && (
                         <Inspector
                             key={props.conversation?.id ?? "new"}
+                            reviewed={reviewed}
                             {...props}
                             onOpenMessage={(id, mid) => {
                                 setOpen(false);
@@ -137,19 +149,59 @@ function errorText(error: unknown) {
     }
     return error instanceof Error ? error.message : "加载失败，请重试";
 }
+function reviewOf(request: ChatStreamRequest, preview: ContextPreview) {
+    return {
+        scope: JSON.stringify([
+            request.conversationId, request.spaceId, request.sideThreadId,
+            request.expectedBranchRevision, request.editMessageId,
+        ]),
+        fields: {
+            问题: request.message.trim(),
+            资料与版本: JSON.stringify(preview.references),
+            附件: JSON.stringify(request.attachments?.map(({ name, size }) => [name, size])),
+            回答范围: preview.mode,
+            读取方式: preview.reading,
+            允许检索: preview.permitted.join("、"),
+            已排除: preview.excluded.join("、"),
+            接收方或模型: `${preview.recipient} / ${preview.model}`,
+            预计调用次数: preview.expectedCalls,
+        },
+        id: preview.previewId,
+    };
+}
+interface Review {
+    scope: string;
+    fields: Record<string, string | number>;
+    id: string;
+}
+type Reviewed = { current: Review | null };
+function differences(previous: Review | null, next: Review) {
+    if (!previous || previous.scope !== next.scope) return [];
+    const keys = Object.keys(next.fields);
+    const changed = keys.filter((key) => previous.fields[key] !== next.fields[key]);
+    return changed.length || previous.id === next.id ? changed : ["发送内容或授权"];
+}
 function usePreview(
     request: ChatStreamRequest,
     key: string,
     onPreview: Props["onPreview"],
+    reviewed: Reviewed,
 ) {
     const body = JSON.stringify({ ...request, previewId: undefined });
     const [snapshot, setSnapshot] = useState<{
         key: string;
         body: string;
         value?: ContextPreview;
+        changes?: string[];
         error?: string;
     }>();
     const publish = useEffectEvent(onPreview);
+    const record = useEffectEvent((value: ContextPreview) => {
+        const next = reviewOf(request, value);
+        const changes = differences(reviewed.current, next);
+        reviewed.current = next;
+        return changes;
+    });
     useEffect(() => {
         const controller = new AbortController();
         const { signal } = controller;
@@ -162,7 +214,7 @@ function usePreview(
             }).then(
                 (value) => {
                     if (signal.aborted) return;
-                    setSnapshot({ key, body, value });
+                    setSnapshot({ key, body, value, changes: record(value) });
                     publish(value);
                 },
                 (error) => {
@@ -195,7 +247,9 @@ function Inspector({
     onOpenMessage,
     onRefresh,
     onCarry,
-}: Props) {
+    onEnableWebSearch,
+    reviewed,
+}: Props & { reviewed: Reviewed }) {
     const can = useAiAccess();
     const sourceEpoch = useSourceEpoch();
     const url = conversation
@@ -218,8 +272,9 @@ function Inspector({
         request,
         state.key + String(stale || !!state.error),
         (value) => onPreview(stale || state.error ? null : value),
+        reviewed,
     );
-    const preview = stale ? undefined : result?.value;
+    const preview = stale || state.error ? undefined : result?.value;
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
     const [pending, setPending] = useState<{
@@ -245,6 +300,13 @@ function Inspector({
     );
     const pinned = saved?.references ?? [];
     const omitted = context.omittedIds ?? [];
+    const strict = context.mode === "strict";
+    const needsSource = (strict || context.mode === "combined") &&
+        !selected.some((r) => r.type === "source") &&
+        (strict || !pinned.some((r) => r.type === "source" && !omitted.includes(r.id)));
+    const webEnabled = !!request.tools?.webSearch;
+    const capacityTight = preview?.capacity && !preview.batchInputTokens &&
+        preview.estimatedTokens + preview.reservedTokens >= preview.capacity * 0.9;
     const spaceId = conversation
         ? (conversation.spaceId ?? null)
         : (request.spaceId ?? null);
@@ -343,32 +405,60 @@ function Inspector({
                     label="回答范围"
                     options={modes}
                     value={context.mode ?? "normal"}
-                    disabled={request.tools?.webSearch ? undefined : "combined"}
-                    change={(mode) => change({ mode })}
+                    disabled={webEnabled || onEnableWebSearch ? undefined : "combined"}
+                    change={(mode) => {
+                        if (mode === "combined" && !webEnabled) {
+                            if (!onEnableWebSearch) return;
+                            onEnableWebSearch();
+                        }
+                        change({ mode });
+                    }}
                 />
-                {context.mode === "strict" ? (
-                    <small>
-                        只允许选定资料。请移除其他引用、附件和补充背景，历史与联网不会参与。
-                    </small>
-                ) : (
-                    !request.tools?.webSearch && (
-                        <small>
-                            如需结合联网，请先在输入区单独开启联网搜索。
-                        </small>
-                    )
+                {!webEnabled && !onEnableWebSearch && (
+                    <small>当前配置不允许联网搜索，无法结合联网。请核对模型与工具权限。</small>
                 )}
-                <Choice
-                    label="读取方式"
-                    options={readings}
-                    value={context.reading ?? "auto"}
-                    change={(reading) => change({ reading })}
-                />
+                {strict && (
+                    <small>
+                        仅使用本轮选定的资料版本，不使用历史、固定背景、记忆、联网或全库工具。
+                        {webEnabled && "切回常规后，已开启的联网搜索将恢复可用。"}
+                    </small>
+                )}
+                {strict && (refs.some((r) => r.type !== "source") ||
+                    !!context.background || !!context.excerptBackground || !!request.attachments?.length) && (
+                    <p role="alert">请移除其他引用、补充背景及输入区附件，或改用常规范围。</p>
+                )}
+                {needsSource && <p role="status">请先选择资料与版本，不会自动搜索整个空间。</p>}
+                {context.mode === "combined" && !webEnabled && onEnableWebSearch && (
+                    <Button variant="ghost" onClick={onEnableWebSearch}>
+                        开启联网搜索
+                    </Button>
+                )}
+                <details onToggle={(e) => setSourcesOpen(e.currentTarget.open)}>
+                    <summary data-ask-action="select-sources">
+                        选择资料与版本{sources.length > 0 && ` · ${sources.length}`}
+                    </summary>
+                    {sourcesOpen && (
+                        <SourcePicker
+                            spaceId={spaceId}
+                            value={sources}
+                            onChange={(items) => change({ sources: items })}
+                        />
+                    )}
+                </details>
+                <details>
+                    <summary data-ask-action="reading">读取方式 · {readings[context.reading ?? "auto"]}</summary>
+                    <Choice
+                        label="读取方式"
+                        options={readings}
+                        value={context.reading ?? "auto"}
+                        change={(reading) => change({ reading })}
+                    />
+                    <small>自动会根据容量选择完整内容或相关片段。完整内容放不下时，可减少资料、换更大容量的模型或分批分析。</small>
+                </details>
                 {context.reading === "analyze" && (
-                    <small>
-                        分批核对将分段读取所选资料并汇总回答。
-                    </small>
+                    <small>全文分析将分批核对并汇总回答。扫描空页可能漏读，请核对下方调用上限和缺口。</small>
                 )}
-                <div className="ask-context-row">
+                {!strict && <div className="ask-context-row">
                     <strong>添加文档</strong>
                     <NoteMentionPicker
                         selectedNotes={notes}
@@ -396,7 +486,7 @@ function Inspector({
                             })
                         }
                     />
-                </div>
+                </div>}
                 {selected.map((r, i) => (
                     <div key={i} className="ask-context-item">
                         <span>{referenceLabel(r, preview)}</span>
@@ -408,7 +498,7 @@ function Inspector({
                             >
                                 移除
                             </Button>
-                            {conversation &&
+                            {!strict && conversation &&
                                 can("chat", "write") &&
                                 (r.type !== "source" ||
                                     can("knowledge", "write")) && (
@@ -443,19 +533,7 @@ function Inspector({
                         </div>
                     </div>
                 ))}
-                <details onToggle={(e) => setSourcesOpen(e.currentTarget.open)}>
-                    <summary data-ask-action="select-sources">
-                        选择资料与版本 · {sources.length}
-                    </summary>
-                    {sourcesOpen && (
-                        <SourcePicker
-                            spaceId={spaceId}
-                            value={sources}
-                            onChange={(items) => change({ sources: items })}
-                        />
-                    )}
-                </details>
-                {can("chat", "send") && (
+                {!strict && can("chat", "send") && (
                     <details onToggle={(e) => setHistory(e.currentTarget.open)}>
                         <summary>引用对话或消息</summary>
                         {history && (
@@ -471,7 +549,14 @@ function Inspector({
                         )}
                     </details>
                 )}
-                <details>
+                {context.excerptBackground && <details>
+                    <summary>回答选段 · 编辑或重答时保留</summary>
+                    <p className="whitespace-pre-wrap break-all">{context.excerptBackground}</p>
+                    <Button variant="ghost" onClick={() => change({ excerptBackground: undefined })}>
+                        移除选段，仍排除原回答
+                    </Button>
+                </details>}
+                {(!strict || !!context.background) && <details>
                     <summary>
                         补充背景{context.background?.trim() ? " · 已添加" : ""}
                     </summary>
@@ -483,11 +568,11 @@ function Inspector({
                         value={context.background ?? ""}
                         onValueChange={(background) => change({ background })}
                     />
-                </details>
+                </details>}
             </div>
             {conversation && (
-                <div className="ask-context-group">
-                    <strong>固定背景 · {pinned.length}</strong>
+                <div className={strict ? undefined : "ask-context-group"} hidden={strict}>
+                    {pinned.length > 0 && <strong>固定背景 · {pinned.length}</strong>}
                     {state.loading && <small>加载中…</small>}
                     {pinned.map((r, i) => (
                         <div className="ask-context-item" key={i}>
@@ -556,9 +641,12 @@ function Inspector({
                             解除全部固定
                         </Button>
                     )}
-                    <small>
-                        更改固定背景会撤销已有摘要。历史正文仍可能包含相关内容，请排除对应消息或另开对话。
-                    </small>
+                    {pinned.length > 0 && (
+                        <small>本次不用只影响这一轮。解除固定会撤销摘要，不会删除历史或收回已发送内容。</small>
+                    )}
+                    {!!capacityTight && messages.length > 1 && (
+                        <small>对话接近模型容量，可审阅阶段摘要，用它替代较早的消息。</small>
+                    )}
                     <details
                         onToggle={(e) => {
                             if (e.currentTarget.open) setSummaryMounted(true);
@@ -586,13 +674,12 @@ function Inspector({
                     </details>
                 </div>
             )}
-            {(conversation?.historyEnabled ??
+            {!strict && (conversation?.historyEnabled ??
                 request.historyEnabled ??
                 true) && (
                 <details onToggle={(e) => setMemory(e.currentTarget.open)}>
                     <summary>
-                        记忆 · 本次排除 {context.excludeMemoryIds?.length ?? 0}{" "}
-                        条
+                        记忆{!!context.excludeMemoryIds?.length && ` · 本次排除 ${context.excludeMemoryIds.length} 条`}
                     </summary>
                     {memory && (
                         <MemoryPanel
@@ -600,6 +687,8 @@ function Inspector({
                             conversationId={conversation?.id}
                             spaceId={spaceId}
                             excludedIds={context.excludeMemoryIds}
+                            background={context.background}
+                            onBackgroundChange={can("chat", "send") ? (background) => change({ background }) : undefined}
                             onExcludedChange={(excludeMemoryIds) =>
                                 change({ excludeMemoryIds })
                             }
@@ -608,19 +697,9 @@ function Inspector({
                     )}
                 </details>
             )}
-            <details>
+            {!strict && <details>
                 <summary>高级设置</summary>
                 <div className="ask-context-group">
-                    {preview && (
-                        <small>
-                            {preview.batchInputTokens
-                                ? "累计输入估算"
-                                : "输入估算"}{" "}
-                            {preview.estimatedTokens} Token · 单次容量{" "}
-                            {preview.capacity ?? "未知"} · 回答预留{" "}
-                            {preview.reservedTokens}
-                        </small>
-                    )}
                     <label>
                         <Checkbox
                             checked={!!context.skipSummary}
@@ -666,10 +745,10 @@ function Inspector({
                         </Button>
                     )}
                 </div>
-            </details>
+            </details>}
             <div
                 className="ask-context-group"
-                data-ask-preview={preview && !stale ? "ready" : "pending"}
+                data-ask-preview={preview ? "ready" : "pending"}
             >
                 <div className="ask-context-row">
                     <strong>发送预览</strong>
@@ -686,12 +765,18 @@ function Inspector({
                     </p>
                 )}
                 {!result && <small role="status">正在核对范围与容量…</small>}
-                {preview && !stale && (
-                    <ContextManifest
-                        context={preview}
-                        onOpenDocument={onOpenDocument}
-                        onOpenMessage={onOpenMessage}
-                    />
+                {preview && (
+                    <>
+                        {!!result?.changes?.length && (
+                            <p role="status">与上次预览相比，{result.changes.join("、")}已变化，请重新核对。</p>
+                        )}
+                        <ContextManifest
+                            context={preview}
+                            webRequested={webEnabled && !strict}
+                            onOpenDocument={onOpenDocument}
+                            onOpenMessage={onOpenMessage}
+                        />
+                    </>
                 )}
             </div>
             <details>
@@ -704,9 +789,12 @@ function Inspector({
                     ]}
                     preview={preview}
                     background={context.background}
+                    excerptBackground={context.excerptBackground}
+                    excerptMessageIds={context.excerptMessageIds}
                     onCarry={onCarry}
                 />
             </details>
+
             <AlertDialog
                 open={!!pending}
                 onOpenChange={(open) => {

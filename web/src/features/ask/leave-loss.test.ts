@@ -12,6 +12,7 @@ const NOTHING: AskLoss = {
     temporary: false,
     draft: false,
     attachments: false,
+    imageDraft: false,
 };
 
 test("switching keeps text drafts of history conversations but not attachments", () => {
@@ -31,6 +32,15 @@ test("switching keeps text drafts of history conversations but not attachments",
         needsConfirmation({ ...NOTHING, temporary: true }, "switch"),
         true,
     );
+});
+
+test("an unsent image is local even in a saved conversation", () => {
+    const loss = { ...NOTHING, imageDraft: true };
+    for (const leave of ["switch", "close", "logout"] as const) {
+        assertEquals(needsConfirmation(loss, leave), true);
+        assertEquals(lossDescriptions(loss, leave), ["未提交的图片草稿和参考图选择将被丢弃。"]);
+    }
+    assertEquals(warnsOnUnload(loss), true);
 });
 
 test("closing and signing out lose every unsent draft", () => {

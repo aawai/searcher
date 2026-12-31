@@ -168,9 +168,10 @@ test("V01/V03/V04/V16: 空会话就地快速连接、推荐默认、手动兜底
 
         await runE2eStep("V04: image attachment is not pre-rejected; one-click switch preserves draft and clears notice", async () => {
             await composerInput(page).fill("请描述图片");
+            await page.locator('[data-ask-action="add"]').click();
             const [chooser] = await Promise.all([
                 page.waitForEvent("filechooser"),
-                page.locator(".ask-composer__tools-left .ask-composer__icon-btn").first().click(),
+                page.locator('[data-ask-action="attach"]').click(),
             ]);
             await chooser.setFiles({
                 name: "dot.png",
@@ -186,22 +187,21 @@ test("V01/V03/V04/V16: 空会话就地快速连接、推荐默认、手动兜底
             expect(await page.locator('[data-ask-action="model"]').textContent()).toContain("gpt-4o");
         });
 
-        await runE2eStep("V16: zero bare <select>, light/dark readable, narrow @container folding & Escape focus recovery", async () => {
+        await runE2eStep("V16: zero bare <select>, light/dark readable, narrow add menu & Escape focus recovery", async () => {
             expect(await page.locator('select:not([data-slot="native-select"])').count()).toBe(0);
             for (const theme of ["light", "dark"] as const) {
                 await page.evaluate((next) => {
                     document.documentElement.dataset.theme = next;
                 }, theme);
                 await page.setViewportSize({ width: 1280, height: 860 });
-                const wideDisplay = await page
-                    .locator(".ask-composer__mention-inline")
-                    .evaluate((el) => getComputedStyle(el).display);
-                expect(wideDisplay).not.toBe("none");
-
+                const add = page.locator('[data-ask-action="add"]');
+                await add.waitFor();
                 await page.setViewportSize({ width: 290, height: 740 });
-                await expect.poll(async () =>
-                    page.locator(".ask-composer__mention-inline").evaluate((el) => getComputedStyle(el).display),
-                ).toBe("none");
+                await add.click();
+                await page.locator(".note-mention-popover__search-input").waitFor();
+                await page.locator('[data-ask-action="attach"]').waitFor();
+                await page.keyboard.press("Escape");
+                await page.waitForFunction(() => document.activeElement?.matches('[data-ask-action="add"]'));
                 const overflow = await page
                     .locator(".ask-composer__toolbar")
                     .evaluate((el) => el.scrollWidth - el.clientWidth);
@@ -209,11 +209,10 @@ test("V01/V03/V04/V16: 空会话就地快速连接、推荐默认、手动兜底
 
                 const settingsTrigger = page.locator('[data-ask-action="settings"]');
                 await settingsTrigger.click();
-                await expect.poll(async () =>
-                    page.locator(".ask-composer__popover-mentions").evaluate((el) => getComputedStyle(el).display),
-                ).toBe("flex");
+                await page.locator(".ask-composer__settings-panel").waitFor();
                 await page.keyboard.press("Escape");
                 await page.locator(".ask-composer__settings-panel").waitFor({ state: "hidden" });
+                await page.waitForFunction(() => document.activeElement?.matches('[data-ask-action="settings"]'));
             }
         });
     } finally {

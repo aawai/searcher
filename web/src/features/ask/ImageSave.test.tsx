@@ -43,6 +43,11 @@ test("device-only wallpaper applies the original without uploading it", async ()
             const { ImageSave } = await import("./ImageSave.tsx");
             const done = vi.fn();
             await ctx.render(<ImageSave part={part} done={done} />);
+            const preview = ctx.mustQuery("img");
+            await ctx.actFlush(() => { preview.dispatchEvent(new Event("error")); });
+            expect(ctx.mustQuery<HTMLButtonElement>("button[data-agent-confirm]").disabled).toBe(true);
+            await ctx.actFlush(() => ctx.mustQuery("[role=alert] button").click());
+            await ctx.actFlush(() => { ctx.mustQuery("img").dispatchEvent(new Event("load")); });
             await ctx.actFlush(async () => {
                 ctx.host.querySelector<HTMLButtonElement>("button[data-agent-confirm]")!.click();
                 await flushMicrotasks(36);
@@ -124,6 +129,7 @@ test("save previews do not mutate targets, confirmation copies the selected orig
                         await ctx.render(
                             <ImageSave part={{ ...part, bytes: size * 1024 * 1024 }} done={vi.fn()} />,
                         );
+                        await ctx.actFlush(() => { ctx.mustQuery("img").dispatchEvent(new Event("load")); });
                         const apply = ctx.host.querySelector<HTMLButtonElement>("button[data-agent-confirm]")!;
                         expect(apply.disabled).toBe(size === 6);
                         if (size === 6) {
@@ -180,6 +186,7 @@ test("save previews do not mutate targets, confirmation copies the selected orig
                         };
                         await choose("另存方式", kind);
                         if (id) await choose("保存到", id);
+                        await ctx.actFlush(() => { ctx.mustQuery("img").dispatchEvent(new Event("load")); });
                         expect(changes).toHaveLength(before);
                         const apply = ctx.host.querySelector<HTMLButtonElement>(
                             "button[data-agent-confirm]",

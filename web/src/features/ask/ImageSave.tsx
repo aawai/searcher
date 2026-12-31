@@ -71,6 +71,10 @@ export function ImageSave({
     );
     const [error, setError] = useState("");
     const [saving, setSaving] = useState(false);
+    const [reload, setReload] = useState(0);
+    const previewKey = part.imageId + ":" + kind + ":" + reload;
+    const [loaded, setLoaded] = useState("");
+    const [broken, setBroken] = useState("");
     const active = useRef(true);
     useEffect(() => {
         active.current = true;
@@ -211,7 +215,8 @@ export function ImageSave({
                         .map(([key, label]) => ({ value: key, label }))}
                     value={kind}
                     onValueChange={(value) => {
-                        if (!value) return;
+                        if (!value || value === kind) return;
+                        setReload((current) => current + 1);
                         setKind(value as keyof typeof choices);
                         setId("");
                         setOptions([]);
@@ -233,10 +238,22 @@ export function ImageSave({
                 </Select>
             </div>
             <img
+                key={previewKey}
                 className="image-studio-proof"
+                onLoad={() => setLoaded(previewKey)}
+                onError={() => {
+                    setLoaded("");
+                    setBroken(previewKey);
+                }}
                 src={imageUrl(part.imageId, kind === "icon" ? "icon" : "thumb")}
                 alt={kind === "icon" ? "应用图标裁剪预览" : "另存预览"}
             />
+            {broken === previewKey && <p role="alert">
+                预览不可用，请检查原图是否仍保留。
+                <Button variant="link" onClick={() => {
+                    setReload((value) => value + 1);
+                }}>重新加载</Button>
+            </p>}
             {kind !== "wallpaper" && (
                 <div className="flex flex-col gap-1">
                     <span className="text-sm font-medium">保存到</span>
@@ -295,7 +312,7 @@ export function ImageSave({
                 variant="default"
                 data-agent-confirm={choices[kind]}
                 disabled={
-                    saving ||
+                    loaded !== previewKey || saving ||
                     tooLarge ||
                     (kind !== "wallpaper" && !id) ||
                     (kind === "source" && !name.trim())

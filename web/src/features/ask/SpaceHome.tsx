@@ -121,7 +121,10 @@ function SpaceView({
             {state.error && <Button onClick={state.refresh}>重新加载</Button>}
             {error && <p role="alert">{error}</p>}
             {space?.instruction && (
-                <p className="ask-space-instruction">{space.instruction}</p>
+                <details className="ask-space-section">
+                    <summary>空间说明 · 本空间对话的共同要求</summary>
+                    <p>{space.instruction}</p>
+                </details>
             )}
             {can("spaces", "send") && can("chat", "send") && (
                 <form
@@ -139,7 +142,7 @@ function SpaceView({
                         value={prompt}
                         onValueChange={setPrompt}
                         aria-label="在空间内新建对话"
-                        placeholder="在这里提问，或直接新建对话"
+                        placeholder="写下问题，进入对话后可添加附件再发送"
                     />
                     <div className="ask-space-line">
                         <small>
@@ -154,7 +157,7 @@ function SpaceView({
                             data-ask-action="space-chat"
                             disabled={busy || !space}
                         >
-                            {prompt.trim() ? "发送" : "新建对话"}
+                            {prompt.trim() ? "继续编辑" : "新建对话"}
                         </Button>
                     </div>
                 </form>
@@ -183,7 +186,7 @@ function SpaceView({
                         }}
                     >
                         <summary>
-                            记忆与决定{space ? " · " + space.memoryCount : ""}
+                            记忆与决定
                         </summary>
                         {decisions.error && (
                             <Button onClick={decisions.refresh}>
@@ -192,6 +195,7 @@ function SpaceView({
                         )}
                         {decisions.data?.map((item) => (
                             <article className="ask-space-item" key={item.id}>
+                                <small>本对话决定 · 不共享给其他对话</small>
                                 <strong>{item.topic}</strong>
                                 <p>{item.content}</p>
                                 <Button
@@ -269,7 +273,7 @@ function SpaceView({
                                     />
                                 </label>
                                 <label>
-                                    空间说明
+                                    空间说明（本空间共同要求）
                                     <Textarea
                                         rows={4}
                                         maxLength={8000}
@@ -283,6 +287,7 @@ function SpaceView({
                                         }
                                     />
                                 </label>
+                                <small>移出后不再继承空间说明。本对话要求请在对话内设置。</small>
                                 <label className="ask-space-line">
                                     允许检索同空间其他对话
                                     <Switch
@@ -312,7 +317,8 @@ function SpaceView({
                                     />
                                 </label>
                                 <small>
-                                    修改从下一轮生效。关闭限制不代表授权使用工具。
+                                    修改从下一轮生效。关闭历史检索不删除原消息。解除工具限制不代表授权。
+
                                 </small>
                                 {space && space.revision !== draft.revision && (
                                     <Button

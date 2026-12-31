@@ -19,6 +19,54 @@
     font-size: var(--font-metadata-size);
     line-height: var(--font-metadata-line-height);
 }
+.ai-provider-dialog {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    overscroll-behavior: contain;
+    & :is(form, details, [data-slot="dialog-footer"], .model-config-dialog-body) {
+        min-width: 0;
+    }
+    & [data-slot="dialog-footer"] {
+        flex-wrap: wrap;
+    }
+    & button {
+        max-width: 100%;
+    }
+}
+.window-frame__overlays .ai-provider-dialog {
+    max-height: min(85dvh, 90cqh);
+}
+.ai-provider-form {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+.ai-provider-fields {
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    grid-auto-rows: max-content;
+    padding: var(--space-1);
+    margin: calc(-1 * var(--space-1));
+}
+.ai-provider-dialog[data-scrollable] [data-slot="dialog-footer"] {
+    flex: none;
+    margin-top: var(--space-3);
+    & > .button {
+        flex: 0 1 auto;
+    }
+}
+@media (max-width: 639px) {
+    .ai-provider-dialog[data-scrollable] [data-slot="dialog-footer"] > .button {
+        flex: 1 1 auto;
+        padding-inline: var(--space-2);
+    }
+}
+.ai-provider-form :is([role="combobox"], [role="radiogroup"]) {
+    max-width: 100%;
+    min-width: 0;
+}
 .ai-provider-header {
     border-bottom: 1px solid var(--border);
     &[data-collapsed="true"] {
@@ -128,12 +176,17 @@
     }
 }
 @container settings-panel (max-width: 440px) {
+    .ai-provider-header-actions {
+        justify-content: flex-end;
+    }
+    .ai-provider-header,
     .ai-model-row {
         flex-direction: column;
         align-items: stretch;
         gap: var(--space-2);
     }
     .ai-model-actions {
+        flex-wrap: wrap;
         justify-content: flex-end;
     }
 }

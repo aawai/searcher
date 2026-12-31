@@ -3,6 +3,7 @@ export interface HistoryQuery {
     spaceId?: string;
     role?: "assistant" | "user";
     modelId?: string;
+    providerId?: string | null;
     from?: number;
     to?: number;
     hasAttachment?: boolean;
@@ -14,6 +15,10 @@ export interface HistoryQuery {
     limit?: number;
 }
 
+export interface HistoryFacets {
+    models: { modelId: string; providerId: string | null; label: string }[];
+    documents: { id: string; label: string }[];
+}
 export interface HistoryHit {
     conversationId: string;
     title: string;

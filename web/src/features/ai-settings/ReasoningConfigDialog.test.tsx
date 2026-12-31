@@ -109,8 +109,9 @@ test("图片权限单独控制两项验证，待确认共享用量禁止验证�
             </ConfirmedAccountProvider></EscapeLayerProvider>,
         );
         const verify = (name: string) => ctx.document.querySelector<HTMLElement>(`[aria-label="验证${name}"]`);
+        const start = () => ctx.actFlush(() => Array.from(ctx.document.querySelectorAll("button"))
+            .find((button) => button.textContent?.includes("逐项验证（"))!.click());
         await render(false);
-        await ctx.actFlush(() => ctx.document.querySelector("summary")!.click());
         expect(verify("对话")).not.toBeNull();
         expect(verify("生成图片")).toBeNull();
         expect(verify("编辑图片")).toBeNull();
@@ -118,13 +119,23 @@ test("图片权限单独控制两项验证，待确认共享用量禁止验证�
         await ctx.actFlush(focus);
         expect(verify("编辑图片")).not.toBeNull();
         await ctx.actFlush(() => verify("生成图片")!.click());
-        expect(calls).toEqual(["/api/ai/capability-checks"]);
+        expect(calls).toEqual([]);
+        policy = { ...aiStage("send"), images: "write" };
+        await start();
+        expect(calls).toEqual([]);
+        expect(verify("生成图片")).toBeNull();
         await render(true);
         expect(verify("对话")).toBeNull();
         expect(ctx.document.body.textContent).toContain("管理员确认共享用量后才能验证");
         await render(false);
         await ctx.actFlush(() => verify("对话")!.click());
-        expect(calls).toEqual(["/api/ai/capability-checks", "/api/ai/capability-checks"]);
+        await start();
+        expect(calls).toEqual(["/api/ai/capability-checks"]);
+        await ctx.actFlush(() => verify("对话")!.click());
+        await ctx.actFlush(() => verify("工具调用")!.click());
+        await start();
+        expect(calls).toHaveLength(3);
+        expect(ctx.query('[data-ask-action="approve-cost"]')).toBeNull();
     })).finally(() => bindApiAccount(null));
 });
 

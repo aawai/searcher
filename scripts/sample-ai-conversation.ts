@@ -186,6 +186,12 @@ async function sample(run: number) {
         const page = await context.newPage();
         page.setDefaultTimeout(5000);
         page.on("pageerror", (error) => fail(error, "pageerror"));
+        let sentAt: number | undefined;
+        page.on("request", (request) => {
+            if (new URL(request.url()).pathname !== "/api/ai/chat/stream") return;
+            if (sentAt !== undefined) fail("重复派发", "http");
+            sentAt = performance.now();
+        });
         page.on("response", (res) => {
             if (res.status() >= 400)
                 fail(`${res.status()} ${new URL(res.url()).pathname}`, "http");
@@ -296,6 +302,8 @@ async function sample(run: number) {
                 .filter({ hasText: "采样片段1" })
                 .last();
             await output.waitFor();
+            if (sentAt === undefined) throw Error("未观察到流式请求");
+            record("firstChunkMs", performance.now() - sentAt);
             stage = "selection";
             try {
                 const text = output.locator("p").first();
@@ -423,6 +431,7 @@ console.log(
                     "navigation to final answer mounted and verified key + two RAF",
                 jumpReturn:
                     "map item click to highlighted target center hit-test, turn 2 then last",
+                firstChunk: "stream request to first visible fragment",
                 input: "Playwright key to two RAF and verified value during SSE",
                 memory: `Linux Chromium CDP process RSS sum (shared pages counted repeatedly), page V8 heap, ${memoryIntervalMs}ms polling; exit = home visible + 1s, no forced GC`,
             },

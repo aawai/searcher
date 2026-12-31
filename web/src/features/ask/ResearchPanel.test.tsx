@@ -1,4 +1,4 @@
-import { test, expect } from "vitest";
+import { expect, test, vi } from "vitest";
 import {
     flushMicrotasks,
     okEnvelopeResponse,
@@ -28,7 +28,7 @@ const models = [
     },
 ];
 
-function setInputValue(node: HTMLTextAreaElement, value: string) {
+function setInputValue(node: HTMLTextAreaElement | HTMLInputElement, value: string) {
     Object.getOwnPropertyDescriptor(
         Object.getPrototypeOf(node),
         "value",
@@ -36,7 +36,7 @@ function setInputValue(node: HTMLTextAreaElement, value: string) {
     node.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-test("研究范围变更必须重新确认；全网无通道时禁止提交", async () => {
+test("研究范围变更无需重复确认；校验调用上限和全网渠道", async () => {
     const sent: string[] = [];
     await withMockFetch(
         async (input, init) => {
@@ -53,7 +53,7 @@ test("研究范围变更必须重新确认；全网无通道时禁止提交", as
                     await import("../../components/ui/escape-layer-stack.tsx");
                 await ctx.render(
                     <EscapeLayerProvider>
-                        <ResearchPanel
+                        <ResearchPanel onClose={vi.fn()}
                             conversation={{
                                 id: "c",
                                 userId: "u",
@@ -82,7 +82,6 @@ test("研究范围变更必须重新确认；全网无通道时禁止提交", as
                         node.click();
                         await flushMicrotasks(6);
                     });
-                await click(button("深度研究"));
                 const [plan, pages] = Array.from(
                     ctx.document.querySelectorAll<HTMLTextAreaElement>(
                         "textarea",
@@ -99,7 +98,18 @@ test("研究范围变更必须重新确认；全网无通道时禁止提交", as
                 });
                 // V2.1 M4: no redundant second approval checkbox; valid plan + source/page enables submit immediately.
                 expect(button("开始研究").disabled).toBe(false);
-                // When web search is enabled with no available channel, submit is blocked.
+                const calls = ctx.mustQuery<HTMLInputElement>('input[type="number"]');
+                const limits = calls.closest("details")!;
+                expect(limits.open).toBe(false);
+                await click(limits.querySelector("summary")!);
+                await ctx.actFlush(() => setInputValue(calls, "0"));
+                expect(button("开始研究").disabled).toBe(true);
+                await ctx.actFlush(() => setInputValue(calls, "1"));
+                expect(ctx.mustQuery('[role="status"]').textContent).toContain("部分证据");
+                await ctx.actFlush(async () =>
+                    setInputValue(pages, "https://other.example.com/report"),
+                );
+                expect(button("开始研究").disabled).toBe(false);
                 await click(web);
                 expect(button("开始研究").disabled).toBe(true);
                 expect(sent).toEqual([]);
@@ -141,7 +151,8 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
         if (denied) return reload.promise;
         if (!available) return new Response(null, { status: 404 });
         return okEnvelopeResponse({
-            request: { plan: "研究", sources: [{ sourceId: "s1", versionId: "v1", revision: 1 }], pages: [], spaceId: "s" },
+            paused: running,
+            request: { plan: "研究", sources: [{ sourceId: "s1", versionId: "v1", revision: 1 }], pages: ["https://example.com/report"], spaceId: "s" },
             task: { status: running ? "running" : "succeeded", attempts: [], budget: { maxCalls: 2 } },
             evidence: [{ key: "1", title: "来源", text: "摘录-" + url.at(-1) }],
             gaps: [], finished: true,
@@ -151,7 +162,7 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
         const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
         const render = (spaceId: string | null, added = false) => ctx.render(
             <EscapeLayerProvider>
-                <ResearchPanel conversation={{ id: "c", userId: "u", title: "研究", historyEnabled: true,
+                <ResearchPanel onClose={vi.fn()} conversation={{ id: "c", userId: "u", title: "研究", historyEnabled: true,
                     spaceId, createdAt: 1, updatedAt: 1 }} spaceId={spaceId} models={models} sources={[{
                         sourceId: "s1", versionId: "v1", revision: 1, available, current: true,
                         title: "资料", spaceId: "s", version: 1, kind: "text", documentId: null,
@@ -162,7 +173,6 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
             </EscapeLayerProvider>,
         );
         await render("s");
-        await ctx.actFlush(() => ctx.mustQuery("button").click());
         expect(ctx.document.body.textContent).toContain("摘录-A");
         await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="research-save"]').click());
         const chooseHistory = async (labelIncludes: string) => {
@@ -220,5 +230,36 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
         authorized = false;
         await render(null);
         expect(ctx.document.body.textContent).not.toContain("摘录-B");
+    }));
+});
+
+test("同一原件跨空间关联只选一处，研究面板显示所选关联的版本", async () => {
+    const original = {
+        sourceId: "a", spaceId: "alpha", versionId: "shared", version: 2, revision: 2,
+        title: "原空间资料", current: true, available: true, kind: "text" as const, size: 5,
+        documentId: null, documentVersion: null, generated: null, assetId: null, characters: 3,
+        chunks: 1, gaps: [], createdAt: 1,
+    };
+    const copy = { ...original, sourceId: "b", spaceId: "beta", title: "复用资料", version: 1, revision: 1 };
+    const sources = [original, copy];
+    await withMockFetch(async (input) => {
+        const url = requestPath(input);
+        return okEnvelopeResponse(url.endsWith("/channel") ? { search: null } : url.endsWith("/sources") ? sources : []);
+    }, () => withMounted(async (ctx) => {
+        const { ResearchPanel } = await import("./ResearchPanel.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        await ctx.render(<EscapeLayerProvider>
+            <ResearchPanel onClose={vi.fn()} conversation={{ id: "c", userId: "u", title: "研究", historyEnabled: true, createdAt: 1, updatedAt: 1 }}
+                spaceId={null} sources={sources} models={models} onOpen={() => { throw Error("未保存"); }} />
+        </EscapeLayerProvider>);
+        const items = () => Array.from(ctx.document.querySelectorAll<HTMLElement>('[data-ask-source="shared"] [role="checkbox"]'));
+        await ctx.actFlush(() => items()[1].click());
+        expect(ctx.document.body.textContent).toContain("移除 · 复用资料 · 第 1 版");
+        expect(ctx.document.body.textContent).toContain("已通过另一处资料选择同一版本");
+        await ctx.actFlush(() => items()[0].click());
+        expect(items().map((item) => item.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+        await ctx.actFlush(() => items()[1].click());
+        await ctx.actFlush(() => items()[0].click());
+        expect(ctx.document.body.textContent).toContain("移除 · 原空间资料 · 第 2 版");
     }));
 });

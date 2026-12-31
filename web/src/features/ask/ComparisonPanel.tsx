@@ -44,10 +44,13 @@ interface Props {
     models: readonly AiModelDto[];
     messages: readonly AiMessageDto[];
     sources: readonly SourceVersion[];
-    onOpen: (conversationId: string, messageId: string) => void;
+    onContinue: (conversation: AiConversationDto) => void;
 }
-export function ComparisonPanel(props: Props) {
-    const [open, setOpen] = useState(false);
+export function ComparisonPanel({ open, onClose, sourceError, ...props }: Props & {
+    open: boolean;
+    onClose: () => void;
+    sourceError?: React.ReactNode;
+}) {
     const [retryKeys] = useState(() => new Map<string, string>());
     const [denial, setDenial] = useState<Denial>();
     function dismissDenial() {
@@ -55,43 +58,32 @@ export function ComparisonPanel(props: Props) {
         setDenial((last) => last?.message ? { ...last, message: "" } : last);
     }
     return (
-        <>
-            <Button
-                variant="ghost"
-                size="sm"
-                data-ask-action="compare"
-                onClick={() => setOpen(true)}
-            >
-                比较回答
-            </Button>
-            <Dialog open={open} onOpenChange={(next) => {
-                setOpen(next);
-                if (!next) dismissDenial();
-            }}>
-                <DialogContent scrollable className="ask-comparison">
-                    <DialogHeader className="flex items-center justify-between gap-2">
-                        <DialogTitle>比较回答</DialogTitle>
-                        <DialogClose>关闭</DialogClose>
-                    </DialogHeader>
-                    {open && (
-                        <Questions
-                            key={JSON.stringify([props.conversation.userId, props.conversation.id, props.conversation.spaceId])}
-                            {...props}
-                            retryKeys={retryKeys}
-                            denial={denial}
-                            dismissDenial={dismissDenial}
-                            onDenied={(questionId, message) => setDenial((last) => ({
-                                questionId, message, generation: (last?.generation ?? 0) + 1,
-                            }))}
-                            onOpen={(id, mid) => {
-                                setOpen(false);
-                                props.onOpen(id, mid);
-                            }}
-                        />
-                    )}
-                </DialogContent>
-            </Dialog>
-        </>
+        <Dialog open={open} onOpenChange={(next) => {
+            if (!next) {
+                dismissDenial();
+                onClose();
+            }
+        }}>
+            <DialogContent scrollable className="ask-comparison">
+                <DialogHeader className="flex items-center justify-between gap-2">
+                    <DialogTitle>比较回答</DialogTitle>
+                    <DialogClose>关闭</DialogClose>
+                </DialogHeader>
+                {sourceError}
+                {open && (
+                    <Questions
+                        key={JSON.stringify([props.conversation.userId, props.conversation.id, props.conversation.spaceId])}
+                        {...props}
+                        retryKeys={retryKeys}
+                        denial={denial}
+                        dismissDenial={dismissDenial}
+                        onDenied={(questionId, message) => setDenial((last) => ({
+                            questionId, message, generation: (last?.generation ?? 0) + 1,
+                        }))}
+                    />
+                )}
+            </DialogContent>
+        </Dialog>
     );
 }
 type Denial = { questionId: string; message: string; generation: number };
@@ -151,7 +143,46 @@ function Questions(props: ComparisonSession) {
                     ))}
                 </SelectContent>
             </Select>
-            <Comparison key={snapshotKey} {...props} questionId={id} />
+            <SelectedQuestion key={id} {...props} questionId={id} snapshotKey={snapshotKey} />
+        </>
+    );
+}
+type QuestionProps = ComparisonSession & { questionId: string };
+
+// Source refreshes invalidate forwarding consent, not a branch selection already in flight.
+function SelectedQuestion({ snapshotKey, ...props }: QuestionProps & { snapshotKey: string }) {
+    const pending = useRef<AbortController | null>(null);
+    const [switching, setSwitching] = useState(false);
+    const [error, setError] = useState("");
+    useLayoutEffect(() => () => pending.current?.abort(), []);
+    async function choose(answerId: string, expectedBranchRevision: number) {
+        if (pending.current) return;
+        const control = new AbortController();
+        pending.current = control;
+        setSwitching(true);
+        setError("");
+        try {
+            const row = await api<AiConversationDto>(
+                "/api/ai/conversations/" + encodeURIComponent(props.conversation.id), {
+                    ...json("PATCH", { activeLeafMessageId: answerId, expectedBranchRevision }),
+                    signal: control.signal,
+                },
+            );
+            if (!control.signal.aborted) props.onContinue(row);
+        } catch (e) {
+            if (control.signal.aborted) return;
+            if (e instanceof ApiError && (e.code === 403 || e.code === 404))
+                props.onDenied(props.questionId, failure(e));
+            else setError(failure(e));
+        } finally {
+            pending.current = null;
+            if (!control.signal.aborted) setSwitching(false);
+        }
+    }
+    return (
+        <>
+            {error && <p role="alert">{error}</p>}
+            <Comparison key={snapshotKey} {...props} switching={switching} choose={choose} />
         </>
     );
 }
@@ -196,6 +227,9 @@ function TaskDetails({
                 </Button>
             )}
             {task.reason && <p>{task.reason}</p>}
+            {task.status === "partial" && (
+                <p>部分模型未完成。可在并排查看中沿已保存的回答继续，不会自动重试。</p>
+            )}
             {progress?.children.map((child) => (
                 <p key={child.providerId + ":" + child.modelId}>
                     {child.providerName} / {child.modelId} ·{" "}
@@ -207,11 +241,15 @@ function TaskDetails({
                               : "缺席")}
                 </p>
             ))}
-            {task.attempts.map((attempt) => (
-                <p key={attempt.attemptId}>
-                    {attempt.providerId} / {attempt.modelId} · {attemptUsage(attempt)}
-                </p>
-            ))}
+            {task.attempts.map((attempt) => {
+                const target = progress?.children.find((child) =>
+                    child.providerId === attempt.providerId && child.modelId === attempt.modelId);
+                return (
+                    <p key={attempt.attemptId}>
+                        {target?.providerName ?? "原服务商"} / {attempt.modelId} · {attemptUsage(attempt)}
+                    </p>
+                );
+            })}
         </section>
     );
 }
@@ -219,20 +257,17 @@ function Comparison({
     conversation,
     models,
     sources,
-    onOpen,
+    choose,
+    switching,
     questionId,
     retryKeys,
     denial,
     dismissDenial,
     onDenied,
-}: ComparisonSession & { questionId: string }) {
-    const mounted = useRef(false);
-    useLayoutEffect(() => {
-        mounted.current = true;
-        return () => {
-            mounted.current = false;
-        };
-    }, []);
+}: QuestionProps & {
+    switching: boolean;
+    choose: (answer: string, revision: number) => Promise<void>;
+}) {
     const [view, setView] = useState<ComparisonView>();
     const can = useAiAccess();
     const canSend =
@@ -243,7 +278,8 @@ function Comparison({
     const [requestedMode, setMode] = useState<ComparisonMode | "local">(
         "local",
     );
-    const mode = canSend ? requestedMode : "local";
+    const [advanced, setAdvanced] = useState(false);
+    const mode = canSend && advanced ? requestedMode : "local";
     const [targets, setTargets] = useState<string[]>([]);
     const [answers, setAnswers] = useState<string[]>([]);
     const [selection, setSelected] = useState<string[]>([]);
@@ -257,7 +293,8 @@ function Comparison({
         setActionError("");
         if (denial?.questionId === questionId && denial.message) dismissDenial();
     }
-    const [busy, setBusy] = useState(false);
+    const [working, setBusy] = useState(false);
+    const busy = working || switching;
     const [refresh, setRefresh] = useState(0);
     const path = `/api/ai/comparisons/${encodeURIComponent(conversation.id)}/${encodeURIComponent(questionId)}`;
     const active = view?.tasks.find((t) => isTaskActive(t.status));
@@ -430,6 +467,7 @@ function Comparison({
         if (retryKeys.get(signature) === requestKey) retryKeys.delete(signature);
         reset();
         setMode("local");
+        setAdvanced(false);
         setView((current) => current && ({
             ...current,
             tasks: [task, ...current.tasks.filter((t) => t.taskId !== task.taskId)],
@@ -443,6 +481,22 @@ function Comparison({
                 <p className="comparison-text">{question.text}</p>
             </details>
             {canSend && (
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    data-ask-action="comparison-advanced"
+                    aria-expanded={advanced}
+                    disabled={busy}
+                    onClick={() => {
+                        reset();
+                        setMode("local");
+                        setAdvanced(!advanced);
+                    }}
+                >
+                    {advanced ? "收起并返回并排查看" : "调用模型比较（可能产生费用）"}
+                </Button>
+            )}
+            {canSend && advanced && (
                 <Tabs
                     value={mode}
                     onValueChange={(next) => {
@@ -451,7 +505,7 @@ function Comparison({
                     }}
                 >
                     <TabsList aria-label="比较方式">
-                        <TabsTrigger value="local" data-comparison-mode="local">
+                        <TabsTrigger disabled={busy} value="local" data-comparison-mode="local">
                             并排查看
                         </TabsTrigger>
                         {Object.entries(comparisonModes).map(
@@ -460,6 +514,7 @@ function Comparison({
                                     key={value}
                                     value={value}
                                     data-comparison-mode={value}
+                                    disabled={busy}
                                 >
                                     {label}
                                 </TabsTrigger>
@@ -475,6 +530,16 @@ function Comparison({
                     {reload}
                 </p>
             )}
+            {payload && (
+                <p>
+                    {mode === "parallel"
+                        ? "每个模型独立回答同一问题，不转发已有回答。"
+                        : mode === "review"
+                          ? "勾选要转发的回答。每个接收模型独立审阅同一组回答。"
+                          : "勾选要转发的回答，由一个接收模型综合作答。"}
+                    各次调用可能单独计费，不自动追加审阅或综合。
+                </p>
+            )}
             {view.tasks[0] && renderTask(view.tasks[0])}
             {view.tasks.length > 1 && (
                 <details>
@@ -487,7 +552,7 @@ function Comparison({
                     {!view.answers.length && (
                         <p>
                             还没有可比较的文字回答。
-                            {canSend && "选择「并行回答」生成候选。"}
+                            {canSend && "展开「调用模型比较」，选择「并行回答」生成候选。"}
                         </p>
                     )}
                     {view.answers.map((a, i) => (
@@ -542,20 +607,7 @@ function Comparison({
                                 <Button
                                     data-ask-action="comparison-continue"
                                     disabled={busy}
-                                    onClick={() =>
-                                        void act(async () => {
-                                            await api(
-                                                `/api/ai/conversations/${encodeURIComponent(conversation.id)}`,
-                                                json("PATCH", {
-                                                    activeLeafMessageId: a.id,
-                                                    expectedBranchRevision:
-                                                        view.branchRevision,
-                                                }),
-                                            );
-                                            if (mounted.current)
-                                                onOpen(conversation.id, a.id);
-                                        })
-                                    }
+                                    onClick={() => void choose(a.id, view.branchRevision)}
                                 >
                                     沿回答 {i + 1} 继续
                                 </Button>
@@ -629,7 +681,10 @@ function Comparison({
                         </fieldset>
                     )}
                     <section>
-                        <strong>发送范围</strong>
+                        <strong aria-live="polite">
+                            发送范围 · 预计调用 {recipients.length} 次
+                            {forwarding && ` · 转发 ${included.length} 份回答`}
+                        </strong>
                         <p>
                             不附带其他历史、附件、记忆或空间背景。超限请减少所选内容。
                         </p>
@@ -640,7 +695,7 @@ function Comparison({
                                 {forwarding &&
                                     included.map(
                                         (a) =>
-                                            `、回答 ${view.answers.indexOf(a) + 1}`,
+                                            `、回答 ${view.answers.indexOf(a) + 1}（${a.providerName ?? "原服务商"} / ${a.modelId ?? "未知模型"}）`,
                                     )}
                                 {chosen.map(
                                     (s) => `、${s.title}（第 ${s.version} 版）`,

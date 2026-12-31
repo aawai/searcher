@@ -4,7 +4,6 @@ import type { AiMessageDto } from "./types.ts";
 import { readingWindow } from "./tree-utils.ts";
 import {
     buildConversationMapTurns,
-    CONVERSATION_MAP_MIN_TURNS,
     resolveActiveTurnId,
 } from "./conversation-map.ts";
 import { buildReferencedNotesMessage } from "@shared/ai/referenced-notes.ts";
@@ -69,7 +68,6 @@ test("buildConversationMapTurns: pairs user turns with assistant status and stri
     ];
 
     const turns = buildConversationMapTurns(branch, branch);
-    assertEquals(CONVERSATION_MAP_MIN_TURNS, 2);
     assertEquals(turns.length, 3);
     assertEquals(turns[0], {
         index: 1,

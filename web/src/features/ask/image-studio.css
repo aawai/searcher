@@ -5,8 +5,36 @@
     color: var(--foreground);
     font-size: var(--font-body-size);
 }
+.image-studio-card {
+    box-sizing: border-box;
+    width: min(100%, 44rem);
+    max-height: min(55dvh, 38rem);
+    overflow: auto;
+    overscroll-behavior: contain;
+    text-align: start;
+    background: var(--background);
+    line-height: 1.5;
+}
+.image-studio-card.image-studio-panel {
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: var(--space-3);
+}
+.image-studio-result {
+    max-width: min(100%, 320px);
+}
+.image-studio-card :is(button, label, fieldset),
+.image-studio-fields {
+    min-width: 0;
+    max-width: 100%;
+}
+.image-studio-card textarea {
+    resize: vertical;
+    max-height: 22dvh;
+}
 .image-studio-panel {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
     margin: 0;
     padding: 0;

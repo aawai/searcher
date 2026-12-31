@@ -37,7 +37,25 @@ const TURNS: readonly ConversationMapTurn[] = [
         branchIndex: 1,
         status: "complete",
     },
+    {
+        index: 4,
+        userMessageId: "u-4",
+        assistantMessageId: "a-4",
+        preview: "第四轮提问",
+        branchCount: 1,
+        branchIndex: 1,
+        status: "complete",
+    },
 ];
+
+test("短对话不展示目录", () => withMounted(async (ctx) => {
+    await ctx.render(
+        <EscapeLayerProvider>
+            <ConversationMapRail turns={TURNS.slice(0, 2)} activeTurnId="u-2" onSelectTurn={() => {}} />
+        </EscapeLayerProvider>,
+    );
+    assertEquals(ctx.host.querySelector(".ask-map-rail"), null);
+}));
 
 test("ConversationMapRail (Scheme A): clicking closed active tick pins open without flash, and clicking inactive tick jumps silently", async () => {
     await withMounted(async (ctx) => {
@@ -60,7 +78,7 @@ test("ConversationMapRail (Scheme A): clicking closed active tick pins open with
         const ticks = Array.from(
             ctx.host.querySelectorAll<HTMLButtonElement>(".ask-map-rail__tick"),
         );
-        assertEquals(ticks.length, 3);
+        assertEquals(ticks.length, TURNS.length);
 
         // Pointer click on INACTIVE tick while closed: jumps silently, does NOT flash popover open
         await ctx.actFlush(() => {
@@ -100,6 +118,30 @@ test("ConversationMapRail (Scheme A): clicking closed active tick pins open with
         assertEquals(selected, ["u-1", "u-1", "u-3"]);
         assertEquals(Boolean(ctx.host.querySelector(".ask-map-popover")), true);
 
+        await ctx.render(
+            <EscapeLayerProvider>
+                <ConversationMapRail
+                    conversationId="conv-1"
+                    turns={TURNS}
+                    activeTurnId="u-3"
+                    onSelectTurn={(id) => selected.push(id)}
+                />
+            </EscapeLayerProvider>,
+        );
+        const back = ctx.mustQuery<HTMLButtonElement>(".ask-map-popover button:not(.ask-map-item)");
+        await ctx.actFlush(() => back.click());
+        assertEquals(selected.at(-1), "u-2");
+
+        await ctx.render(
+            <EscapeLayerProvider>
+                <ConversationMapRail
+                    conversationId="conv-1"
+                    turns={TURNS}
+                    activeTurnId="u-2"
+                    onSelectTurn={(id) => selected.push(id)}
+                />
+            </EscapeLayerProvider>,
+        );
         // Escape closes pinned directory
         await ctx.actFlush(() => {
             document.dispatchEvent(
@@ -221,7 +263,7 @@ test("地图标出收藏轮次并提供回答摘要", async () => {
                 <ConversationMapRail
                     turns={[
                         { ...TURNS[0], favorite: true, conclusion: "已批准" },
-                        TURNS[1],
+                        ...TURNS.slice(1),
                     ]}
                     activeTurnId="u-1"
                     onSelectTurn={() => {}}

@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "635bcaf4-5ead-4e7c-927e-03c647bc3cb7",
-  "prevId": "5b0a2d45-f29e-48ec-8fa7-48854246caf7",
+  "id": "e5d73c8a-ea0f-40d7-a413-ab0d66d869e3",
+  "prevId": "2bd4f8bc-e913-4b8c-a38d-24643deae32c",
   "tables": {
     "audit_logs": {
       "name": "audit_logs",
@@ -2858,6 +2858,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "interaction_json": {
+          "name": "interaction_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "deleted_at": {
           "name": "deleted_at",
           "type": "integer",
@@ -2947,6 +2954,51 @@
           "value": "\"ai_conversations\".\"history_enabled\" = 1 or \"ai_conversations\".\"space_id\" is null"
         }
       }
+    },
+    "ai_history_origins": {
+      "name": "ai_history_origins",
+      "columns": {
+        "message_id": {
+          "name": "message_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "provider_id": {
+          "name": "provider_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "label": {
+          "name": "label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "ai_history_origins_message_id_ai_messages_id_fk": {
+          "name": "ai_history_origins_message_id_ai_messages_id_fk",
+          "tableFrom": "ai_history_origins",
+          "tableTo": "ai_messages",
+          "columnsFrom": [
+            "message_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {}
     },
     "ai_messages": {
       "name": "ai_messages",
@@ -5569,30 +5621,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "billing_scope": {
-          "name": "billing_scope",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'legacy_unknown'"
-        },
-        "reserved_tokens": {
-          "name": "reserved_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "legacy_hold_paid": {
-          "name": "legacy_hold_paid",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
         "purpose": {
           "name": "purpose",
           "type": "text",
@@ -5824,32 +5852,6 @@
           "columns": [
             "provider_id",
             "status"
-          ],
-          "isUnique": false
-        },
-        "ai_task_attempt_billing_user_dispatched": {
-          "name": "ai_task_attempt_billing_user_dispatched",
-          "columns": [
-            "billing_scope",
-            "user_id",
-            "dispatched_at"
-          ],
-          "isUnique": false
-        },
-        "ai_task_attempt_billing_provider_dispatched": {
-          "name": "ai_task_attempt_billing_provider_dispatched",
-          "columns": [
-            "billing_scope",
-            "provider_id",
-            "dispatched_at"
-          ],
-          "isUnique": false
-        },
-        "ai_task_attempt_billing_dispatched": {
-          "name": "ai_task_attempt_billing_dispatched",
-          "columns": [
-            "billing_scope",
-            "dispatched_at"
           ],
           "isUnique": false
         }

@@ -13,9 +13,43 @@ import {
     SECOND_USER,
 } from "./test-helpers.ts";
 import { candidates } from "./source-service.ts";
-import { searchHistory, rebuildHistoryIndex } from "./search-service.ts";
+import { historyFacets, searchHistory, rebuildHistoryIndex } from "./search-service.ts";
 
 const owner = TEST_USER.id;
+
+test("0072 保留删除时可证的独立来源，不推断旧记录或泄露他人服务商", () =>
+    withMigrationStore(72, async ({ store, rest }) => {
+        await seedRawUsers(store, [owner, SECOND_USER.id]);
+        await store.nativeTransaction((db) => db.exec(`
+            INSERT INTO ai_conversations(id,user_id,title,created_at,updated_at) VALUES('c','${owner}','历史',1,1);
+            INSERT INTO ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,created_at,updated_at) VALUES
+                ('p1','${owner}','user','个人','url','secret',1,1),
+                ('p2',NULL,'system','共享','url','secret',1,1),
+                ('private','${SECOND_USER.id}','user','他人','url','secret',1,1);
+            INSERT INTO ai_models(id,provider_id,model_id,display_name,updated_at)
+                SELECT id,id,'same','同名',1 FROM ai_providers;
+            INSERT INTO ai_messages(id,conversation_id,role,content,model_id,provider_id,created_at)
+                SELECT id,'c','assistant','答案','same',id,1 FROM ai_providers;
+            INSERT INTO ai_messages(id,conversation_id,role,content,model_id,created_at)
+                VALUES('legacy','c','assistant','旧答案','same',1);
+        `));
+        await applyMigrations(store, rest);
+        const before = await historyFacets(store, owner);
+        expect(before.models.map((m) => m.label).sort()).toEqual(["same · 历史来源未知", "同名 · 个人", "同名 · 共享"]);
+        expect((await searchHistory(store, owner, { modelId: "same", providerId: "private" })).total).toBe(0);
+        await store.nativeTransaction((db) => db.exec("DELETE FROM ai_providers"));
+        expect(await historyFacets(store, owner)).toEqual(before);
+        for (const providerId of ["p1", "p2", null]) {
+            const page = await searchHistory(store, owner, { modelId: "same", providerId });
+            expect(page.items.map((hit) => hit.messageId).sort()).toEqual(providerId ? [providerId] : ["legacy", "private"]);
+        }
+        await store.nativeTransaction((db) => {
+            db.exec("DELETE FROM ai_conversations");
+            expect(db.prepare("SELECT * FROM ai_history_origins").all()).toEqual([]);
+            expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+        });
+    }));
+
 test("重建索引和附件候选沿用安全投影而非旧协议标题或消息原文", () =>
     withAiTestStore(async (store) => {
         const legacy = buildReferencedNotesMessage(
@@ -122,7 +156,8 @@ test("即时追加、编辑、归档、删除恢复、转临时及硬删除同�
     withAiTestStore(async (store) => {
         const exec = (sql: string) =>
             store.nativeTransaction((db) => db.exec(sql));
-        await exec(`INSERT INTO ai_spaces(id,user_id,name,created_at,updated_at) VALUES('s','${owner}','项目',1,1);
+        await exec(`INSERT INTO documents(id,user_id,title,current_body,created_at,updated_at) VALUES('d','${owner}','需求','正文',1,1);
+    INSERT INTO ai_spaces(id,user_id,name,created_at,updated_at) VALUES('s','${owner}','项目',1,1);
     INSERT INTO ai_conversations(id,user_id,title,created_at,updated_at,space_id,favorite_at,pinned_at,closed_at) VALUES('c','${owner}','需求',1,1,'s',5,5,5);
     INSERT INTO ai_messages(id,conversation_id,role,content,projection,created_at,model_id,favorite_at,context_json,parts_json) VALUES
     ('a','c','assistant','交接流程','交接流程',10,'test',5,'{"references":[{"type":"document","id":"d"}]}','[{"type":"attachment","name":"隐私"}]'),
@@ -277,4 +312,33 @@ test("连续汉字不能拆成分散的三元组，非 ASCII 字母仍区分大�
             expect(result.total).toBe(1);
             expect(result.items[0].messageId).toBe("exact");
         }
+    }));
+
+test("名称筛选区分同名服务商和文件夹，保留下架历史并排除撤权对象", () =>
+    withAiTestStore(async (store) => {
+        await store.nativeTransaction((db) => {
+            for (const n of [1, 2]) {
+                db.prepare("INSERT INTO ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,created_at,updated_at) VALUES(?,?,'user',?,'https://example.org','unused',1,1)").run("p"+n, owner, "服务"+n);
+                db.prepare("INSERT INTO ai_models(id,provider_id,model_id,display_name,enabled,updated_at) VALUES(?,?,'same','同名',0,1)").run("m"+n, "p"+n);
+                db.prepare("INSERT INTO document_notebooks(id,user_id,name,created_at,updated_at) VALUES(?,?,?,1,1)").run("n"+n, owner, "目录"+n);
+                db.prepare("INSERT INTO documents(id,user_id,notebook_id,title,current_body,created_at,updated_at) VALUES(?,?,?,'同名','正文',1,1)").run("d"+n, owner, "n"+n);
+                db.prepare("INSERT INTO ai_conversations(id,user_id,title,created_at,updated_at) VALUES(?,?,'历史',1,1)").run("c"+n, owner);
+                db.prepare("INSERT INTO ai_messages(id,conversation_id,role,content,model_id,provider_id,context_json,parts_json,created_at) VALUES(?,?,'assistant','答案','same',?,?,?,1)").run("a"+n,"c"+n,"p"+n,
+                    n === 1 ? JSON.stringify({ references: [{ type: "document", id: "d1" }] }) : null,
+                    n === 2 ? JSON.stringify([{ type: "sources", sources: [{ type: "document", documentId: "d2" }] }]) : null);
+            }
+        });
+        const empty = { documents: [], models: [] };
+        expect(await historyFacets(store, ADMIN_USER.id)).toEqual(empty);
+        expect(await historyFacets(store, owner, "missing")).toEqual(empty);
+        const facets = await historyFacets(store, owner);
+        expect(facets.models.map((m) => m.label)).toEqual(["同名 · 服务1", "同名 · 服务2"]);
+        expect(facets.documents.map((d) => d.label)).toEqual(["同名 · 目录1", "同名 · 目录2"]);
+        for (const q of [{ modelId: "same", providerId: "p2" }, { documentId: "d2" }])
+            expect((await searchHistory(store, owner, q)).items.map((h) => h.messageId)).toEqual(["a2"]);
+        await store.nativeTransaction((db) => db.exec("UPDATE documents SET is_locked=1 WHERE id='d2'; UPDATE ai_conversations SET history_enabled=0 WHERE id='c1'"));
+        expect(await historyFacets(store, owner)).toEqual({ models: [facets.models[1]], documents: [] });
+        expect((await searchHistory(store, owner, { documentId: "d2" })).total).toBe(0);
+        await store.nativeTransaction((db) => db.exec("UPDATE ai_conversations SET deleted_at=3 WHERE id='c2'"));
+        expect(await historyFacets(store, owner)).toEqual(empty);
     }));

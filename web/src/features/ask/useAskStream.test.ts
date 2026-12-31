@@ -1,6 +1,9 @@
 import { test } from "vitest";
 import { assertEquals, assertNotEquals } from "@std/assert";
-import { createElement } from "react";
+import { createElement, useState } from "react";
+import { useConversationInteraction } from "./useConversationInteraction.ts";
+import { AccountContext } from "../../app/confirmed-account.tsx";
+import { aiStage } from "@shared/ai/rollout.ts";
 import { withMounted } from "../../testing/react.ts";
 import { okEnvelopeResponse, requestPath, withMockFetch } from "../../testing/helpers.ts";
 import { conversationEdit, useConversationHistory } from "./useConversationHistory.ts";
@@ -22,6 +25,9 @@ import {
     sanitizeFailureReason,
 } from "./assistant-message-adapter.ts";
 import { makeAiMessage } from "./test-helpers.ts";
+import { useAskDelivery, type AskDelivery } from "./useAskDelivery.ts";
+import { useChatTasks } from "./useChatTasks.ts";
+import type { TaskSnapshot } from "@shared/ai/tasks.ts";
 
 function makeConversation(
     messages: AiMessageDto[],
@@ -544,6 +550,25 @@ test("useAskStream: failure reasons remove controls, stay bounded, and survive l
     });
 });
 
+test("useAskStream: completed snapshots preserve zero and missing usage independently", () => {
+    for (const [inputTokens, outputTokens] of [
+        [9, 0], [0, 7], [0, 0], [9, null], [null, 7], [null, null],
+    ]) {
+        const acc: StreamAccumulator = {
+            meta: null, liveText: "", liveParts: [], receivedDone: false, streamFailed: false,
+        };
+        applySseEvent(acc, "done", { usage: { inputTokens, outputTokens } });
+        const snapshot = makeSnapshot({
+            isDone: acc.receivedDone,
+            inputTokens: acc.donePayload?.inputTokens,
+            outputTokens: acc.donePayload?.outputTokens,
+        });
+        const assistant = snapshot.messages.find((message) => message.id === "a-1")!;
+        assertEquals(assistant.inputTokens, inputTokens);
+        assertEquals(assistant.outputTokens, outputTokens);
+    }
+});
+
 test("useAskStream: M4.4 done payload populates terminal complete status and usage without abort misreporting", () => {
     const acc: StreamAccumulator = {
         meta: null,
@@ -799,6 +824,73 @@ test("useAskStream: M4.4 createTokenFrameBatcher batches rAF tokens, cancels on 
     assertEquals(noRafBatcher.hasPending(), false);
 });
 
+for (const queue of [false, true]) {
+    test(queue ? "direct queue rejects changed branch during preview" : "immediate turn rejects changed tools during preview", async () => {
+        const requests: string[] = [];
+        const predecessor: TaskSnapshot = {
+            taskId: "prev", conversationId: "c-1", kind: "chat", status: "running",
+            generation: 1, seq: 1, createdAt: 1, updatedAt: 1, resultId: null,
+            modelId: "gpt-test", providerId: "p1", progress: null, reason: null,
+            attempts: [], budget: {
+                maxCalls: 1, maxImages: 0, maxDurationMs: 30000,
+                maxCostMicros: null, currency: "USD",
+            },
+        };
+        const preview = Promise.withResolvers<Response>();
+        await withMockFetch(async (input, init) => {
+            if (requestPath(input) === "/api/ai/rollout") return okEnvelopeResponse(aiStage(queue ? "send" : "write"));
+            if (init?.method !== "POST") return okEnvelopeResponse([]);
+            requests.push(requestPath(input));
+            if (requestPath(input) === "/api/ai/context/preview") return preview.promise;
+            throw new Error("A stale request reached submission");
+        }, () => withMounted(async (ctx) => {
+            const options = streamOptions();
+            const signalEpoch = { current: 0 };
+            const context = { reading: "analyze" as const };
+            const account = { owner: "u1" };
+            const isCurrent = () => true;
+            let delivery!: AskDelivery;
+            let changed = false;
+            function Harness() {
+                const stream = useAskStream({ ...options, generationEpochRef: signalEpoch });
+                const tasks = useChatTasks({ accountId: "u1", conversationId: null, epoch: 0,
+                    onSettled: () => {}, onLease: () => {} });
+                const conversation = queue ? makeConversation([], { branchRevision: changed ? 3 : 1 }).conversation : null;
+                delivery = useAskDelivery({
+                    accountId: "u1", conversation, messages: [], model: options.models[0]!,
+                    spaceId: null, historyEnabled: true, systemInstruction: null,
+                    tools: { documents: !queue && changed }, generation: {}, context, isCurrent,
+                    interaction: { modelPk: "m1" }, guard: null, historyGuard: null,
+                    view: {
+                        reviewing: false, side: undefined, leaf: null,
+                        refresh: async () => {}, follow: () => {},
+                    },
+                    tasks: { ...tasks, active: queue ? predecessor : null },
+                    signalEpoch, onError: () => {}, onPendingTask: () => {},
+                    sendImmediate: stream.sendChatRequest, capture: () => () => {},
+                    expectsAttachments: () => false, restricted: () => null, draftIdentity: "draft",
+                });
+                return null;
+            }
+            const tree = () => createElement(AccountContext.Provider, { value: account }, createElement(Harness));
+            await ctx.render(tree());
+            assertEquals(delivery.build("question").interaction, queue ? undefined : { modelPk: "m1" });
+            assertEquals(delivery.disabled, false);
+            if (queue) assertEquals(delivery.label, "加入队列");
+            let pending!: Promise<boolean>;
+            await ctx.actFlush(() => { pending = delivery.send("question"); });
+            assertEquals(requests, ["/api/ai/context/preview"]);
+            changed = true;
+            await ctx.render(tree());
+            await ctx.actFlush(async () => {
+                preview.resolve(okEnvelopeResponse({ problems: [], previewId: "previous" }));
+                assertEquals(await pending, false);
+            });
+            assertEquals(requests, ["/api/ai/context/preview"]);
+        }));
+    });
+}
+
 function streamOptions(): UseAskStreamOptions {
     return {
         user: { id: "u1" },
@@ -834,6 +926,60 @@ function streamOptions(): UseAskStreamOptions {
         generationConfig: {},
     };
 }
+
+test("只读即时对话命名后继续使用手选模型和关闭联网的覆盖，不写入个人或会话偏好", async () => {
+    const requests: { modelId: string; tools: { webSearch: boolean }; interaction?: unknown; conversationId?: string }[] = [];
+    const writes: string[] = [];
+    await withMockFetch(async (input, init) => {
+        const path = requestPath(input);
+        if (path === "/api/ai/rollout") return okEnvelopeResponse(aiStage("read"));
+        if (path !== "/api/ai/chat/stream") {
+            if (init?.method && init.method !== "GET") writes.push(path);
+            return okEnvelopeResponse([]);
+        }
+        requests.push(JSON.parse(String(init?.body)));
+        const meta = { conversationId: "c-1", userMessageId: "u" + requests.length, assistantMessageId: "a" + requests.length };
+        return new Response("event: meta\ndata: " + JSON.stringify(meta) + "\n\nevent: done\ndata: {}\n\n");
+    }, () => withMounted(async (ctx) => {
+        const options = streamOptions();
+        const manual = { ...options.models[0]!, id: "m2", modelId: "manual", isDefault: false, supportsTools: true };
+        const models = [...options.models, manual];
+        const signalEpoch = { current: 0 };
+        const context = {};
+        const isCurrent = () => true;
+        let choice!: ReturnType<typeof useConversationInteraction>;
+        let delivery!: AskDelivery;
+        function Harness() {
+            const [data, setData] = useState<ConversationFullData | null>(null);
+            choice = useConversationInteraction(data?.conversation, setData, { webSearch: true }, false, "u1");
+            const model = models.find(m => m.id === choice.value.modelPk) ?? models[0]!;
+            const stream = useAskStream({ ...options, models, selectedModelId: model.id, conversation: data,
+                setConversation: setData, generationEpochRef: signalEpoch });
+            const tasks = useChatTasks({ accountId: "u1", conversationId: null, epoch: 0,
+                onSettled: () => {}, onLease: () => {} });
+            delivery = useAskDelivery({
+                accountId: "u1", conversation: data?.conversation ?? null, messages: data?.messages ?? [], model,
+                spaceId: null, historyEnabled: true, systemInstruction: null, onAdopt: choice.adopt,
+                tools: choice.tools, generation: {}, context, isCurrent, guard: null, historyGuard: null,
+                view: { reviewing: false, side: undefined, leaf: null, refresh: async () => {}, follow: () => {} },
+                tasks, signalEpoch, onError: () => {}, onPendingTask: () => {},
+                sendImmediate: stream.sendChatRequest, capture: () => () => {},
+                expectsAttachments: () => false, restricted: () => null, draftIdentity: "draft",
+            });
+            return null;
+        }
+        await ctx.render(createElement(AccountContext.Provider, { value: { owner: "u1" } }, createElement(Harness)));
+        await ctx.actFlush(() => choice.change({ modelPk: manual.id }));
+        await ctx.actFlush(() => choice.changeTools({ webSearch: false }));
+        for (const text of ["first", "second"]) {
+            await ctx.actFlush(async () => { assertEquals(await delivery.send(text), true); });
+        }
+        assertEquals(requests.map(r => [r.conversationId, r.modelId, r.tools.webSearch, r.interaction]), [
+            [undefined, "manual", false, undefined], ["c-1", "manual", false, undefined],
+        ]);
+        assertEquals(writes, []);
+    }));
+});
 
 test("late stream history cannot replace a newer answer or resurrect a deleted conversation", async () => {
     const first = Promise.withResolvers<Response>();

@@ -74,16 +74,7 @@ export async function imageTargets(
     const [models, providerList, preferred] = await Promise.all([
         service.listModels(userId),
         service.listProviders(userId),
-        providers
-            .resolvePurposeModel(userId, purpose, { spaceId })
-            .catch((e: unknown) => {
-                if (
-                    e instanceof AiServiceError &&
-                    [400, 404].includes(e.statusCode)
-                )
-                    return null;
-                throw e;
-            }),
+        providers.defaultPurposeId(userId, purpose, spaceId),
     ]);
     const byId = new Map(
         providerList.map((provider) => [provider.id, provider]),
@@ -107,8 +98,11 @@ export async function imageTargets(
             origin: new URL(provider.baseUrl).origin,
             sizes: supportedSizes(m.imageProtocol),
             edit,
-            preferred: m.id === preferred?.model.id,
+            preferred: m.id === preferred,
         });
+    }
+    if (preferred !== undefined && !targets.some((target) => target.preferred)) {
+        for (const target of targets) target.invalidDefault = true;
     }
     return targets.sort((a, b) => Number(b.preferred) - Number(a.preferred));
 }

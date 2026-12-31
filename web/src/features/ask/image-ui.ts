@@ -22,6 +22,7 @@ export interface ImageDraft {
     edit: boolean;
     count: number;
     sourceId?: string | null;
+    sourceLabel?: string;
     modelPk?: string;
     size?: string;
 }

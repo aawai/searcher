@@ -153,14 +153,14 @@ export function ContextSummary({
     return (
         <div className="ask-context-group">
             <small>
-                本地摘录仅供审阅。保存后可在后续提问中替代所选范围，不会立即调用模型。
+                本地摘录不会调用模型。保存后，摘要可替代本分支较早的消息。撤销摘要不会删除原消息，也无法收回已发送的内容。
             </small>
             {summary && (
                 <>
                     <p>
                         {summary.valid
                             ? `已保存 · 覆盖 ${summary.count} 条`
-                            : "摘要已失效，请重新核对分支与来源。"}
+                            : "摘要已失效，不会用于后续回答。请核对分支、排除的消息与来源后重新生成。"}
                     </p>
                     <Button
                         variant="ghost"

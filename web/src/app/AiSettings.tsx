@@ -17,7 +17,7 @@ import {
     SettingsRow,
     StatusBanner,
 } from "../components/searcher/semantic.tsx";
-import { api, json } from "../lib/api.ts";
+import { api, ApiError, json } from "../lib/api.ts";
 import { createDeferred, type Deferred } from "../lib/deferred.ts";
 import { notifyAiModelsChanged } from "../features/omnibox/useAiModels.ts";
 import { errorMessage, useAppState } from "./state.tsx";
@@ -89,7 +89,7 @@ export function AiSettings({ host }: { host: PageHost }) {
     const { location, Link } = host;
     const [providers, setProviders] = useState<AiProviderDto[]>([]);
     const [models, setModels] = useState<AiModelDto[]>([]);
-    const [defaults, setDefaults] = useState<PurposePolicy["defaults"]>();
+    const [defaults, setDefaults] = useState<PurposePolicy["defaults"] & { imageDefaults?: string }>();
     const [action, setAction] = useState<"manual" | "review">();
     const [defaultsRevision, setDefaultsRevision] = useState(0);
     const noticeId = useRef(0);
@@ -234,15 +234,14 @@ export function AiSettings({ host }: { host: PageHost }) {
     async function changeModel(
         id: string,
         patch: Record<string, unknown>,
-        options?: { showPageError?: boolean; reload?: boolean; defaultProviderId?: string },
+        options?: { showPageError?: boolean; defaultProviderId?: string },
     ): Promise<ChangeModelResult> {
         const showPageError = options?.showPageError ?? true;
-        const reload = options?.reload ?? true;
         if (!mounted.current || !authSession.userId || !authSession.isCurrent()) {
             return { ok: false, message: "" };
         }
         if (showPageError) setError("");
-        if (reload) setPendingModelIds((prev) => updateSet(prev, id, "add"));
+        setPendingModelIds((prev) => updateSet(prev, id, "add"));
         try {
             // A batch can overlap a row edit. Default selections also write every
             // sibling's default flag, and updatedAt can tie across transactions.
@@ -271,9 +270,6 @@ export function AiSettings({ host }: { host: PageHost }) {
                 done.resolve();
             }
             if (!authSession.isCurrent()) return { ok: false, message: "" };
-            // A batch owns its receipts until completion. It must not cancel
-            // another provider's GET or force a policy reload on each PATCH.
-            if (!reload) return { ok: true, model: updated };
             notifyAiModelsChanged();
             if (!mounted.current) return { ok: false, message: "" };
             setModels((prev) => providerId && updated.isDefault
@@ -288,7 +284,7 @@ export function AiSettings({ host }: { host: PageHost }) {
             if (showPageError && mounted.current && authSession.isCurrent()) setError(message);
             return { ok: false, message };
         } finally {
-            if (reload && mounted.current && authSession.isCurrent()) {
+            if (mounted.current && authSession.isCurrent()) {
                 setPendingModelIds((prev) => updateSet(prev, id, "delete"));
             }
         }
@@ -327,10 +323,12 @@ export function AiSettings({ host }: { host: PageHost }) {
     async function refreshSavedProvider() {
         try {
             await load();
+            return true;
         } catch (error) {
             if (mounted.current && authSession.isCurrent()) {
                 setSavedRefreshError(errorMessage(error));
             }
+            return false;
         } finally {
             setWorking(false);
         }
@@ -338,7 +336,7 @@ export function AiSettings({ host }: { host: PageHost }) {
 
     async function saveProvider(
         payload: ProviderSavePayload,
-    ): Promise<string | null> {
+    ): Promise<string | null | { conflict: string }> {
         if (!authSession.userId || !authSession.isCurrent()) return "账户已切换，请重新打开设置";
         const publish = beginNotice();
         setWorking(true);
@@ -347,10 +345,11 @@ export function AiSettings({ host }: { host: PageHost }) {
                 ? "/api/ai/providers/" + encodeURIComponent(payload.editingId)
                 : "/api/ai/providers";
             const endpoint = payload.editingId && (payload.manualModels ? "manual" : payload.previewId ? "apply" : "");
-            const body = endpoint === "manual" ? { manualModels: payload.manualModels, requestKey: payload.requestKey }
+            const body = endpoint === "manual" ? { manualModels: payload.manualModels, requestKey: payload.requestKey, expectedUpdatedAt: editingProvider?.updatedAt }
                 : endpoint === "apply" ? {
                       previewId: payload.previewId,
                       selected: payload.selected,
+                      expectedImageDefaults: payload.expectedImageDefaults,
                       changes: payload.changes,
                       generationDefault: payload.generationDefault,
                       editingDefault: payload.editingDefault,
@@ -383,6 +382,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                       authMode: payload.authMode,
                       previewId: payload.previewId,
                       requestKey: payload.requestKey,
+                      expectedImageDefaults: payload.expectedImageDefaults,
                       replaceDefaults: payload.replaceDefaults,
                       changes: payload.changes,
                       manualModels: payload.manualModels,
@@ -395,15 +395,20 @@ export function AiSettings({ host }: { host: PageHost }) {
             });
         } catch (e) {
             setWorking(false);
+            if (payload.expectedImageDefaults && e instanceof ApiError && e.code === 409 && authSession.isCurrent())
+                setDefaultsRevision((revision) => revision + 1);
+            if (payload.previewId && e instanceof ApiError && (e.code === 409 || e.code === 410)) {
+                return { conflict: errorMessage(e) };
+            }
             return errorMessage(e);
         }
         if (!authSession.isCurrent()) return null;
         setEditingProvider(null);
         setIsModalOpen(false);
         notifyAiModelsChanged();
-        await refreshSavedProvider();
-        if (mounted.current && authSession.isCurrent()) {
-            publish(payload.editingId ? "已保存" : "已添加服务商");
+        const loaded = await refreshSavedProvider();
+        if (loaded && mounted.current && authSession.isCurrent()) {
+            publish(payload.previewId && payload.editingId ? "已应用选中的模型更新" : payload.editingId ? "已保存" : "已添加服务商");
         }
         return null;
     }
@@ -462,46 +467,49 @@ export function AiSettings({ host }: { host: PageHost }) {
             targetModels,
             enable,
         );
-        if (candidates.length === 0) return;
-
-        setBatchProviderId(provider.id);
-        setError("");
+        if (!authSession.userId || !authSession.isCurrent()) return;
+        const skipped = enable ? targetModels.filter(model => model.missing).length : 0;
         const publish = beginNotice();
-        const changes = new Map<string, AiModelDto>();
-        let firstError = "";
+        setError("");
+        if (!candidates.length) {
+            if (skipped) publish("已跳过 " + skipped + " 个下架模型，请先转为手动模型");
+            return;
+        }
+        setBatchProviderId(provider.id);
+        const ids = candidates.map(model => model.id);
+        const previous = ids.map(id => modelWrites.get(id)).filter(write => write !== undefined);
+        const done = createDeferred<void>();
+        for (const id of ids) modelWrites.set(id, done.promise);
+        let committed = false;
         try {
-            const patch = modelEnablePatch(provider.scope, enable);
-            for (const model of candidates) {
-                if (!mounted.current || !authSession.isCurrent()) break;
-                const result = await changeModel(model.id, patch, {
-                    showPageError: false,
-                    reload: false,
-                });
-                if (result.ok) changes.set(model.id, result.model);
-                else if (!firstError) firstError = result.message;
-            }
-            if (!authSession.isCurrent()) return;
-            const changed = changes.size;
-            if (changed > 0) notifyAiModelsChanged();
-            if (!mounted.current) return;
-            if (changed > 0) {
-                setModels((prev) => prev.map((model) => mergeModel(model, changes.get(model.id))));
-            }
-            // Even a fully rejected batch can mean the provider was removed elsewhere.
-            await load();
+            await Promise.all(previous);
             if (!mounted.current || !authSession.isCurrent()) return;
-            if (firstError) {
-                setError(firstError);
-            } else if (changed > 0) {
-                publish(
-                    enable
-                        ? `已启用 ${changed} 个模型`
-                        : `已停用 ${changed} 个模型`,
-                );
-            }
+            const updated = await api<AiModelDto[]>("/api/ai/providers/" + encodeURIComponent(provider.id) + "/toggle-models", {
+                ...json("POST", { expectedUpdatedAt: provider.updatedAt, ids, enabled: enable }),
+                expectedUserId: authSession.userId,
+            });
+            if (!authSession.isCurrent()) return;
+            notifyAiModelsChanged();
+            if (!mounted.current) return;
+            committed = true;
+            const changes = new Map(updated.map(model => [model.id, model]));
+            setModels(prev => prev.map(model => mergeModel(model, changes.get(model.id))));
+            await load();
+            publish((enable ? "已启用 " : "已停用 ") + updated.length + " 个模型" + (skipped ? "，已跳过 " + skipped + " 个下架模型" : ""));
         } catch (error) {
-            setError(errorMessage(error));
+            if (!mounted.current || !authSession.isCurrent()) return;
+            if (!committed) {
+                try {
+                    await load();
+                } catch (reloadError) {
+                    if (mounted.current && authSession.isCurrent()) setError(errorMessage(error) + "；" + errorMessage(reloadError));
+                    return;
+                }
+            }
+            if (mounted.current && authSession.isCurrent()) setError(errorMessage(error));
         } finally {
+            for (const id of ids) if (modelWrites.get(id) === done.promise) modelWrites.delete(id);
+            done.resolve();
             if (mounted.current && authSession.isCurrent()) setBatchProviderId(null);
         }
     }
@@ -549,6 +557,7 @@ export function AiSettings({ host }: { host: PageHost }) {
     const addProviderButton = (
         <Button
             ref={addButtonRef}
+            data-ai-action="add-provider"
             type="button"
             variant="outline"
             size="sm"
@@ -585,7 +594,15 @@ export function AiSettings({ host }: { host: PageHost }) {
                         我的服务商
                     </h2>
                 </div>
-                {personalProviders.length > 0 && addProviderButton}
+                <div className="flex flex-wrap gap-2">
+                    {!savedRefreshError && <Button type="button" variant="ghost" size="sm" disabled={working}
+                        onClick={() => {
+                            setError("");
+                            setWorking(true);
+                            void load().catch((e) => setError(errorMessage(e))).finally(() => setWorking(false));
+                        }}>重新加载列表</Button>}
+                    {personalProviders.length > 0 && addProviderButton}
+                </div>
             </header>
 
             <StatusBanner
@@ -603,7 +620,7 @@ export function AiSettings({ host }: { host: PageHost }) {
                             setWorking(true);
                             void refreshSavedProvider();
                         }}>
-                        重新刷新列表
+                        重新加载列表
                     </Button>
                 </SettingsRow>
             )}
@@ -651,18 +668,6 @@ export function AiSettings({ host }: { host: PageHost }) {
                                 ? `已启用“${p.name}”`
                                 : `已禁用“${p.name}”`,
                             true,
-                        )
-                    }
-                    onRefreshProvider={(id) =>
-                        void runProviderAction(
-                            () =>
-                                api(
-                                    "/api/ai/providers/" +
-                                        encodeURIComponent(id) +
-                                        "/refresh",
-                                    { method: "POST" },
-                                ),
-                            "模型列表已刷新",
                         )
                     }
                     onDeleteProvider={openDelete}

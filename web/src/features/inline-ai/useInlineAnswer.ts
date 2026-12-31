@@ -25,8 +25,7 @@ import { emitBotanicalResonance } from "../../components/wallpaper/botanical-res
 import { subscribeAiCapabilitiesChanged, usableModels, useModelsRefreshing } from "../omnibox/useAiModels.ts";
 
 interface AnswerSettings {
-    preferred?: string;
-    required?: ModelPurpose;
+    policy: Pick<AiCapabilitiesDto, "defaults" | "withdrawnDefault">;
     models?: AiModelDto[];
     tools: AiCapabilitiesDto["tools"];
     defaults: AiGenerationDefaultsDto;
@@ -54,8 +53,7 @@ export interface InlineAnswer {
  * The home answer card: one question, one streamed answer. Streaming, the
  * conversation snapshot and persistence are the Ask feature's own
  * (`useAskStream`, `/api/ai/chat/stream`); the answer is an ordinary
- * conversation the expanded view opens at `/ask/:id`. Personal notes are
- * searched first through the `documents` tool.
+ * conversation the expanded view opens at `/ask/:id`. Retrieval is opt-in.
  */
 export function useInlineAnswer(
     { aiHandoff, models, active = true }: {
@@ -76,12 +74,41 @@ export function useInlineAnswer(
     const generationEpochRef = useRef(0);
     const askRef = useRef<{ text: string } | null>(null);
 
-    const preferred = settings?.preferred;
     const refreshing = useModelsRefreshing(models);
     const recipients = settings?.models ?? models;
-    const model = refreshing ? null : preferred !== undefined
-        ? recipients.find((candidate) => candidate.id === preferred) ?? null
-        : pickDefaultAiModel(recipients);
+    const { model, generationConfig } = useMemo(() => {
+        const blocked = { model: null, generationConfig: {} };
+        if (refreshing || !settings) return blocked;
+        const { policy, defaults, resolveGeneration } = settings;
+        const select = (purposes: ModelPurpose[]) => {
+            const preferred = preferredChatModel(purposes, undefined, policy.defaults);
+            if (preferred === undefined) return pickDefaultAiModel(recipients, policy.withdrawnDefault);
+            const candidate = recipients.find(item => item.id === preferred);
+            const required = purposes.find(purpose => policy.defaults?.[purpose] !== undefined);
+            return candidate && (!required || effectiveCapability(candidate, required)) ? candidate : null;
+        };
+        // Tools take precedence. Resolve the ordinary recipient's per-model effort
+        // before deciding whether a reasoning specialist should receive the question.
+        const tools = defaults.tools;
+        const base = select(chatPurposes({ tools }));
+        const initial = base ? resolveGeneration({ targetModel: base, userDefaults: defaults }) : {};
+        const reasoningEffort = initial.reasoningEffort ?? defaults.default?.reasoningEffort;
+        const model = reasoningEffort && reasoningEffort !== "none" && policy.defaults?.reasoning !== undefined
+            ? select(chatPurposes({ tools, reasoningEffort }))
+            : base;
+        if (!model) return blocked;
+        const generationConfig: GenerationConfig = model === base ? initial : resolveGeneration({
+            targetModel: model,
+            userDefaults: defaults,
+            currentConfig: { reasoningEffort },
+        });
+        if (reasoningEffort && reasoningEffort !== "none" &&
+            (!effectiveCapability(model, "reasoning") || generationConfig.reasoningEffort !== reasoningEffort))
+            return blocked;
+        if (generationConfig.reasoningEffort === "none" && !effectiveCapability(model, "reasoning"))
+            delete generationConfig.reasoningEffort;
+        return { model, generationConfig };
+    }, [recipients, refreshing, settings]);
     const hasNativeWebSearch = !!model && effectiveCapability(model, "nativeWebSearch");
     const hasTools = !!model && effectiveCapability(model, "tools");
     const toolsConfig = useMemo<ToolsConfig>(
@@ -89,10 +116,10 @@ export function useInlineAnswer(
             settings
                 ? {
                     documents: Boolean(
-                        hasTools && settings.defaults.tools?.documents !== false &&
+                        hasTools && settings.defaults.tools?.documents === true &&
                             settings.tools.documents,
                     ),
-                    apps: false,
+                    apps: Boolean(hasTools && settings.defaults.tools?.apps && settings.tools.apps),
                     webSearch: Boolean(
                         settings.defaults.tools?.webSearch &&
                             ((hasTools && settings.tools.webSearch) || hasNativeWebSearch),
@@ -100,16 +127,6 @@ export function useInlineAnswer(
                 }
                 : NO_TOOLS,
         [hasTools, hasNativeWebSearch, settings],
-    );
-    const generationConfig = useMemo<GenerationConfig>(
-        () =>
-            model && settings
-                ? settings.resolveGeneration({
-                    targetModel: model,
-                    userDefaults: settings.defaults,
-                })
-                : {},
-        [model, settings],
     );
 
     const { isStreaming, stop, reset, sendChatRequest } =
@@ -185,11 +202,19 @@ export function useInlineAnswer(
         if (refreshing || pending === null || pending !== askRef.current || !settings) return;
         askRef.current = null;
         setPending(null);
-        if (!model || (settings.required && !effectiveCapability(model, settings.required)) ||
+        if (!model ||
             (settings.defaults.tools?.webSearch && !toolsConfig.webSearch) ||
+            (settings.defaults.tools?.apps && !toolsConfig.apps) ||
             (settings.defaults.tools?.documents && !toolsConfig.documents))
             setError("请在 AI 问答中选择支持本次请求的模型，或调整工具设置。");
-        else if (aiHandoff) void sendChatRequest(pending.text, undefined, { entry: "inline" });
+        else if (aiHandoff) {
+            const inheritedTools = (["documents", "apps", "webSearch"] as const)
+                .filter((key) => toolsConfig[key] === true);
+            void sendChatRequest(pending.text, undefined, {
+                entry: "inline",
+                inheritedTools: inheritedTools.length ? inheritedTools : undefined,
+            });
+        }
     }, [aiHandoff, model, pending, refreshing, settings, toolsConfig, sendChatRequest]);
 
     async function ask(text: string) {
@@ -214,16 +239,8 @@ export function useInlineAnswer(
             ]);
             if (run !== askRef.current) return;
             const defaults = preferences.aiGenerationDefaults ?? {};
-            const purposes = chatPurposes({
-                tools: {
-                    documents: capabilities.tools.documents && defaults.tools?.documents !== false,
-                    webSearch: defaults.tools?.webSearch,
-                },
-                reasoningEffort: defaults.default?.reasoningEffort,
-            });
             setSettings({
-                preferred: preferredChatModel(purposes, undefined, capabilities.defaults),
-                required: purposes.find(purpose => capabilities.defaults?.[purpose] !== undefined),
+                policy: capabilities,
                 models: capabilities.models && usableModels(capabilities.models),
                 tools: capabilities.tools,
                 defaults,

@@ -1,16 +1,11 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo } from "react";
 import { useAuiState } from "@assistant-ui/react";
-import { Ellipsis, X } from "lucide-react";
+import { ChevronDown, Slash, X } from "lucide-react";
 import type { SourceVersion } from "@shared/ai/sources.ts";
 import { Button } from "../../components/ui/button.tsx";
 import {
-    Dialog,
-    DialogClose,
-    DialogContent,
-    DialogHeader,
-    DialogTitle,
-    DialogTrigger,
-} from "../../components/ui/dialog.tsx";
+    Popover, PopoverClose, PopoverContent, PopoverTrigger,
+} from "../../components/ui/popover.tsx";
 import {
     Select,
     SelectContent,
@@ -23,29 +18,30 @@ import { DraftNotice } from "./draft-notice.tsx";
 import { toAttachmentInputs } from "./assistant-runtime.tsx";
 import { useSpaceResource } from "./space-resource.ts";
 import { ContextInspector } from "./ContextInspector.tsx";
-import { ImageStudio, openImageStudio } from "./ImageStudio.tsx";
+import { ImageStudio } from "./ImageStudio.tsx";
 import { ResearchPanel } from "./ResearchPanel.tsx";
 import { ComparisonPanel } from "./ComparisonPanel.tsx";
-import { TaskTray } from "./TaskTray.tsx";
-import { WorkbenchMenu } from "./WorkbenchActions.tsx";
+import WorkbenchDialog from "./WorkbenchActions.tsx";
 import { SideThreadActions } from "./SelectionActions.tsx";
 import { chatProgress } from "./useChatTasks.ts";
 
 interface Props {
     session: AskSession;
 }
-export function SessionImages({
-    session: s,
-    entry,
-    triggers = "inline",
-}: Props & { entry?: "generate" | "edit"; triggers?: "inline" | "none" }) {
+export function SessionImages({ session: s, entry, onReturn }: Props & { entry?: "generate" | "edit"; onReturn?: () => void }) {
+    const { image, clearImage } = s;
+    useEffect(() => { if (image) clearImage(); }, [image, clearImage]);
     return (
         <ImageStudio
-            key={s.image?.id ?? s.conversation?.id ?? "new"}
+            key={s.conversation?.id ?? s.editor.draft.imageDraftIdentity}
             entry={entry}
-            triggers={triggers}
-            initialPrompt={s.image?.prompt}
-            autoOpen={!!s.image}
+            inline={!!onReturn}
+            onReturn={onReturn}
+            command={image}
+            sideThread={!!s.view.side}
+            onManageModels={s.manageModels}
+            onSurfaceChange={s.setImageSurface}
+            imageDraft={s.imageDraft}
             conversation={s.conversation}
             historyEnabled={s.historyEnabled}
             spaceId={s.spaceId}
@@ -53,170 +49,137 @@ export function SessionImages({
         />
     );
 }
-function Advanced({
-    session: s,
-    close,
-    text,
-    inputs,
-}: Props & {
-    close: () => void;
-    text: string;
-    inputs: ReturnType<typeof toAttachmentInputs>;
-}) {
-    const { delivery: d, conversation, spaceId, view, editor, tasks } = s;
-    const materials = useSpaceResource<SourceVersion[]>(
-        conversation?.historyEnabled ? "/api/ai/sources" : null,
-        s.spaces.epoch,
-        s.owner ?? "",
+
+export function SendMode({ session: s }: Props) {
+    const d = s.delivery;
+    if (!s.can("chat", "send") || d.inQueue) return null;
+    return (
+        <Popover>
+            <PopoverTrigger render={<Button type="button" variant="ghost" size="icon"
+                disabled={s.streaming || d.busy || s.view.reviewing}
+                className="ask-send-mode" data-ask-action="send-mode" aria-label="发送方式" title="发送方式" />}>
+                <ChevronDown aria-hidden="true" />
+            </PopoverTrigger>
+            <PopoverContent aria-label="发送方式" align="end" className="ask-send-choices">
+                <p>{d.background ? "本轮在后台生成，可在任务中查看或停止。" : "即时生成，关闭对话或切换会停止。"}</p>
+                {!s.historyEnabled && <p>临时对话关闭或到期后，后台内容也会清除。</p>}
+                <PopoverClose render={<Button type="button" variant="outline" data-ask-action="background"
+                    onClick={() => d.setBackground(!d.background)} />}>
+                    {d.background ? "改为即时生成" : "本轮在后台生成"}
+                </PopoverClose>
+            </PopoverContent>
+        </Popover>
     );
-    const sources =
-        materials.data?.filter(
-            (source) => !spaceId || source.spaceId === spaceId,
-        ) ?? [];
-    const open = (id: string, messageId?: string) => {
-        close();
-        s.open(id, messageId);
-    };
+}
+
+export type SessionTool = "workbench" | "research" | "compare";
+
+export function SessionToolActions({ session: s, select, text }: Props & {
+    select: (panel: SessionTool | null) => void;
+    text: string;
+}) {
     return (
         <div className="ask-advanced-tools">
-            <ContextInspector
-                conversation={conversation}
-                messages={s.messages}
-                request={d.build(text, inputs)}
-                epoch={s.spaces.epoch}
-                onPreview={(preview) => d.preview(preview, text)}
-                onChange={editor.update}
-                onRefresh={() => void view.refresh()}
-                onOpenMessage={open}
-                onOpenDocument={(id) => {
-                    close();
-                    s.openDocument(id);
-                }}
-                onCarry={(selection, temporary) => {
-                    close();
-                    s.carry(selection, temporary);
-                }}
-            />
             {s.can("images", "send") && (
-                <Button
-                    variant="ghost"
-                    data-ask-action="image-create"
-                    onClick={() => {
-                        close();
-                        openImageStudio("compose", { prompt: s.image?.prompt });
-                    }}
-                >
-                    生成图片
-                </Button>
+                <Button variant="ghost" type="button" data-ask-action="image-create" disabled={!!s.view.side} onClick={() => {
+                    select(null);
+                    s.openImage("generate", text);
+                }}>{s.view.side ? "返回主线后可生成图片" : "生成图片"}</Button>
             )}
-            <Button
-                variant="ghost"
-                data-ask-action="image-gallery"
-                onClick={() => {
-                    close();
-                    openImageStudio("gallery");
-                }}
-            >
-                图库
+            <Button type="button" variant="ghost" data-ask-action="workbench"
+                aria-label="快捷操作与片段" title="快捷操作与片段（/）" onClick={() => select("workbench")}>
+                <Slash size="1em" /> 模板与片段
             </Button>
-            <WorkbenchMenu
-                draft={text}
-                spaceId={spaceId}
-                lockedSpace={!!conversation}
-                notes={editor.mentions}
-                onApply={(value) => {
-                    s.apply(value);
-                    close();
-                }}
-            />
-            <TaskTray state={tasks} onOpen={open} />
-            {s.can("chat", "send") && !d.inQueue && (
-                <Button
-                    variant="ghost"
-                    disabled={s.streaming || d.busy || view.reviewing}
-                    data-ask-action="background"
-                    aria-pressed={d.background}
-                    onClick={() => {
-                        d.setBackground(!d.background);
-                        close();
-                    }}
-                >
-                    {d.background ? "改为即时生成" : "下次在后台生成"}
-                </Button>
-            )}
-            {s.can("spaces", "write") && conversation && (
-                <Button
-                    variant="ghost"
-                    disabled={s.streaming}
-                    onClick={() => {
-                        close();
-                        s.move(conversation);
-                    }}
-                >
-                    {s.space ? "更改所属空间" : "移入空间"}
-                </Button>
-            )}
-            {s.space && (
-                <Button
-                    variant="ghost"
-                    onClick={() => {
-                        close();
-                        s.setHome(s.space!.id);
-                    }}
-                >
-                    查看空间
-                </Button>
-            )}
-            {materials.error && (
-                <Button variant="ghost" onClick={materials.refresh}>
-                    资料读取失败，重试
-                </Button>
-            )}
-            {conversation?.historyEnabled && (
+            {s.conversation?.historyEnabled && (
                 <>
-                    <ResearchPanel
-                        conversation={conversation}
-                        spaceId={spaceId}
-                        models={s.models}
-                        sources={sources}
-                        onOpen={open}
-                    />
-                    <ComparisonPanel
-                        conversation={conversation}
-                        messages={s.messages}
-                        models={s.models}
-                        sources={sources}
-                        onOpen={open}
-                    />
+                    <Button type="button" variant="ghost" data-ask-action="research" onClick={() => select("research")}>
+                        深度研究
+                    </Button>
+                    <Button type="button" variant="ghost" data-ask-action="compare" onClick={() => select("compare")}>
+                        比较回答
+                    </Button>
                 </>
             )}
             <DraftNotice draft={s.editor.draft} />
-            <p>
-                即时生成会在离开时停止。后台生成可在任务中查看或停止；临时对话仍受租约限制。
-            </p>
         </div>
     );
 }
-export function AskComposerTools({
-    session: s,
-    hasExternalImageStudio = false,
-}: Props & { hasExternalImageStudio?: boolean }) {
-    const [advanced, setAdvanced] = useState(false);
-    const advancedTrigger = useRef<HTMLButtonElement>(null);
+
+// Dialog ownership must outlive the menu that launched it. Keep comparison retry keys
+// scoped to the conversation, including when the user closes and reopens the panel.
+export function SessionToolPanel({ session: s, active, close, text }: Props & {
+    active: SessionTool | null;
+    close: () => void;
+    text: string;
+}) {
+    const { conversation, spaceId } = s;
+    const materials = useSpaceResource<SourceVersion[]>(
+        conversation?.historyEnabled && (active === "research" || active === "compare") ? "/api/ai/sources" : null,
+        s.spaces.epoch,
+        s.owner ?? "",
+    );
+    const sources = useMemo(() => materials.data?.filter(
+        (source) => !spaceId || source.spaceId === spaceId,
+    ) ?? [], [materials.data, spaceId]);
+    const retry = materials.error && (
+        <Button type="button" variant="ghost" onClick={materials.refresh}>资料读取失败，重试</Button>
+    );
+    return (
+        <>
+            {active === "workbench" && (
+                <WorkbenchDialog draft={text} spaceId={spaceId} lockedSpace={!!conversation}
+                    notes={s.editor.mentions} toolsLocked={s.choice.saving}
+                    onClose={close} onApply={(value) => { if (s.apply(value)) close(); }} />
+            )}
+            {conversation?.historyEnabled && (
+                <>
+                    {active === "research" && (
+                        <ResearchPanel conversation={conversation} spaceId={spaceId} models={s.models}
+                            sources={sources} sourceError={retry} onClose={close}
+                            onOpen={(id, message) => { close(); s.open(id, message); }} />
+                    )}
+                    <ComparisonPanel open={active === "compare"} onClose={close}
+                        conversation={conversation} messages={s.messages} models={s.models}
+                        sources={sources} sourceError={retry}
+                        onContinue={(row) => { close(); s.view.continueComparison(row); }} />
+                </>
+            )}
+        </>
+    );
+}
+export function SessionContext({ session: s }: Props) {
     const text = useAuiState((state) => state.composer.text);
     const attachments = useAuiState((state) => state.composer.attachments);
     const inputs = useMemo(
         () => toAttachmentInputs(attachments),
         [attachments],
     );
-    const vision = inputs.some((input) => input.type === "image");
+    // The runtime detaches files from the editor while the adapter prepares them.
+    const vision = useAuiState(({ composer }) =>
+        (composer.submission?.attachments ?? composer.attachments).some(a => a.type === "image"),
+    );
     useLayoutEffect(() => s.setVision(vision), [s.setVision, vision]);
-    const { editor, delivery: d, view, tasks } = s;
+    const { editor, delivery: d, view } = s;
+    return (
+        <ContextInspector
+            conversation={s.conversation}
+            messages={s.messages}
+            request={d.build(text, inputs)}
+            epoch={s.spaces.epoch}
+            onPreview={(preview) => d.preview(preview, text)}
+            onChange={editor.update}
+            onRefresh={() => void view.refresh()}
+            onOpenMessage={s.open}
+            onOpenDocument={s.openDocument}
+            onCarry={s.carry}
+            onEnableWebSearch={s.enableWebSearch}
+        />
+    );
+}
+
+export function AskComposerTools({ session: s, onReturn }: Props & { onReturn: () => void }) {
+    const { editor, delivery: d, tasks, choice } = s;
     const draft = editor.draft;
-    const contextCount =
-        (editor.selection.references?.length ?? 0) +
-        (editor.selection.sources?.length ?? 0) +
-        Number(Boolean(editor.selection.background?.trim()));
     const showDraft =
         draft.failed ||
         draft.invalid ||
@@ -225,9 +188,7 @@ export function AskComposerTools({
         draft.alternatives.length > 0;
     return (
         <div className="ask-composer-tools">
-            {!hasExternalImageStudio && (
-                <SessionImages session={s} triggers="none" />
-            )}
+            <SessionImages session={s} onReturn={onReturn} />
             {s.capabilityGap && (
                 <div
                     role="status"
@@ -248,52 +209,12 @@ export function AskComposerTools({
                     )}
                 </div>
             )}
-            <div className="flex flex-wrap items-center justify-end gap-1">
-                <ContextInspector
-                    hideTrigger={contextCount === 0}
-                    fallbackFocus={advancedTrigger}
-                    conversation={s.conversation}
-                    messages={s.messages}
-                    request={d.build(text, inputs)}
-                    epoch={s.spaces.epoch}
-                    onPreview={(preview) => d.preview(preview, text)}
-                    onChange={editor.update}
-                    onRefresh={() => void view.refresh()}
-                    onOpenMessage={s.open}
-                    onOpenDocument={s.openDocument}
-                    onCarry={s.carry}
-                />
-                {tasks.running && <TaskTray state={tasks} onOpen={s.open} />}
-                <Dialog open={advanced} onOpenChange={setAdvanced}>
-                    <DialogTrigger
-                        render={
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                ref={advancedTrigger}
-                                data-ask-action="advanced"
-                                aria-label="更多对话操作"
-                            />
-                        }
-                    >
-                        <Ellipsis size="1em" className="icon-sm" />
-                    </DialogTrigger>
-                    <DialogContent scrollable className="ask-message-menu">
-                        <DialogHeader className="flex items-center justify-between gap-2">
-                            <DialogTitle>对话操作</DialogTitle>
-                            <DialogClose>关闭</DialogClose>
-                        </DialogHeader>
-                        {advanced && (
-                            <Advanced
-                                session={s}
-                                text={text}
-                                inputs={inputs}
-                                close={() => setAdvanced(false)}
-                            />
-                        )}
-                    </DialogContent>
-                </Dialog>
-            </div>
+            {choice.error && <div role="alert" className="ask-scope-status">
+                {choice.error}
+                {choice.conflicts && <span>另一端也修改了{choice.conflicts}。重试将覆盖这些项，其他改动保留。</span>}
+                <Button variant="ghost" size="sm" disabled={s.view.loading} onClick={choice.retry}>重试保存</Button>
+                <Button variant="ghost" size="sm" onClick={choice.discard}>使用最新设置</Button>
+            </div>}
             {s.guard && !editor.checking && (
                 <div role="status" className="ask-scope-status">
                     {s.guard}
@@ -354,17 +275,7 @@ export function AskComposerTools({
                     <span role="status">
                         {tasks.running ? "后台生成中" : "等待上一轮完成"}
                     </span>
-                    {s.can("chat", "send") && d.canQueue && (
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            data-ask-action="queue"
-                            aria-pressed={d.background}
-                            onClick={() => d.setBackground(!d.background)}
-                        >
-                            {d.background ? "取消排队模式" : "排队续问"}
-                        </Button>
-                    )}
+                    {d.canQueue && <span>输入追问后可直接加入队列。</span>}
                     {tasks.running && (
                         <Button
                             size="sm"

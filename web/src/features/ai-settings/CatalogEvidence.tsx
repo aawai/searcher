@@ -1,4 +1,4 @@
-import type { ChatSuggestion, PreviewModel } from "@shared/ai/provider-preview.ts";
+import type { ChatSuggestion, ModelFields, PreviewModel } from "@shared/ai/provider-preview.ts";
 import type { ProtocolChoice } from "@shared/ai/provider-protocol.ts";
 
 import { getReasoningEffortLabel } from "./ai-settings-helpers.ts";
@@ -29,6 +29,13 @@ const sourceLabels: Record<string, string> = {
 export function sourceLabel(source: string) {
     return sourceLabels[source] ?? source;
 }
+export function declarationLabel(item: ModelFields[string] | undefined, declared: boolean, suggested = false) {
+    if (item?.source === "manual") return declared ? "已配置" : "手动关闭";
+    if (item?.value === false && ["provider", "home", "preset"].includes(item.source)) return "明确不支持";
+    if (item?.source === "suggestion" || (!declared && suggested)) return "待确认";
+    if (item?.source === "unknown") return "未识别";
+    return declared ? "已配置" : "未识别";
+}
 function describe(value: unknown): string {
     if (value == null) return "未知";
     if (typeof value === "boolean") return value ? "支持" : "不支持";
@@ -40,7 +47,7 @@ export function CatalogEvidence({ fields }: Pick<PreviewModel, "fields">) {
     return <div className="grid min-w-0 gap-1 break-all text-sm">
         {Object.entries(fields ?? {}).map(([key, item]) => (
             <p key={key}>
-                {fieldLabels[key] ?? key}：{describe(item.value)} · {sourceLabel(item.source)}
+                {fieldLabels[key] ?? key}：{item.source === "unknown" ? "未识别" : describe(item.value)} · {sourceLabel(item.source)}
                 {item.automatic && <span>（自动：{describe(item.automatic.value)} · {sourceLabel(item.automatic.source)}）</span>}
                 {item.version && ` · ${item.version}`}
                 {!!item.updatedAt && ` · ${new Date(item.updatedAt).toLocaleString()}`}

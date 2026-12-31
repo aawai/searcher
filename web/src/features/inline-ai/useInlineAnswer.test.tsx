@@ -50,6 +50,48 @@ test("首页等待同配置的新默认模型，忽略迟到的旧模型列表",
 });
 
 test.each([
+    { done: { branchRevision: 5 }, revision: 2, branchRevision: 5 },
+    { done: { revision: 3, activeLeafMessageId: "reply" }, revision: 3, branchRevision: 4 },
+])("首页接力保留首帧修订并独立应用完成帧：$done", async ({ done, revision, branchRevision }) => {
+    const owner = new AiHandoff("owner");
+    const models = [{ id: "A", modelId: "A", providerId: "provider", isDefault: true,
+        enabled: true, visibleToUsers: true, supportsText: true, supportsStreaming: true,
+        supportsTools: true }] as AiModelDto[];
+    let answer!: InlineAnswer;
+    function Home() {
+        const value = useInlineAnswer({ aiHandoff: owner, models });
+        useLayoutEffect(() => { answer = value; });
+        return null;
+    }
+    const tools = { documents: true, apps: true, webSearch: false };
+    const encoder = new TextEncoder();
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const response = new Response(new ReadableStream<Uint8Array>({ start(controller) { stream = controller; } }));
+    let sent: unknown;
+    await withMockFetch(async (input, init) => {
+        const path = requestPath(input);
+        if (path === "/api/ai/capabilities") return okEnvelopeResponse({ defaults: {}, tools });
+        if (path === "/api/preferences") return okEnvelopeResponse({ aiGenerationDefaults: { tools } });
+        sent = JSON.parse(String(init?.body));
+        return response;
+    }, () => withMounted(async ({ render, actFlush }) => {
+        await render(<EscapeLayerProvider><Home /></EscapeLayerProvider>);
+        await actFlush(() => answer.ask("问题"));
+        expect(sent).toMatchObject({ tools, inheritedTools: ["documents", "apps"] });
+        const meta = { conversationId: "conv", userMessageId: "user", assistantMessageId: "reply", revision: 2, branchRevision: 4 };
+        await actFlush(() => stream.enqueue(encoder.encode(`event: meta\ndata: ${JSON.stringify(meta)}\n\n`)));
+        expect(owner.getLive("conv")?.conversation.conversation).toMatchObject({ revision: 2, branchRevision: 4 });
+        const finished: unknown[] = [];
+        owner.subscribe("conv", event => { if (!event.isStreaming) finished.push(event.conversation.conversation); });
+        await actFlush(() => {
+            stream.enqueue(encoder.encode(`event: done\ndata: ${JSON.stringify(done)}\n\n`));
+            stream.close();
+        });
+        expect(finished).toEqual([expect.objectContaining({ revision, branchRevision, activeLeafMessageId: "reply" })]);
+    }));
+});
+
+test.each([
     { preference: undefined, tools: true, expected: false },
     { preference: false, tools: true, expected: false },
     { preference: true, tools: false, expected: true },
@@ -64,17 +106,19 @@ test.each([
         useLayoutEffect(() => { answer = value; });
         return null;
     }
-    const sends: unknown[] = [];
+    const sends: Record<string, unknown>[] = [];
     await withMockFetch(async (input, init) => {
         const path = requestPath(input);
         if (path === "/api/ai/capabilities") return okEnvelopeResponse({ defaults: {}, tools: { documents: true, webSearch: true } });
-        if (path === "/api/preferences") return okEnvelopeResponse({ aiGenerationDefaults: { tools: { webSearch: preference, documents: false } } });
-        if (path === "/api/ai/chat/stream") sends.push(JSON.parse(String(init?.body)).tools);
+        if (path === "/api/preferences") return okEnvelopeResponse({ aiGenerationDefaults: { tools: { webSearch: preference } } });
+        if (path === "/api/ai/chat/stream") sends.push(JSON.parse(String(init?.body)));
         return new Response(null, { status: 403 });
     }, () => withMounted(async ({ render, actFlush }) => {
         await render(<EscapeLayerProvider><Home /></EscapeLayerProvider>);
         await actFlush(() => answer.ask("问题"));
-        expect(sends).toEqual([tools ? { documents: false, apps: false, webSearch: expected } : { webSearch: expected }]);
+        expect(sends.map(request => request.tools)).toEqual([tools ? { documents: false, apps: false, webSearch: expected } : { webSearch: expected }]);
+        expect(sends[0].inheritedTools).toEqual(expected ? ["webSearch"] : undefined);
+        expect(sends[0]).not.toHaveProperty("interaction");
     }));
 });
 
@@ -118,7 +162,7 @@ test("首页每次提问按最新用途默认选择接收方，专项模型失�
     const owner = new AiHandoff("owner");
     const models = ["A", "B", "C"].map(id => ({ id, modelId: id, providerId: "provider", isDefault: id === "A",
         enabled: true, visibleToUsers: true, supportsText: true, supportsStreaming: true,
-        supportsTools: false, nativeWebSearchMode: id === "C" ? "openai_responses" : "disabled" })) as AiModelDto[];
+        supportsTools: true, nativeWebSearchMode: id === "C" ? "openai_responses" : "disabled" })) as AiModelDto[];
     let answer!: InlineAnswer;
     function Home() {
         const value = useInlineAnswer({ aiHandoff: owner, models });
@@ -129,7 +173,7 @@ test("首页每次提问按最新用途默认选择接收方，专项模型失�
     const sends: string[] = [];
     return withMockFetch(async (input, init) => {
         const path = requestPath(input);
-        if (path === "/api/ai/capabilities") return okEnvelopeResponse({ defaults: { chat, nativeWebSearch }, tools: { documents: true } });
+        if (path === "/api/ai/capabilities") return okEnvelopeResponse({ defaults: { chat, nativeWebSearch }, tools: { documents: true, webSearch: true } });
         if (path === "/api/preferences") return okEnvelopeResponse({ aiGenerationDefaults: { tools: { webSearch, documents: false } } });
         if (path === "/api/ai/chat/stream" && typeof init?.body === "string") {
             const request = JSON.parse(init.body);
@@ -168,14 +212,18 @@ test("首页从本次返回的模型列表选择和发送，失效的工具专�
         { models: current, defaults: {} },
         { models: current, defaults: { chat: "C" } },
         { models: current, defaults: { chat: "C", tools: "A" } },
+        { models: [current[0], { ...current[1], providerId: "another-provider" }], defaults: {}, withdrawnDefault: true },
         { models: [{ ...current[1], supportsText: false }], defaults: {} },
         { models: [], defaults: {} },
     ];
+    let documents = false;
     const sends: string[] = [];
     return withMockFetch(async (input, init) => {
         const path = requestPath(input);
         if (path === "/api/ai/capabilities") return okEnvelopeResponse({ ...responses.shift(), tools: { documents: true } });
-        if (path === "/api/preferences") return okEnvelopeResponse({});
+        if (path === "/api/preferences") return okEnvelopeResponse({
+            aiGenerationDefaults: { tools: { documents } },
+        });
         if (path === "/api/ai/chat/stream" && typeof init?.body === "string") {
             const request = JSON.parse(init.body);
             sends.push(request.modelId + ":" + request.configurationId);
@@ -185,11 +233,67 @@ test("首页从本次返回的模型列表选择和发送，失效的工具专�
         await render(<EscapeLayerProvider><Home /></EscapeLayerProvider>);
         await actFlush(() => answer.ask("服务商默认改为 B"));
         await actFlush(() => answer.ask("个人默认改为新模型 C"));
-        for (const question of ["专项模型 A 不再支持工具", "只剩非对话模型", "没有可用模型"]) {
+        documents = true;
+        await actFlush(() => answer.ask("专项模型 A 不再支持工具"));
+        expect(answer.view?.status).toBe("failed");
+        documents = false;
+        for (const question of ["星标已下架", "只剩非对话模型", "没有可用模型"]) {
             await actFlush(() => answer.ask(question));
             expect(answer.view?.status).toBe("failed");
         }
         expect(sends).toEqual(["B:current-B", "C:current-C"]);
+    }));
+});
+
+test("首页按实际模型推理档位和工具路由，每次提问重新应用偏好", () => {
+    const owner = new AiHandoff("owner");
+    const models = ["A", "B", "C"].map(id => ({
+        id, modelId: id, providerId: "provider", enabled: true, visibleToUsers: true,
+        supportsText: true, supportsStreaming: true, supportsReasoning: true,
+        reasoningEfforts: ["none", "high"], supportsTools: id === "C",
+    })) as AiModelDto[];
+    let answer!: InlineAnswer;
+    function Home() {
+        const value = useInlineAnswer({ aiHandoff: owner, models });
+        useLayoutEffect(() => { answer = value; });
+        return null;
+    }
+    let reasoning = "B", reasoningEffort = "high", documents = false;
+    const requests: unknown[] = [];
+    return withMockFetch(async (input, init) => {
+        const path = requestPath(input);
+        if (path === "/api/ai/capabilities") return okEnvelopeResponse({
+            defaults: { chat: "A", reasoning, tools: "C" }, tools: { documents: true },
+        });
+        if (path === "/api/preferences") return okEnvelopeResponse({ aiGenerationDefaults: {
+            models: { A: { reasoningEffort }, B: { maxTokens: 800 }, C: { reasoningEffort: "high" } },
+            tools: { documents },
+        } });
+        if (path === "/api/ai/chat/stream") requests.push(JSON.parse(String(init?.body)));
+        return new Response(null, { status: 403 });
+    }, () => withMounted(async ({ render, actFlush }) => {
+        await render(<EscapeLayerProvider><Home /></EscapeLayerProvider>);
+        await actFlush(() => answer.ask("高推理"));
+        expect(requests[0]).toMatchObject({ modelId: "B", reasoningEffort: "high", maxTokens: 800 });
+        reasoning = "";
+        await actFlush(() => answer.ask("推理默认已下架"));
+        expect(answer.view?.status).toBe("failed");
+        expect(requests).toHaveLength(1);
+        documents = true;
+        await actFlush(() => answer.ask("优先使用文档工具"));
+        expect(requests[1]).toMatchObject({
+            modelId: "C", reasoningEffort: "high", tools: { documents: true }, inheritedTools: ["documents"],
+        });
+        documents = false;
+        reasoningEffort = "none";
+        await actFlush(() => answer.ask("关闭推理和文档"));
+        expect(requests[2]).toMatchObject({ modelId: "A", reasoningEffort: "none" });
+        models[0].capabilityStates = {
+            reasoning: { effective: false, declared: true, status: "failed" },
+        } as AiModelDto["capabilityStates"];
+        await actFlush(() => answer.ask("关闭推理时探测失败仍可普通提问"));
+        expect(requests[3]).toMatchObject({ modelId: "A" });
+        expect(requests[3]).not.toHaveProperty("reasoningEffort");
     }));
 });
 

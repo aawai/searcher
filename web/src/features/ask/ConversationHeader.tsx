@@ -113,7 +113,9 @@ interface ConversationHeaderProps {
     onOpenDrawer: () => void;
     onRename: (newTitle: string) => Promise<void>;
     onDelete: () => Promise<void>;
-    onToggleHistory: (enabled: boolean) => Promise<void>;
+    onToggleHistory?: (enabled: boolean) => Promise<void>;
+    onMove?: () => void;
+    onOpenSpace?: () => void;
     onSaveSystemInstruction: (instruction: string | null) => Promise<void>;
     onOpenSearch: () => void;
     searchOpen?: boolean;
@@ -212,6 +214,8 @@ export const ConversationHeader = memo(function ConversationHeader({
     onRename,
     onDelete,
     onToggleHistory,
+    onMove,
+    onOpenSpace,
     onSaveSystemInstruction,
     onOpenSearch,
     searchOpen = false,
@@ -387,7 +391,7 @@ export const ConversationHeader = memo(function ConversationHeader({
                     {isTemporary && (
                         <span
                             className="ask-header__temp-badge inline-flex min-h-[var(--control-compact-height)] shrink-0 items-center rounded-[var(--radius-pill)] bg-[var(--surface-chip)] px-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium whitespace-nowrap text-[var(--muted)]"
-                            title="切换或关闭后不会保存"
+                            title="切换、关闭或到期后清除；可在对话设置中保存对话"
                         >
                             临时对话
                         </span>
@@ -407,7 +411,7 @@ export const ConversationHeader = memo(function ConversationHeader({
                                     size="sm"
                                     className="ask-header__instruction-chip gap-1 rounded-[var(--radius-pill)] px-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                                     onClick={() => setInstructionOpen(true)}
-                                    aria-label="编辑系统指令"
+                                    aria-label="编辑本对话要求"
                                 />
                             }
                         >
@@ -418,7 +422,7 @@ export const ConversationHeader = memo(function ConversationHeader({
                                 className="icon-sm"
                                 aria-hidden="true"
                             />
-                            <span>系统指令</span>
+                            <span>本对话要求</span>
                         </TooltipTrigger>
                         <TooltipContent>
                             {activeInstruction.length > 80
@@ -475,7 +479,7 @@ export const ConversationHeader = memo(function ConversationHeader({
                                             size="icon"
                                             data-ask-action="menu"
                                             className="ask-header__icon-btn"
-                                            aria-label="更多操作"
+                                            aria-label="对话设置"
                                         />
                                     }
                                 />
@@ -488,7 +492,7 @@ export const ConversationHeader = memo(function ConversationHeader({
                                 className="icon-md"
                             />
                         </TooltipTrigger>
-                        <TooltipContent>更多操作</TooltipContent>
+                        <TooltipContent>对话设置</TooltipContent>
                     </Tooltip>
                     <DropdownMenuContent sideOffset={6} aria-label="对话菜单">
                         {messages.length > 0 && (
@@ -517,7 +521,7 @@ export const ConversationHeader = memo(function ConversationHeader({
                                 className="icon-sm"
                                 aria-hidden="true"
                             />
-                            <span>系统指令</span>
+                            <span>本对话要求</span>
                         </DropdownMenuItem>
 
                         {conversation && (
@@ -535,9 +539,14 @@ export const ConversationHeader = memo(function ConversationHeader({
                             </DropdownMenuItem>
                         )}
 
+                        {onOpenSpace && <DropdownMenuItem onClick={onOpenSpace}>查看空间</DropdownMenuItem>}
+                        {onMove && <DropdownMenuItem onClick={onMove}>
+                            {conversation?.spaceId ? "更改所属空间" : "移入空间"}
+                        </DropdownMenuItem>}
                         <DropdownMenuItem
                             data-ask-action="toggle-history"
-                            onClick={() => void onToggleHistory(isTemporary)}
+                            disabled={!onToggleHistory}
+                            onClick={() => void onToggleHistory?.(isTemporary)}
                         >
                             <HistoryIcon
                                 size="1em"

@@ -10,6 +10,7 @@ import { Routes } from "@internal/hono/routes.ts";
 import { responseMiddleware } from "@internal/hono/middleware/response.ts";
 import type { AppDeps, AppEnv } from "../../serve/env.ts";
 import { registerImageStudioRoutes } from "./image-studio.route.ts";
+import { registerTaskRoutes } from "./task.route.ts";
 import { createImageConversation } from "./image-store.ts";
 import type { DatabaseStore } from "../../db/database.ts";
 import type { ImageRequest } from "../../shared/ai/image-studio.ts";
@@ -105,7 +106,6 @@ async function setup(
             requestKey: key,
             kind: input.edit ? "image-editing" : "image-generation",
             payload: input,
-            confirmUnknownCost: true,
         });
         return service.tasks.wait(owner, task.taskId);
     };
@@ -161,6 +161,11 @@ test("G3: proposal is inert, direct calls preserve originals, a second-item edit
             const gallery = await readGallery(store, owner, {});
             expect(gallery.total).toBe(2);
             const second = gallery.items.find((i) => i.position === 2)!;
+            await expect(service.chat.preview(owner, {
+                conversationId: second.conversationId,
+                regenerateMessageId: second.messageId,
+                message: "",
+            })).rejects.toThrow("请在图片详情中重新生成图片");
             const edit = {
                 ...payload,
                 prompt: "edit only",
@@ -236,6 +241,44 @@ test("G3: proposal is inert, direct calls preserve originals, a second-item edit
                     second.assetId,
                 ),
             ).toBeNull();
+            const first = gallery.items.find((item) => item.position === 1)!;
+            const readReply = async () => (await service.getConversation(owner, first.conversationId))
+                .messages.find((message) => message.id === first.messageId)!;
+            expect((await readReply()).parts).toEqual([expect.objectContaining({ imageId: first.imageId })]);
+            await store.nativeTransaction((db) => deleteImage(
+                db, owner, first.imageId, Date.now(), imageImpact(db, owner, first.imageId, Date.now()),
+            ));
+            expect((await readReply()).parts).toEqual([{ type: "image-deleted" }]);
+            await expect(service.chat.preview(owner, {
+                conversationId: first.conversationId,
+                regenerateMessageId: first.messageId,
+                message: "",
+            })).rejects.toThrow("请在图片详情中重新生成图片");
+            expect(requests).toHaveLength(5);
+        } finally {
+            await service.tasks.shutdown();
+        }
+    }));
+
+test("图片旧默认停用时唯一候选也不能自动替换；编辑与生成独立", () =>
+    withAiTestStore(async (store) => {
+        const { service, payload } = await setup(store, () => {
+            throw new Error("列举候选不能调用付费接口");
+        });
+        try {
+            const [draw] = await service.listModels(owner);
+            await service.providers.setPurposeDefault(owner, "imageGeneration", payload.modelPk);
+            await service.providers.addManualModels(owner, draw.providerId, {
+                expectedUpdatedAt: (await service.listProviders(owner)).find(row => row.id === draw.providerId)!.updatedAt,
+                manualModels: [{ id: "other", imageGeneration: true, imageEditing: true }],
+            });
+            await service.updateModel(owner, payload.modelPk, { enabled: false });
+            expect(await imageTargets(service, owner, null, false)).toMatchObject([
+                { modelId: "other", preferred: false, invalidDefault: true },
+            ]);
+            const [edit] = await imageTargets(service, owner, null, true);
+            expect(edit.invalidDefault).not.toBe(true);
+            expect(edit.preferred).toBe(false);
         } finally {
             await service.tasks.shutdown();
         }
@@ -375,7 +418,6 @@ test("G3: uncertain dispatch cannot replay, late cancelled image cannot publish"
             const task = await service.tasks.submit(owner, {
                 kind: "image-generation",
                 requestKey: "next",
-                confirmUnknownCost: true,
                 payload,
             });
             await entered.promise;
@@ -391,6 +433,46 @@ test("G3: uncertain dispatch cannot replay, late cancelled image cannot publish"
             finish.resolve(new Response());
             await service.tasks.shutdown();
         }
+    }));
+
+test("全失败请求只在本人原范围恢复一张草稿，不派发", () =>
+    withAiTestStore(async (store) => {
+        let now = Date.now();
+        const upstream = vi.fn(() => new Response(null, { status: 400 }));
+        const { service, payload, run } = await setup(store, upstream, () => now);
+        const task = await run({ ...payload, count: 2 });
+        const recover = (user = owner, scope = payload) => service.tasks.originalImage(user, task.taskId, scope);
+        const app = new Hono<AppEnv>();
+        app.use("*", responseMiddleware);
+        const routes = new Routes<AppEnv>();
+        registerTaskRoutes(routes, { store } as AppDeps, service);
+        routes.mount(app, [async (c, next) => {
+            c.set("user", TEST_USER);
+            await next();
+        }]);
+        const response = await app.request("/api/ai/tasks/" + task.taskId + "/image-draft", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ conversationId: null, spaceId: null, historyEnabled: true,
+                expectedBranchRevision: 0, expectedRevision: 0, expectedActiveLeafMessageId: null }),
+        });
+        expect(response.headers.get("Cache-Control")).toContain("no-store");
+        expect(await response.json()).toMatchObject({ status: true, data: { count: 1, prompt: "paint", edit: false,
+            modelPk: payload.modelPk, sourceId: null, size: payload.size } });
+        expect(await recover()).toEqual({ count: 1, prompt: "paint", edit: false, modelPk: payload.modelPk,
+            sourceId: null, size: payload.size });
+        for (const user of [SECOND_USER.id, ADMIN_USER.id])
+            await expect(recover(user)).rejects.toMatchObject({ statusCode: 404 });
+        await expect(recover(owner, { ...payload, spaceId: "elsewhere" })).rejects.toMatchObject({ statusCode: 404 });
+        await expect(recover(owner, { ...payload, expectedActiveLeafMessageId: "other" })).rejects.toMatchObject({ statusCode: 404 });
+        vi.stubEnv("AI_ROLLOUT", "*=send,images=read");
+        try {
+            await expect(recover()).rejects.toMatchObject({ statusCode: 404 });
+        } finally {
+            vi.unstubAllEnvs();
+        }
+        now = task.expiresAt!;
+        await expect(recover()).rejects.toMatchObject({ statusCode: 404 });
+        expect(upstream).toHaveBeenCalledTimes(2);
     }));
 
 test("G3: temporary unknown, rejected and queued cancelled prompts expire with their leases", () =>
@@ -418,12 +500,16 @@ test("G3: temporary unknown, rejected and queued cancelled prompts expire with t
             expect(unknown.status).toBe("unknown");
             const failed = await run(temporary);
             expect(failed.status).toBe("failed");
+            const scope = { ...temporary, conversationId: failed.conversationId };
+            expect(await tasks.originalImage(owner, failed.taskId, scope)).toMatchObject({ count: 1, prompt: "paint" });
+            await expect(tasks.originalImage(owner, failed.taskId, temporary)).rejects.toMatchObject({ statusCode: 404 });
+            await expect(tasks.originalImage(owner, unknown.taskId, { ...temporary, conversationId: unknown.conversationId }))
+                .rejects.toMatchObject({ statusCode: 404 });
             const blocker = run(payload);
             await entered.promise;
             const queued = await tasks.submit(owner, {
                 kind: "image-generation",
                 requestKey: "queued",
-                confirmUnknownCost: true,
                 payload: temporary,
             });
             expect((await tasks.cancel(owner, queued.taskId)).status).toBe("cancelled");
@@ -439,6 +525,7 @@ test("G3: temporary unknown, rejected and queued cancelled prompts expire with t
                         .toBe(clock + TEMP_LEASE_TTL_MS);
             });
             clock += TEMP_LEASE_TTL_MS + 1;
+            await expect(tasks.originalImage(owner, failed.taskId, scope)).rejects.toMatchObject({ statusCode: 404 });
             expect(await service.purgeExpiredTemporaryConversations()).toBe(3);
             await store.nativeTransaction((db) => {
                 for (const id of ids)
@@ -468,7 +555,6 @@ test("G3: disabling the model keeps stop available without advancing a cancelled
             const task = await service.tasks.submit(owner, {
                 kind: "image-generation",
                 requestKey: "stop",
-                confirmUnknownCost: true,
                 payload: {
                     ...payload,
                     count: 3,
@@ -742,12 +828,15 @@ test("reference uploads gate the actual space before staging and recheck before 
             createImageConversation(db, owner, conversationId, { ...payload, spaceId }, Date.now()),
         );
         const bytes = await png("red");
-        const upload = async (scope: Partial<ImageRequest>) => {
+        const upload = async (scope: Partial<ImageRequest>, expected: string | null = owner) => {
             const form = new FormData();
             form.set("payload", JSON.stringify({ ...payload, ...scope, edit: true, sourceId: "upload" }));
             form.set("confirmed", "true");
             form.set("file", new File([bytes], "image.png", { type: "image/png" }));
-            return (await app.request("/api/ai/images/references", { method: "POST", body: form })).status;
+            return (await app.request("/api/ai/images/references", {
+                method: "POST", body: form,
+                headers: expected ? { "X-Expected-User-Id": expected } : {},
+            })).status;
         };
         const originalWrite = service.aiBlobs.write.bind(service.aiBlobs);
         const stage = vi.spyOn(service.aiBlobs, "write");
@@ -761,6 +850,9 @@ test("reference uploads gate the actual space before staging and recheck before 
             expect(await upload({})).toBe(403);
             expect(stage).not.toHaveBeenCalled();
             vi.stubEnv("AI_ROLLOUT", "*=send");
+            expect(await upload({}, SECOND_USER.id)).toBe(401);
+            expect(await upload({}, null)).toBe(401);
+            expect(stage).not.toHaveBeenCalled();
             stage.mockImplementationOnce(async (...args) => {
                 vi.stubEnv("AI_ROLLOUT", "images=send,spaces=read");
                 return originalWrite(...args);

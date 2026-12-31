@@ -86,6 +86,7 @@ test("选定图片用途时空间已撤权，不修改偏好", async () => {
                 </ConfirmedAccountProvider>
             </EscapeLayerProvider>,
         );
+        expect(ctx.host.textContent).toContain("仅支持生成的模型不能编辑");
         const select = ctx.mustQuery('[aria-label="生成图片默认模型"]');
         await ctx.actFlush(() => select.click());
         const option = Array.from(ctx.document.querySelectorAll<HTMLElement>('[role="option"]'))

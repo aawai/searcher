@@ -11,6 +11,7 @@ import { Button } from "../../components/ui/button.tsx";
 import {
     Dialog,
     DialogTitle,
+    DialogDescription,
     DialogHeader,
     DialogContent,
     DialogFooter,
@@ -101,7 +102,7 @@ function AccountNavigator({
                             size="icon"
                             variant="ghost"
                             aria-expanded={expanded === space.id}
-                            aria-label={"展开对话：" + space.name}
+                            aria-label={(expanded === space.id ? "收起对话：" : "展开对话：") + space.name}
                             onClick={() =>
                                 setExpanded(
                                     expanded === space.id ? null : space.id,
@@ -154,6 +155,9 @@ function AccountNavigator({
                 <DialogContent>
                     <DialogHeader>
                         <DialogTitle>新建空间</DialogTitle>
+                        <DialogDescription>
+                            需要复用说明和资料时再建空间。独立对话可直接提问，加入空间也不会自动开放其他对话的历史。
+                        </DialogDescription>
                     </DialogHeader>
                     <form
                         className="ask-spaces ask-space-stack"
@@ -188,7 +192,7 @@ function AccountNavigator({
                             <Input name="name" required maxLength={100} />
                         </label>
                         <label>
-                            空间说明（可选）
+                            空间说明（可选，适用于空间内的对话）
                             <Textarea
                                 name="instruction"
                                 rows={3}

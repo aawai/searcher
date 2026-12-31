@@ -115,6 +115,12 @@ function ImportPanel({
         );
     }
     function authorized({ input }: Draft) {
+        if (input.replace) {
+            if (!list) return undefined;
+            const item = list.items.find((item) => item.id === input.replace?.sourceId);
+            if (!item || item.pending || item.revision !== input.replace.revision ||
+                item.current?.versionId !== input.replace.versionId) return false;
+        }
         if (input.kind === "attachment")
             return candidates.data && !!attachment(input);
         if (input.kind === "document")
@@ -298,7 +304,7 @@ function ImportPanel({
                 }
             }}
         >
-            {list && <strong>添加到「{list.name}」</strong>}
+            {list && <strong>保存到「{list.name}」，供空间内对话复用</strong>}
             <small>
                 单文件 16 MiB · 每批 20 份 / 48 MiB · 空间最多 {limits.space}{" "}
                 份。确认后上传并核验，原件和提取文字都计入容量。
@@ -415,7 +421,7 @@ function ImportPanel({
                             ))}
                         </SelectContent>
                     </Select>
-                    <small>仅关联勾选的文档版本。新增文档不会自动加入。</small>
+                    <small>文件夹只用于筛选。仅保存勾选版本的快照，不跟随原文更新，也不自动加入新文档。</small>
                 </>
             )}
             {(candidates.loading || reusable.loading) && <small>读取中…</small>}
@@ -443,7 +449,7 @@ function ImportPanel({
                                 },
                                 d.size,
                                 `${d.folder ?? "未分组"} · v${d.documentVersion} · ${d.preview}`,
-                                d.documentId,
+                                `doc:${d.documentId}:${d.documentVersion}`,
                             ),
                         )}
                 {mode === "attachment" &&
@@ -472,7 +478,7 @@ function ImportPanel({
                                 },
                                 v.size,
                                 `${spaces.data?.find((s) => s.id === v.spaceId)?.name ?? "其他空间"} · v${v.version}${v.generated ? " · AI 生成" : ""}`,
-                                v.sourceId,
+                                `reuse:${v.sourceId}:${v.versionId}:${v.revision}`,
                             ),
                         )}
             </div>
@@ -523,6 +529,9 @@ function ImportPanel({
                             </small>
                         </div>
                         {preview && <pre>{preview.slice(0, 360)}</pre>}
+                        {d.input.replace && (
+                            <small>更新为新版本，索引完成前仍使用原可用版本。旧引用保留原版本。</small>
+                        )}
                         {d.error && <p role="alert">{d.error}</p>}
                         {duplicate && (
                             <div className="source-line">
@@ -709,6 +718,7 @@ export function SpaceSources({ spaceId, paused = false }: { spaceId: string; pau
     }
     return (
         <div className="ask-sources source-stack">
+            <small>仅本次提问用的文件，请在对话输入框添加附件。附件不会自动存为空间资料。</small>
             <div className="source-line">
                 {canImport && (
                     <Button
@@ -742,7 +752,7 @@ export function SpaceSources({ spaceId, paused = false }: { spaceId: string; pau
             )}
             {error && <p role="alert">{error}</p>}
             {list && !list.items.length && !adding && (
-                <small>还没有资料。对话附件不会自动加入。</small>
+                <small>还没有空间资料。</small>
             )}
             {list?.items.map((i) => {
                 const p = i.pending;
@@ -766,7 +776,9 @@ export function SpaceSources({ spaceId, paused = false }: { spaceId: string; pau
                         )}
                         {current?.available && (
                             <small>
-                                v{current.version} ·{" "}
+                                资料 v{current.version} ·{" "}
+                                {current.documentVersion != null &&
+                                    `文档快照 v${current.documentVersion} · `}
                                 {current.kind === "image"
                                     ? "参考图 · 未识别文字"
                                     : `${current.characters} 字`}
@@ -775,6 +787,9 @@ export function SpaceSources({ spaceId, paused = false }: { spaceId: string; pau
                                     ? " · 仅存文字"
                                     : ""}
                             </small>
+                        )}
+                        {canImport && current?.available && current.documentId && !p && (
+                            <small>原文更新后，在「添加到空间资料」勾选新版，保存方式选「更新」即可重新索引。</small>
                         )}
                         {p && (
                             <small role="status">

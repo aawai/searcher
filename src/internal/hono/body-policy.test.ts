@@ -9,16 +9,22 @@ import {
 } from "../../testing/helpers.ts";
 
 function withBodyPolicyCtx<T>(
-    fn: (ctx: TestAppContext & { cookie: string }) => Promise<T>,
+    fn: (
+        ctx: TestAppContext & { cookie: string; userId: string },
+    ) => Promise<T>,
 ): Promise<T> {
     return withTempDir("body_policy_test_", async (tempDir) => {
-        await writeFile(`${tempDir}/index.html`, "<!doctype html><html><body>ok</body></html>", "utf8");
+        await writeFile(
+            `${tempDir}/index.html`,
+            "<!doctype html><html><body>ok</body></html>",
+            "utf8",
+        );
         return await withTestApp(
             async (ctx) => {
-                const { cookie } = await ctx.seedUser("tester", {
+                const { cookie, user } = await ctx.seedUser("tester", {
                     displayName: "Tester",
                 });
-                return await fn({ ...ctx, cookie });
+                return await fn({ ...ctx, cookie, userId: user.id });
             },
             { appOptions: { frontendPath: tempDir } },
         );
@@ -63,21 +69,39 @@ test("Contract: POST /api/ai/chat/stream with body > 64 KiB (e.g. 100 KiB) is al
 });
 
 test("Image references require multipart and allow 8 MiB plus form overhead", async () => {
-    await withBodyPolicyCtx(async ({ request, cookie }) => {
+    await withBodyPolicyCtx(async ({ request, cookie, userId }) => {
         const url = TEST_ORIGIN + "/api/ai/images/references";
+        const headers = { "X-Expected-User-Id": userId };
         const form = new FormData();
-        form.set("file", new File([new Uint8Array(8 * 1024 * 1024)], "large.png"));
+        form.set(
+            "file",
+            new File([new Uint8Array(8 * 1024 * 1024)], "large.png"),
+        );
         form.set("payload", "{}");
-        const res = await request(url, { method: "POST", cookie, body: form });
+        const res = await request(url, {
+            method: "POST",
+            cookie,
+            headers,
+            body: form,
+        });
         assertEquals(res.status, 400);
-        assertEquals((await res.json()).message, "请确认图片描述、数量和对话范围");
+        assertEquals(
+            (await res.json()).message,
+            "请确认图片描述、数量和对话范围",
+        );
         const json = await request(url, {
-            method: "POST", cookie, body: "{}", headers: { "content-type": "application/json" },
+            method: "POST",
+            cookie,
+            body: "{}",
+            headers: { ...headers, "content-type": "application/json" },
         });
         assertEquals(json.status, 415);
         const oversized = await request(url, {
-            method: "POST", cookie, body: new Uint8Array(1),
+            method: "POST",
+            cookie,
+            body: new Uint8Array(1),
             headers: {
+                ...headers,
                 "content-type": "multipart/form-data; boundary=boundary",
                 "content-length": String(8 * 1024 * 1024 + 65537),
             },
@@ -275,7 +299,9 @@ test("Contract: Without Content-Length (streamed), AI chat stream > 64 KiB is al
                 enc.encode('{"message":"'),
                 chunk,
                 chunk,
-                enc.encode('","conversationId":"test","requestKey":"streamed-message"}'),
+                enc.encode(
+                    '","conversationId":"test","requestKey":"streamed-message"}',
+                ),
             ]),
         });
         assertEquals(res.status, 404);

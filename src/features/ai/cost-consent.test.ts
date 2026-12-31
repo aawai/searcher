@@ -2,6 +2,9 @@ import { expect, test } from "vitest";
 import type { TaskSnapshot } from "../../shared/ai/tasks.ts";
 import { createTestStore, expectOk, withTestApp } from "../../testing/helpers.ts";
 import { managePrice } from "./pricing.ts";
+import { stageSource } from "./source-service.ts";
+import { indexKind } from "./source-index.ts";
+import type { SourceImport } from "../../shared/ai/sources.ts";
 import { AiService } from "./service.ts";
 import { AiSpaceService } from "./space-service.ts";
 import {
@@ -133,6 +136,70 @@ test("普通聊天 SSE、首页、编辑器、队列和跨服务商续写均直�
         } finally {
             await ai.tasks.shutdown();
         }
+    }, { store, ai });
+});
+
+test("严格重答及另存的回答跨商直接执行；未命中的生成版本不计入转发", async () => {
+    const store = await createTestStore();
+    const sent: string[] = [];
+    const ai = new AiService({ store, encryptionKey: TEST_KEY,
+        fetchFn: createOpenAIMockFetch({ models: ["one"], onChat({ body }) {
+            sent.push(JSON.stringify(body));
+            return sseResponse([sseContent(sent.length === 1 ? "privategenerated" : "结论 [E1]「publicterm」"), SSE_DONE]);
+        } }),
+    });
+    await withTestApp(async ({ seedUser, request }) => {
+        try {
+            const { user, token } = await seedUser("cost_saved_answer");
+            const a = await createTestProvider(ai, user.id);
+            const b = await createTestProvider(ai, user.id, { baseUrl: "https://second.example.com/v1" });
+            const space = await new AiSpaceService(store).create(user.id, { name: "材料" });
+            const index = async (input: SourceImport) => {
+                const payload = await store.nativeTransaction((db) => stageSource(db, user.id, space.id, input, Date.now()));
+                const task = await ai.tasks.submit(user.id, { kind: indexKind, requestKey: crypto.randomUUID(), payload });
+                expect((await ai.tasks.wait(user.id, task.taskId)).status).toBe("succeeded");
+                return { sourceId: payload.sourceId, versionId: payload.versionId, revision: payload.revision + 1 };
+            };
+            const run = async (requestKey: string, payload: object) => {
+                const task = await expectOk<TaskSnapshot>(await request(queue, {
+                    token, method: "POST", body: { kind: "chat", requestKey, payload },
+                }));
+                const result = await ai.tasks.wait(user.id, task.taskId);
+                expect(result.status).toBe("succeeded");
+                return result;
+            };
+            const personal = { providerId: a.id, modelId: "one", message: "另存的回答" };
+            const original = await run("personal", personal);
+            const text = await index({ kind: "text", title: "原始资料", text: "publicterm" });
+            const context = { mode: "strict", reading: "full", sources: [text], expectedSpaceRevision: 1 };
+            const strict = { ...personal, spaceId: space.id, context, message: "originalquestion" };
+            const first = await run("first", strict);
+            const ordinary = { ...strict, providerId: b.id, message: "publicterm" };
+            await run("ordinary", ordinary);
+            const replay = { ...ordinary, conversationId: first.conversationId, regenerateMessageId: first.resultId,
+                expectedRevision: 0, expectedBranchRevision: 1, expectedActiveLeafMessageId: first.resultId };
+            await run("reask", replay);
+            expect(sent.at(-1)).toContain("originalquestion");
+
+            await ai.deleteProvider(user.id, a.id);
+            const saved = await index({ kind: "answer", title: "回答", messageId: original.resultId!, confirmed: true });
+            const versions = await expectOk<{ versionId: string; generated?: { providerId: string } }[]>(
+                await request("/api/ai/sources", { token }));
+            expect(versions.find((v) => v.versionId === saved.versionId)?.generated?.providerId).toBe(a.id);
+            const skipped = { ...ordinary, context: { ...context, excerptMessageIds: [original.resultId] } };
+            await run("excluded", skipped);
+            expect(sent.at(-1)).not.toContain("privategenerated");
+            const beforeRefusal = sent.length;
+            const generatedOnly = { ...ordinary, context: { ...context, sources: [saved] } };
+            const refused = await run("local", generatedOnly);
+            expect(refused.attempts).toEqual([]);
+            expect(sent).toHaveLength(beforeRefusal);
+            const mixed = { ...ordinary, context: { ...context, sources: [text, saved] } };
+            await run("miss", { ...mixed, context: { ...mixed.context, reading: "relevant" } });
+            expect(sent.at(-1)).not.toContain("privategenerated");
+            await run("full", mixed);
+            expect(sent.at(-1)).toContain("privategenerated");
+        } finally { await ai.tasks.shutdown(); }
     }, { store, ai });
 });
 

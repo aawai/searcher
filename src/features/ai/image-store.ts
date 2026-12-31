@@ -1,3 +1,4 @@
+import type { MessageContentPart } from "./types.ts";
 import { freezeSources } from "./source-read.ts";
 import type { DatabaseSync } from "node:sqlite";
 import type {
@@ -251,11 +252,13 @@ export function storeImage(
             "SELECT parts_json FROM ai_messages WHERE id=? AND conversation_id=?",
         )
         .get(taskId, id);
-    const parts: ImageResultPart[] = prior
-        ? JSON.parse(String(prior.parts_json))
-        : [];
-    parts.push(part);
-    const content = "已生成 " + parts.length + " 张图片";
+    // A previous result can be deleted while the next position is running.
+    const parts: MessageContentPart[] = prior ? JSON.parse(String(prior.parts_json)) : [];
+    const deleted = parts.findIndex((p) => p.type === "image-deleted");
+    if (deleted === -1) parts.push(part);
+    else parts[deleted] = part;
+    const count = parts.reduce((n, p) => n + Number(p.type === "image-result"), 0);
+    const content = "已生成 " + count + " 张图片";
     if (!prior) {
         if (!p.conversationId && p.historyEnabled)
             bindImageConversation(db, userId, taskId, p, now);

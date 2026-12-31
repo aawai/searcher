@@ -3,7 +3,8 @@ import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx"
 import { withMounted } from "../../testing/react.ts";
 
 const mockApi = vi.fn();
-vi.mock("../../lib/api.ts", () => ({
+vi.mock("../../lib/api.ts", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../../lib/api.ts")>()),
     api: (...args: unknown[]) => mockApi(...args),
     json: (method: string, body: unknown) => ({ method, body }),
 }));
@@ -334,7 +335,7 @@ test("P1-10/P2-04/P2-14: 切换用户失败不渲染旧详情；并发不限(nul
 });
 
 
-test("批量修改期间检索并翻页，最后一项完成后刷新当前页且保留失败原因", async () => {
+test("批量修改期间检索并翻页，原子操作失败后刷新当前页且保留原因", async () => {
     mockApi.mockReset();
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => { finish = resolve; });
@@ -342,15 +343,15 @@ test("批量修改期间检索并翻页，最后一项完成后刷新当前页�
     const policy = { period: "month", timeZone: "UTC", currency: "USD", maxConcurrent: 2 };
     let updated = false;
     mockApi.mockImplementation(async (path: string) => {
-        if (path === "/api/ai/providers") return [{ id: "sp", name: "Shared", scope: "system", enabled: true }];
+        if (path === "/api/ai/providers") return [{ id: "sp", name: "Shared", scope: "system", enabled: true, updatedAt: 123 }];
         if (path === "/api/ai/models") return Array.from({ length: 6 }, (_, i) => ({
             id: String(i), modelId: "model-" + i, displayName: "Model " + i, providerId: "sp",
-            enabled: updated && i !== 0, supportsImageGeneration: true, visibleToUsers: true,
+            enabled: false, supportsImageGeneration: true, visibleToUsers: true,
         }));
-        if (path === "/api/ai/models/0") throw new Error("模型已移除");
-        if (path === "/api/ai/models/5") {
+        if (path === "/api/ai/providers/sp/toggle-models") {
             await pending;
             updated = true;
+            throw new Error("模型已移除");
         }
         if (path.startsWith("/api/admin/ai/quotas?")) {
             requests.push(path);
@@ -382,7 +383,10 @@ test("批量修改期间检索并翻页，最后一项完成后刷新当前页�
         expect(requests[3]).toBe("/api/admin/ai/quotas?q=bob&page=2&pageSize=20");
         expect(ctx.host.textContent).toContain("第 2 / 2 页");
         expect(ctx.host.textContent).toContain("调用 42 次");
-        expect(ctx.host.textContent).toContain("部分操作失败（1/6）");
+        expect(mockApi).toHaveBeenCalledWith("/api/ai/providers/sp/toggle-models", {
+            method: "POST", expectedUserId: "admin-1",
+            body: { expectedUpdatedAt: 123, ids: ["0", "1", "2", "3", "4", "5"], enabled: true },
+        });
         expect(ctx.host.textContent).toContain("模型已移除");
     });
 });

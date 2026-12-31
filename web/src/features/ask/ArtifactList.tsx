@@ -13,7 +13,7 @@ interface ListProps {
     spaceId?: string;
     epoch?: number;
     messageId?: string;
-    document?: DocumentDto;
+    document?: Pick<DocumentDto, "id" | "displayTitle" | "version"> & { isLocked?: boolean };
     onOpenDocument?: (id: string) => void;
     onOpenMessage?: (conversationId: string, messageId: string) => void;
 }
@@ -48,6 +48,7 @@ function Relations({
     const canMark =
         can("artifacts", "write") && (!spaceId || can("spaces", "write"));
     const [target, setTarget] = useState(document);
+    const [managedId, setManagedId] = useState<string>();
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [removing, setRemoving] = useState<ArtifactLink>();
@@ -104,6 +105,30 @@ function Relations({
             setRemoving(undefined);
             refresh();
         });
+    }
+    const managed = messageId && managedId
+        ? rows?.find((link) => link.id === managedId)
+        : undefined;
+    if (managed) {
+        return (
+            <>
+                <Button variant="ghost" onClick={() => {
+                    setManagedId(undefined);
+                    refresh();
+                }}>
+                    返回关联文档
+                </Button>
+                <ArtifactList
+                    document={{
+                        id: managed.documentId,
+                        displayTitle: managed.title,
+                        version: managed.currentVersion,
+                    }}
+                    epoch={epoch}
+                    onOpenMessage={onOpenMessage}
+                />
+            </>
+        );
     }
     return (
         <section
@@ -198,6 +223,11 @@ function Relations({
                                 {link.title}
                             </Button>
                         )}
+                        {messageId && canMark && (
+                            <Button variant="ghost" disabled={busy} onClick={() => setManagedId(link.id)}>
+                                管理成果与决策
+                            </Button>
+                        )}
                         {!messageId &&
                             link.messageId &&
                             link.conversationId &&
@@ -238,7 +268,7 @@ function Relations({
                 description={
                     "只移除「" +
                     (removing?.title ?? "") +
-                    "」的这条关联，不会删除文档或对话。"
+                    "」的这条关联，不会删除文档、对话或收藏。"
                 }
                 pending={busy}
                 error={error || null}

@@ -182,6 +182,7 @@ test("G3: 1000 image gallery only loads selected original and reclaims only unsh
         );
         const rejected = await app.request(path + "/references", {
             method: "POST",
+            headers: { "X-Expected-User-Id": owner },
             body: form,
         });
         expect(rejected.status).toBe(400);
@@ -189,6 +190,7 @@ test("G3: 1000 image gallery only loads selected original and reclaims only unsh
         form.append("confirmed", "true");
         const upload = await app.request(path + "/references", {
             method: "POST",
+            headers: { "X-Expected-User-Id": owner },
             body: form,
         });
         expect(upload.status).toBe(200);

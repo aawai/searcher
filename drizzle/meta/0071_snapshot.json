@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "5b0a2d45-f29e-48ec-8fa7-48854246caf7",
+  "id": "2bd4f8bc-e913-4b8c-a38d-24643deae32c",
   "prevId": "04966b2b-6ae7-4662-95da-5bb2f1322e4c",
   "tables": {
     "audit_logs": {
@@ -2858,6 +2858,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "interaction_json": {
+          "name": "interaction_json",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "deleted_at": {
           "name": "deleted_at",
           "type": "integer",
@@ -5569,22 +5576,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "billing_scope": {
-          "name": "billing_scope",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'legacy_unknown'"
-        },
-        "reserved_tokens": {
-          "name": "reserved_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
         "purpose": {
           "name": "purpose",
           "type": "text",
@@ -5816,32 +5807,6 @@
           "columns": [
             "provider_id",
             "status"
-          ],
-          "isUnique": false
-        },
-        "ai_task_attempt_billing_user_dispatched": {
-          "name": "ai_task_attempt_billing_user_dispatched",
-          "columns": [
-            "billing_scope",
-            "user_id",
-            "dispatched_at"
-          ],
-          "isUnique": false
-        },
-        "ai_task_attempt_billing_provider_dispatched": {
-          "name": "ai_task_attempt_billing_provider_dispatched",
-          "columns": [
-            "billing_scope",
-            "provider_id",
-            "dispatched_at"
-          ],
-          "isUnique": false
-        },
-        "ai_task_attempt_billing_dispatched": {
-          "name": "ai_task_attempt_billing_dispatched",
-          "columns": [
-            "billing_scope",
-            "dispatched_at"
           ],
           "isUnique": false
         }

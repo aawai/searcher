@@ -32,7 +32,6 @@ export const sessionConfirmGate = new SessionConfirmGate();
 type ApiInit = RequestInit & {
     expectedUserId?: string;
     onStalePasswordRevocation?: () => void;
-    verifyAiPermission?: () => Promise<boolean>;
 };
 let account: { id: string | null; confirmation?: Promise<boolean> } | undefined;
 
@@ -50,6 +49,7 @@ async function send(path: string, init: ApiInit, transport: Transport) {
     const paid = method === "POST" && (
         path === "/api/ai/chat/stream" || path === "/api/ai/tasks" ||
         path === "/api/ai/capability-checks" || path === "/api/ai/logo-candidates" ||
+        path === "/api/ai/images/references" ||
         /^\/api\/ai\/research\/[^/]+\/control$/.test(path)
     );
     let epoch = account;
@@ -59,7 +59,6 @@ async function send(path: string, init: ApiInit, transport: Transport) {
         path.startsWith("/api/ai/artifacts");
     const {
         expectedUserId = documentRequest || paid ? epoch?.id : undefined,
-        verifyAiPermission,
         onStalePasswordRevocation,
         ...options
     } = init;
@@ -79,7 +78,7 @@ async function send(path: string, init: ApiInit, transport: Transport) {
         path.startsWith("/api/") && !path.startsWith("/api/auth/")
     ) {
         // Reconnecting must not release a deferred AI submission.
-        if (paid || path === "/api/ai/images/references")
+        if (paid)
             throw new ApiError(401, "请等待登录确认后重新发送。");
         const confirmation = sessionConfirmGate.wait();
         if (!(await confirmation)) {

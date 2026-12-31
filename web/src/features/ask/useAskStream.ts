@@ -24,6 +24,7 @@ import { sanitizeFailureReason } from "./assistant-message-adapter.ts";
 export interface SendChatRequestOptions {
     request?: ChatStreamRequest;
     entry?: "inline";
+    inheritedTools?: ChatStreamRequest["inheritedTools"];
     onMeta?: (meta: StreamMeta) => void;
     onComplete?:()=>void;
     editMessageId?: string;
@@ -46,6 +47,7 @@ export interface StreamDoneState {
     timing?: AiStreamTimingDto;
     updatedAt?: number;
     activeLeafMessageId?: string | null;
+    revision?: number;
     branchRevision?: number;
     advanced?: boolean;
 }
@@ -332,6 +334,9 @@ export function applySseEvent(
                     ...(typeof data.updatedAt === "number"
                         ? { updatedAt: data.updatedAt }
                         : {}),
+                    ...(typeof data.revision === "number"
+                        ? { revision: data.revision }
+                        : {}),
                     ...(typeof data.branchRevision === "number"
                         ? { branchRevision: data.branchRevision }
                         : {}),
@@ -548,6 +553,9 @@ export function createOptimisticStreamSnapshot(params: {
                 userId,
                 title: meta.title ?? submittedText.slice(0, 60),
                 historyEnabled: effectiveHistoryEnabled,
+                interaction: effectiveHistoryEnabled
+                    ? options?.request?.interaction
+                    : undefined,
                 systemInstruction: effectiveSystemInstruction,
                 createdAt: timestamp,
                 updatedAt: timestamp,
@@ -555,14 +563,14 @@ export function createOptimisticStreamSnapshot(params: {
             ...(terminalComplete && typeof updatedAt === "number"
                 ? { updatedAt }
                 : {}),
-            ...(options?.request
-                ? {
-                      spaceId: options.request.spaceId,
-                      revision: meta.revision,
-                      branchRevision: meta.branchRevision,
-                      activeLeafMessageId: meta.activeLeafMessageId ?? null,
-                  }
-                : { activeLeafMessageId: assistantMessageId }),
+            ...(options?.request ? { spaceId: options.request.spaceId } : {}),
+            ...(meta.revision !== undefined ? { revision: meta.revision } : {}),
+            ...(meta.branchRevision !== undefined ? { branchRevision: meta.branchRevision } : {}),
+            activeLeafMessageId: options?.request
+                ? meta.activeLeafMessageId ?? null
+                : terminalComplete && meta.activeLeafMessageId !== undefined
+                  ? meta.activeLeafMessageId
+                  : assistantMessageId,
         },
         messages: [
             ...existingMessages.filter((m) => m.id !== assistantMessageId),
@@ -685,13 +693,16 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 return false;
             }
 
-            if (!opts.selectedModelId) {
+            const recipient = sendOptions?.request;
+            if (!opts.selectedModelId && !recipient?.modelId) {
                 opts.setError("请先选择一个可用的 AI 模型后再发送。");
                 return false;
             }
 
             const model = opts.models.find(
-                (m) => m.id === opts.selectedModelId,
+                (m) => recipient?.modelId
+                    ? m.providerId === recipient.providerId && m.modelId === recipient.modelId
+                    : m.id === opts.selectedModelId,
             );
             if (!model) {
                 opts.setError("当前选择的模型不可用，请重新选择。");
@@ -727,28 +738,24 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
             function publishStream() {
                 if (!acc.meta || currentEpoch !== epochRef.current) return;
                 const donePayload = acc.donePayload;
-                const meta =
-                    donePayload && donePayload.activeLeafMessageId !== undefined
-                        ? {
-                              ...acc.meta,
-                              activeLeafMessageId:
-                                  donePayload.activeLeafMessageId,
-                              branchRevision: donePayload.branchRevision,
-                          }
-                        : acc.meta;
+                const meta = donePayload
+                    ? {
+                          ...acc.meta,
+                          assistantMessageId: donePayload.assistantMessageId ?? acc.meta.assistantMessageId,
+                          activeLeafMessageId: donePayload.activeLeafMessageId !== undefined
+                              ? donePayload.activeLeafMessageId
+                              : acc.meta.activeLeafMessageId,
+                          revision: donePayload.revision ?? acc.meta.revision,
+                          branchRevision: donePayload.branchRevision ?? acc.meta.branchRevision,
+                      }
+                    : acc.meta;
                 // A queued updater can replay after later frames or an abort.
                 const { liveText, liveParts, streamFailed, receivedDone, errorMessage } = acc;
                 const isAborted = controller.signal.aborted;
                 latestRef.current.setConversation((previous) =>
                     createOptimisticStreamSnapshot({
                         previous,
-                        meta: donePayload?.assistantMessageId
-                            ? {
-                                  ...meta,
-                                  assistantMessageId:
-                                      donePayload.assistantMessageId,
-                              }
-                            : meta,
+                        meta,
                         userId: currentUser.id,
                         submittedText,
                         attachments: atts,
@@ -835,6 +842,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                             requestKey: sendOptions.request.requestKey ?? createRandomId(),
                         } : {
                             entry: sendOptions?.entry,
+                            inheritedTools: sendOptions?.inheritedTools,
                             requestKey: createRandomId(),
                             conversationId:
                                 currentConversation?.conversation.id,

@@ -17,15 +17,13 @@ import "./draft-actions.css";
 
 const labels = {
     ask: "追问",
-    side: "旁支提问",
+    side: "单独讨论",
     explain: "解释",
     translate: "翻译",
     rewrite: "改写",
     verify: "查证",
-    favorite: "收藏",
-    document: "存文档",
-    material: "加入资料",
-    todo: "提取待办",
+    copy: "复制",
+    save: "保存到",
 };
 export type SelectionAction = keyof typeof labels;
 export interface AnswerSelection {
@@ -55,7 +53,7 @@ export function selectedAnswer(
     // Both endpoints use the same visible-text projection. DOM offsets on
     // elements count children, while offsets on text nodes count UTF-16 units.
     let body = "";
-    let from = 0;
+    let from: number | undefined;
     let to: number | undefined;
     let boundary = false;
     function visit(node: Node) {
@@ -93,6 +91,7 @@ export function selectedAnswer(
         if (block) boundary = true;
     }
     visit(answer);
+    if (from === undefined || to === undefined || to <= from) return null;
     const raw = body.slice(from, to);
     const text = raw.trim();
     if (!text) return null;
@@ -105,6 +104,7 @@ interface Pick {
     selection: AnswerSelection;
     rect: DOMRect;
     range: Range;
+    expanded?: boolean;
 }
 export function SelectionActions({
     onAction,
@@ -186,7 +186,7 @@ export function SelectionActions({
                   );
         node.style.left = x + "px";
         node.style.top = y + "px";
-    }, [pick]);
+    }, [pick, can]);
     function apply(action: SelectionAction) {
         const scope = marker.current?.parentElement;
         if (!scope || !pick) return;
@@ -223,28 +223,39 @@ export function SelectionActions({
                                 setPick(null);
                         }}
                     >
-                        {(Object.keys(labels) as SelectionAction[])
-                            .filter((action) => {
-                                if (action === "material")
-                                    return (
-                                        can("spaces", "write") &&
-                                        can("knowledge", "write")
-                                    );
-                                if (action === "document" || action === "todo")
-                                    return can("artifacts", "write");
-                                if (action === "favorite")
-                                    return can("chat", "write");
-                                return can("chat", "send");
-                            })
-                            .map((action) => (
-                                <button
-                                    key={action}
-                                    type="button"
-                                    onClick={() => apply(action)}
-                                >
-                                    {labels[action]}
+                        {can("chat", "send") && (
+                            <button type="button" onClick={() => apply("ask")}>
+                                {labels.ask}
+                            </button>
+                        )}
+                        <button type="button" onClick={() => apply("copy")}>
+                            {labels.copy}
+                        </button>
+                        <button
+                            type="button"
+                            aria-expanded={!!pick.expanded}
+                            onClick={() => setPick({ ...pick, expanded: !pick.expanded })}
+                        >
+                            更多
+                        </button>
+                        {pick.expanded && (
+                            <div className="flex w-full flex-wrap border-t border-[var(--border-subtle)]">
+                                {can("chat", "send") &&
+                                    (["side", "explain", "translate", "rewrite", "verify"] as const)
+                                        .map((action) => (
+                                            <button
+                                                key={action}
+                                                type="button"
+                                                onClick={() => apply(action)}
+                                            >
+                                                {labels[action]}
+                                            </button>
+                                        ))}
+                                <button type="button" onClick={() => apply("save")}>
+                                    {labels.save}
                                 </button>
-                            ))}
+                            </div>
+                        )}
                     </div>,
                     marker.current!.ownerDocument.body,
                 )}
@@ -305,7 +316,7 @@ export function SideThreadActions({
                 </details>
             )}
             <button type="button" onClick={() => setModal("discard")}>
-                丢弃旁支
+                丢弃本次讨论
             </button>
             <AlertDialog
                 open={!!modal}
@@ -317,12 +328,12 @@ export function SideThreadActions({
                     <AlertDialogHeader>
                         <AlertDialogTitle>
                             {modal === "discard"
-                                ? "丢弃旁支？"
+                                ? "丢弃本次讨论？"
                                 : "带回选中结论？"}
                         </AlertDialogTitle>
                         <AlertDialogDescription>
                             {modal === "discard"
-                                ? "旁支内容将被删除，原对话不受影响。"
+                                ? "本次单独讨论将被删除，原对话不受影响。"
                                 : "仅将下列内容带回原对话，不会自动发送。"}
                         </AlertDialogDescription>
                     </AlertDialogHeader>

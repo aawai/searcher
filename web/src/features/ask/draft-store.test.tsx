@@ -225,6 +225,7 @@ test("only whitelisted identifiers survive a restart, never attachment payloads,
                 skipSummary: true,
                 excludeHistoricalImages: true,
                 omittedIds: ["doc-1"],
+                excerptMessageIds: ["answer-1"],
                 excludeMemoryIds: ["off-1"],
                 hadBackground: true,
                 background: "secret additional context",
@@ -260,6 +261,7 @@ test("only whitelisted identifiers survive a restart, never attachment payloads,
                     skipSummary: true,
                     excludeHistoricalImages: true,
                     omittedIds: ["doc-1"],
+                    excerptMessageIds: ["answer-1"],
                     excludeMemoryIds: ["off-1"],
                     hadBackground: true,
                 },
@@ -350,7 +352,7 @@ test("independent new windows recover explicitly, and storage denial leaves a co
         await actFlush(() => d.change("password=secret"));
         await actFlush(d.newDraft);
         expect(d.current).toBeUndefined();
-        expect(needsConfirmation({ streaming: false, temporary: false, attachments: false, draft: d.hasMemoryDrafts }, "close")).toBe(true);
+        expect(needsConfirmation({ streaming: false, temporary: false, attachments: false, imageDraft: false, draft: d.hasMemoryDrafts }, "close")).toBe(true);
         await actFlush(() => d.choose(d.alternatives[0]));
         await actFlush(() => d.change("first"));
         expect(d.hasMemoryDrafts).toBe(false);
@@ -487,11 +489,15 @@ test("answer toolbar uses live selection, dispatches explicit action and rejects
             document.dispatchEvent(new window.Event("selectionchange"));
         };
         await actFlush(select);
-        const button = () =>
+        const button = (label: string) =>
             Array.from(document.querySelectorAll("button")).find(
-                (b) => b.textContent === "旁支提问",
+                (b) => b.textContent === label,
             )!;
-        await actFlush(() => button().click());
+        expect(Array.from(document.querySelectorAll("button"), (b) => b.textContent))
+            .toEqual(["追问", "复制", "更多"]);
+        await actFlush(() => button("更多").click());
+        expect(onAction).not.toHaveBeenCalled();
+        await actFlush(() => button("单独讨论").click());
         expect(onAction).toHaveBeenCalledWith("side", {
             messageId: "reply",
             start: 0,
@@ -499,9 +505,10 @@ test("answer toolbar uses live selection, dispatches explicit action and rejects
             text: "answer",
         });
         await actFlush(select);
+        await actFlush(() => button("更多").click());
         await actFlush(() => {
             mustQuery("p").textContent = "changed";
-            button().click();
+            button("单独讨论").click();
         });
         expect(onAction).toHaveBeenCalledOnce();
     });

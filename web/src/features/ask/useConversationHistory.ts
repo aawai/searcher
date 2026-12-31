@@ -16,6 +16,7 @@ export type ConversationEdit =
 export function conversationRevision(row: AiConversationDto, result: AiConversationDto) {
     return {
         revision: result.revision,
+        ...((row.interaction || result.interaction) && { interaction: result.interaction }),
         systemInstruction: result.systemInstruction,
         updatedAt: Math.max(row.updatedAt, result.updatedAt),
         ...(result.titleManual && result.updatedAt > row.updatedAt && {

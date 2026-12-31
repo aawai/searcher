@@ -50,18 +50,19 @@ export function SystemInstructionDialog({
             side="bottom"
             align="end"
             width="min(360px, calc(100% - var(--space-6)))"
-            label="系统指令"
+            label="本对话要求"
             dataAttributes={{ "data-ask-popover": "system-instruction" }}
         >
             <div className="flex flex-col gap-3">
                 <h2 className="m-0 text-[length:var(--font-title-size)] leading-[var(--font-title-line-height)] font-semibold text-[var(--foreground)]">
-                    系统指令
+                    本对话要求
                 </h2>
+                <p className="m-0 text-[var(--muted)]">只影响本对话接下来的回答，不会写入记忆。</p>
                 <Textarea
                     rows={5}
                     autoFocus
                     placeholder="如：用简洁的中文回答，优先给代码示例"
-                    aria-label="系统指令"
+                    aria-label="本对话要求"
                     value={text}
                     onChange={(e) => setText(e.target.value)}
                     onKeyDown={(e) => {

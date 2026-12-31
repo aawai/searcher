@@ -21,6 +21,12 @@
         min-width: 0;
         flex-shrink: 0;
     }
+    & [data-ask-action="comparison-advanced"] {
+        align-self: flex-start;
+        white-space: normal;
+        height: auto;
+        min-height: 44px;
+    }
     & [role="tablist"] {
         display: flex;
         flex-wrap: wrap;
@@ -35,6 +41,8 @@
         cursor: pointer;
     }
     & label {
+        max-width: 100%;
+        min-width: 0;
         display: flex;
         align-items: center;
         gap: var(--space-2);

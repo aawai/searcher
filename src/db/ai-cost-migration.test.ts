@@ -47,8 +47,8 @@ test("旧库升级保留 Home、原始模型和个人历史，按已有凭据回
         });
     }));
 
-test("0071 迁移将全部历史 ai_task_attempts 标为 legacy_unknown，不按当前服务商范围倒推", () =>
-    withMigrationStore(71, async ({ store, rest }) => {
+test("0074 迁移将全部历史 ai_task_attempts 标为 legacy_unknown，不按当前服务商范围倒推", () =>
+    withMigrationStore(74, async ({ store, rest }) => {
         await seedRawUsers(store, ["owner"]);
         await withNative(store, (db) => db.exec(`
             INSERT INTO ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,discovery_mode,created_at,updated_at)
@@ -84,7 +84,7 @@ test("0071 迁移将全部历史 ai_task_attempts 标为 legacy_unknown，不按
     }));
 
 test("V15 升级演练：重复迁移幂等、遗留个人限额提示、legacy shared_usage_pending 保护与 AI_ROLLOUT 回退安全", () =>
-    withMigrationStore(71, async ({ store }) => {
+    withMigrationStore(74, async ({ store }) => {
         await seedRawUsers(store, ["owner", "admin"]);
         await withNative(store, (db) => db.exec(`
             UPDATE users SET role='admin' WHERE id='admin';

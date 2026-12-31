@@ -47,6 +47,7 @@ const Rewrite = lazy(async () => ({
 export interface SaveToNoteDialogProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
+    onRelease?: () => void;
     messageId: string;
     context?: MessageContext;
     content: string;
@@ -69,6 +70,7 @@ export function SaveToNoteDialog(props: SaveToNoteDialogProps) {
 function SaveEditor({
     open,
     onOpenChange,
+    onRelease,
     messageId,
     context,
     content,
@@ -381,11 +383,13 @@ function SaveEditor({
             setBusy(false);
         }
     }
-    function close() {
+    function close(discarded = false) {
         if (busy) return;
         setShowLinks(false);
         setRewrite(false);
         onOpenChange(false);
+        if (discarded || (draft === undefined && customTitle === undefined &&
+            mode === "create" && !attempt && !saved)) onRelease?.();
     }
     function discard() {
         setChecked(undefined);
@@ -405,7 +409,7 @@ function SaveEditor({
         void forget();
         scroll.current = 0;
         cursor.current = { start: 0, end: 0, scroll: 0 };
-        close();
+        close(true);
     }
     return (
         <Dialog
@@ -849,7 +853,7 @@ function SaveEditor({
                             <Button
                                 variant="outline"
                                 disabled={busy}
-                                onClick={close}
+                                onClick={() => close()}
                             >
                                 返回对话
                             </Button>

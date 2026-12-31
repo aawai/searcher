@@ -181,7 +181,19 @@ export interface DiscoveredModel {
     supportsStreaming?: boolean;
 }
 
+export interface ConversationInteraction {
+    /** Omitted keeps legacy continuation; null selects automatically; a string fixes the model row. */
+    modelPk?: string | null;
+    /** Missing flags inherit. Preferences never grant permission to send. */
+    tools?: ToolsConfig;
+}
+
 export interface AiConversationDto {
+    /** Valid automatic history boundary in this conversation snapshot. */
+    summaryThroughId?: string;
+    /** Only identifiers and range markers are needed for local routing. */
+    pinnedReferences?: Pick<import("./context.ts").ContextReference, "type" | "id" | "start">[];
+    interaction?: ConversationInteraction;
     id: string;
     userId: string;
     title: string;
@@ -203,6 +215,8 @@ export interface AiConversationDto {
 }
 
 export interface ConversationPatch {
+    /** Complete replacement, guarded by expectedRevision. */
+    interaction?: ConversationInteraction;
     title?: string;
     historyEnabled?: boolean;
     confirmTemporary?: boolean;
@@ -290,6 +304,7 @@ export type MessageContentPart =
     | ToolResultPart
     | SourcesPart
     | MetricsPart
+    | { type: "image-deleted" }
     | import("./image-studio.ts").ImageResultPart
     | import("./image-studio.ts").ImageProposalPart;
 export interface AiMessageDto {
@@ -305,6 +320,8 @@ export interface AiMessageDto {
     excluded?: boolean;
     sideThreadId?: string | null;
     unloaded?: boolean;
+    /** Image input on an unloaded user node; no attachment bytes or names. */
+    hasImageInput?: boolean;
     context?: import("./context.ts").MessageContext;
     providerId: string | null;
     modelId: string | null;
@@ -332,6 +349,12 @@ export interface ToolsConfig {
 }
 
 export interface ChatStreamRequest extends GenerationConfig {
+    /** Resolved IDs came from automatic routing, not an explicit model selection. */
+    automaticModel?: boolean;
+    /** Only for creation of a non-temporary conversation. */
+    interaction?: ConversationInteraction;
+    /** Enabled tools following personal defaults; omitted for explicit choices or legacy clients. */
+    inheritedTools?: Array<"documents" | "apps" | "webSearch">;
     entry?: "editor" | "inline";
     conversationId?: string;
     providerId?: string;
@@ -359,6 +382,7 @@ export interface ChatStreamRequest extends GenerationConfig {
 export interface AiCapabilitiesDto {
     models?: AiModelDto[];
     defaults?: import("./capability.ts").PurposeDefaults;
+    withdrawnDefault?: boolean;
     tools: {
         documents: boolean;
         apps: boolean;

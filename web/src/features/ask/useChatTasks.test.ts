@@ -60,6 +60,143 @@ afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
 });
+it.each([
+    { permission: "granted", duration: 30_000, expected: 1 },
+    { permission: "granted", duration: 29_999, expected: 0 },
+    { permission: "denied", duration: 30_000, expected: 0 },
+])("only notifies once for opted-in long tasks ($permission, $duration ms)", async ({ permission, duration, expected }) => {
+    const notify = vi.fn(class {});
+    vi.stubGlobal("Notification", Object.assign(notify, { permission }));
+    request.mockResolvedValueOnce(reply([base, { ...base, taskId: "other" }]));
+    await tick();
+    expect(await observer.setReminder("t", true)).toBe(permission === "granted");
+    const done = {
+        ...base, seq: 2, status: "succeeded" as const, updatedAt: base.createdAt + duration,
+        progress: { text: "private answer", meta: { title: "private title" } },
+    };
+    streams[0]!.send(done);
+    streams[1]!.send({ ...done, taskId: "other" });
+    request.mockResolvedValueOnce(reply([done]));
+    observer.refresh();
+    await tick();
+    expect(notify).toHaveBeenCalledTimes(expected);
+    expect(JSON.stringify(notify.mock.calls)).not.toContain("private");
+    expect(observer.getSnapshot().reminders.size).toBe(0);
+});
+
+it("cannot attach permission granted after logout to a new task", async () => {
+    const permission = Promise.withResolvers<string>();
+    const notifications = { permission: "default", requestPermission: () => permission.promise };
+    vi.stubGlobal("Notification", notifications);
+    request.mockResolvedValueOnce(reply([base]));
+    await tick();
+    const optIn = observer.setReminder("t", true);
+    window.dispatchEvent(new Event("searcher:auth-expired"));
+    notifications.permission = "granted";
+    permission.resolve("granted");
+    expect(await optIn).toBe(false);
+    expect(observer.getSnapshot().reminders.size).toBe(0);
+});
+it("drops stale chat contents when stopping only returns a redacted receipt", async () => {
+    request.mockResolvedValueOnce(reply([base]));
+    await tick();
+    request.mockResolvedValueOnce(reply({ taskId: "t", status: "cancel_requested", redacted: true }));
+    await observer.cancel("t");
+    expect(observer.getSnapshot().tasks).toEqual([]);
+    expect(streams[0]!.close).toHaveBeenCalled();
+    expect(settled).not.toHaveBeenCalled();
+});
+it.each(["stream", "snapshot"])("retains only stop access after %s loss and retires it on completion", async (loss) => {
+    const control = { taskId: "t", status: "running", redacted: true };
+    request.mockResolvedValueOnce(reply([base]));
+    await tick();
+    if (loss === "stream") streams[0]!.onerror({ data: "inaccessible" });
+    else {
+        request.mockResolvedValueOnce(Response.json({ status: false }, { status: 404 }));
+        streams[0]!.onerror({});
+        await vi.advanceTimersByTimeAsync(1000);
+    }
+    request.mockResolvedValueOnce(reply(control));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(request.mock.calls.at(-1)?.[0]).toBe("/api/ai/tasks/t/control");
+    expect(observer.getSnapshot()).toMatchObject({ tasks: [], controls: [control], recovering: [] });
+    streams[0]!.send({ ...base, seq: 3 });
+    const count = request.mock.calls.length;
+    for (let i = 0; i < 20; i++) observer.invalidateTask("t");
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(request).toHaveBeenCalledTimes(count);
+    expect(streams).toHaveLength(1);
+    request.mockResolvedValueOnce(Response.json({ status: false }, { status: 404 }));
+    await vi.advanceTimersByTimeAsync(20_001);
+    expect(observer.getSnapshot()).toMatchObject({ tasks: [], controls: [], error: null });
+    expect(request).toHaveBeenCalledTimes(count + 1);
+    expect(settled).not.toHaveBeenCalled();
+});
+const image: TaskSnapshot = {
+    ...base, taskId: "pic", kind: "image-generation", progress: null,
+    budget: { ...base.budget, maxImages: 3 },
+};
+it("merges image checkpoints and a cancellation without blocking a chat or settling it", async () => {
+    close();
+    observer = createChatObserver({ expectedUserId: "owner", onSettled: settled, onLease: lease });
+    close = observer.start();
+    request.mockResolvedValueOnce(reply([image, base]));
+    await tick();
+    const progress = { saved: 1, failed: [2], count: 3 };
+    streams[0]!.send({ taskId: "pic", seq: 2, generation: 1, changes: { progress } });
+    expect(observer.getSnapshot().tasks[0]?.progress).toEqual(progress);
+    const pending = Promise.withResolvers<Response>();
+    request.mockReturnValueOnce(pending.promise);
+    const stop = observer.cancel("pic");
+    const [path, init] = request.mock.calls[1]!;
+    expect(path).toBe("/api/ai/tasks/pic/cancel");
+    expect(init?.method).toBe("POST");
+    expect(new Headers(init?.headers).get("X-Expected-User-Id")).toBe("owner");
+    streams[0]!.send({ taskId: "pic", seq: 3, generation: 1, changes: { status: "cancelled" } });
+    pending.resolve(reply({ ...image, seq: 2, status: "cancel_requested" }));
+    await stop;
+    expect(observer.getSnapshot().tasks[0]).toMatchObject({ status: "cancelled", progress });
+    expect(settled).not.toHaveBeenCalled();
+    streams[1]!.send({ ...base, seq: 2, status: "succeeded" });
+    expect(settled).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ taskId: "t" }));
+});
+it("recovers image editing after disconnect, verifies unknown by ID and drops revoked results", async () => {
+    const edit = { ...image, kind: "image-editing" };
+    request.mockResolvedValueOnce(reply([])).mockResolvedValueOnce(reply(edit));
+    await tick();
+    observer.invalidateTask("pic");
+    await vi.advanceTimersByTimeAsync(100);
+    streams[0]!.onerror({});
+    expect(observer.getSnapshot()).toMatchObject({ tasks: [], recovering: [] });
+    request.mockResolvedValueOnce(reply({ ...edit, seq: 2, status: "unknown" }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(observer.getSnapshot().tasks[0]?.status).toBe("unknown");
+    const result = { ...edit, status: "partial", seq: 3, resultId: "pic",
+        progress: { count: 3, failed: [2], saved: 2 } };
+    request.mockResolvedValueOnce(reply(result));
+    observer.invalidateTask("pic");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(observer.getSnapshot().tasks).toEqual([result]);
+    request.mockResolvedValueOnce(Response.json({ status: false }, { status: 403 }));
+    observer.invalidateTask("pic");
+    await vi.advanceTimersByTimeAsync(100);
+    expect(observer.getSnapshot().tasks).toEqual([]);
+    expect(request.mock.calls.slice(1).every(([path, init]) =>
+        path === "/api/ai/tasks/pic" && (init?.method ?? "GET") === "GET")).toBe(true);
+    expect(settled).not.toHaveBeenCalled();
+});
+it("restores active image tasks omitted from a refreshed list and expires saved progress", async () => {
+    request.mockResolvedValueOnce(reply([image])).mockResolvedValueOnce(reply([]))
+        .mockResolvedValueOnce(reply({ ...image, seq: 2, status: "partial", expiresAt: Date.now() + 20,
+            progress: { saved: 1, failed: [2], count: 3 } }));
+    await tick();
+    observer.refresh();
+    expect(observer.getSnapshot().recovering).toEqual([]);
+    await vi.advanceTimersByTimeAsync(5);
+    expect(observer.getSnapshot().tasks[0]?.status).toBe("partial");
+    await vi.advanceTimersByTimeAsync(15);
+    expect(observer.getSnapshot().tasks).toEqual([]);
+});
 it("repairs gaps with an authoritative snapshot, never splices generations or accepts late frames", async () => {
     request.mockResolvedValueOnce(
         reply([base, { ...base, taskId: "foreign", kind: "image" }]),
@@ -281,6 +418,7 @@ it("keeps late terminal mutations quarantined until native stream errors are rea
     request.mockReturnValueOnce(pending.promise);
     const cancelling = observer.cancel("t");
     streams[0]!.onerror({});
+    expect(observer.getSnapshot().recovering).toEqual(["c"]);
     pending.resolve(reply({ ...base, seq: 2, status: "cancelled" }));
     await cancelling;
     expect(observer.getSnapshot().tasks).toEqual([]);
@@ -290,6 +428,7 @@ it("keeps late terminal mutations quarantined until native stream errors are rea
     await vi.advanceTimersByTimeAsync(1000);
     expect(observer.getSnapshot().tasks).toEqual([current]);
     expect(settled).toHaveBeenCalledExactlyOnceWith(current);
+    expect(observer.getSnapshot().recovering).toEqual([]);
 });
 
 it.each([false, true])("rechecks a cancelled snapshot when a receipt arrives during the read (reconnecting=%s)", async (reconnecting) => {

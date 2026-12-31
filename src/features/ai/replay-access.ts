@@ -195,6 +195,8 @@ export class ReplayAccess {
                 .get(row.spaceId, this.userId, context.spaceRevision)
         )
             unavailable();
+        for (const id of context.excerptMessageIds ?? [])
+            pending.push({ id, sameSpace, spaceId: sameSpace ? row.spaceId : undefined });
         for (const answer of context.inheritedAnswerIds ?? [])
             pending.push({
                 id: answer,

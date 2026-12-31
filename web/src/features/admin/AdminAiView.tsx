@@ -16,7 +16,7 @@ import type { ReasoningOverride } from "@shared/ai/model-capabilities.ts";
 import { AdminPanelHeader } from "../../app/AdminShell.tsx";
 import { errorMessage, useAppState } from "../../app/state.tsx";
 import { ConfirmAlertDialog } from "../../app/shared-ui.tsx";
-import { api, json } from "../../lib/api.ts";
+import { api, ApiError, json } from "../../lib/api.ts";
 import { notifyAiModelsChanged } from "../omnibox/useAiModels.ts";
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
@@ -42,6 +42,7 @@ import {
     TableRow,
 } from "../../components/ui/table.tsx";
 import { ProviderDialog, type ProviderSavePayload } from "../ai-settings/ProviderDialog.tsx";
+import { selectBatchToggleCandidates } from "../ai-settings/ai-settings-helpers.ts";
 import { ProviderModelsSection } from "../ai-settings/ProviderModelsSection.tsx";
 import { ReasoningConfigDialog } from "../ai-settings/ReasoningConfigDialog.tsx";
 import { AdminOpsCard, AdminPill } from "./admin-shared.tsx";
@@ -347,20 +348,21 @@ export function AdminAiView() {
         };
     }, [loadAll, query]);
 
-    async function saveProvider(payload: ProviderSavePayload): Promise<string | null> {
+    async function saveProvider(payload: ProviderSavePayload): Promise<string | null | { conflict: string }> {
         setWorking(true);
         try {
             const opts = { expectedUserId: user?.id };
             const { editingId, selected, ...body } = payload;
             if (editingId && payload.manualModels) {
                 await api(`/api/ai/providers/${encodeURIComponent(editingId)}/manual`, {
-                    ...json("POST", { manualModels: payload.manualModels, requestKey: payload.requestKey }),
+                    ...json("POST", { manualModels: payload.manualModels, requestKey: payload.requestKey, expectedUpdatedAt: editingProvider?.updatedAt }),
                     ...opts,
                 });
             } else if (editingId && payload.previewId && selected) {
                 await api(`/api/ai/providers/${encodeURIComponent(editingId)}/apply`, {
                     ...json("POST", {
                         previewId: payload.previewId,
+                        expectedImageDefaults: payload.expectedImageDefaults,
                         selected,
                         changes: payload.changes,
                         generationDefault: payload.generationDefault,
@@ -398,6 +400,9 @@ export function AdminAiView() {
             await loadAll();
             return null;
         } catch (err) {
+            if (payload.previewId && err instanceof ApiError && (err.code === 409 || err.code === 410)) {
+                return { conflict: errorMessage(err) };
+            }
             return errorMessage(err);
         } finally {
             setWorking(false);
@@ -518,34 +523,25 @@ export function AdminAiView() {
                                 .catch((e) => setError(errorMessage(e)))
                                 .finally(() => setWorking(false));
                         }}
-                        onRefreshProvider={(id) => {
-                            setWorking(true);
-                            void api(`/api/ai/providers/${encodeURIComponent(id)}/refresh`, { method: "POST" })
-                                .then(() => { notifyAiModelsChanged(); return loadAll(); })
-                                .catch((e) => setError(errorMessage(e)))
-                                .finally(() => setWorking(false));
-                        }}
                         onDeleteProvider={(p) => setDeleteTarget(p)}
                         onToggleModelEnabled={(_p, m, checked) => void patchModel(m.id, { enabled: checked })}
                         onToggleModelVisible={(m, checked) => void patchModel(m.id, { visibleToUsers: checked })}
                         onSetDefaultModel={(id) => void patchModel(id, { isDefault: true })}
-                        onBatchToggleModels={(_p, targetModels, enable) => {
+                        onBatchToggleModels={(p, targetModels, enable) => {
+                            const ids = selectBatchToggleCandidates(p.scope, targetModels, enable).map((m) => m.id);
+                            if (!ids.length) return;
                             setWorking(true);
                             setBatchError("");
-                            void Promise.allSettled(
-                                targetModels.map((m) =>
-                                    api(`/api/ai/models/${encodeURIComponent(m.id)}`, json("PATCH", { enabled: enable })),
-                                ),
-                            )
-                                .then(async (results) => {
-                                    const failed = results.filter((r): r is PromiseRejectedResult => r.status === "rejected");
-                                    if (failed.length > 0) {
-                                        setBatchError(`部分操作失败（${failed.length}/${results.length}）：${errorMessage(failed[0].reason)}`);
-                                    }
-                                    notifyAiModelsChanged();
+                            void api(`/api/ai/providers/${encodeURIComponent(p.id)}/toggle-models`, {
+                                ...json("POST", { expectedUpdatedAt: p.updatedAt, ids, enabled: enable }),
+                                expectedUserId: user.id,
+                            })
+                                .then(() => { notifyAiModelsChanged(); })
+                                .catch((err) => setBatchError(errorMessage(err)))
+                                .finally(async () => {
                                     await loadAll();
-                                })
-                                .finally(() => setWorking(false));
+                                    setWorking(false);
+                                });
                         }}
                         onOpenModelConfig={setConfiguringModel}
                     />

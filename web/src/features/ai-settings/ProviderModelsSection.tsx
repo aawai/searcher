@@ -1,3 +1,4 @@
+import { protocols } from "./CatalogEvidence.tsx";
 import {
     Collapsible,
     CollapsiblePanel,
@@ -12,7 +13,6 @@ import {
     Pencil,
     Power,
     PowerOff,
-    RefreshCw,
     SlidersHorizontal,
     Star,
     Trash2,
@@ -65,7 +65,6 @@ interface ProviderModelsSectionProps {
     onFilterChange: (providerId: string, value: string) => void;
     onEditProvider: (provider: AiProviderDto, action?: "manual" | "review") => void;
     onToggleProviderEnabled: (provider: AiProviderDto) => void;
-    onRefreshProvider: (providerId: string) => void;
     onDeleteProvider: (provider: AiProviderDto) => void;
     onToggleModelEnabled: (
         provider: AiProviderDto,
@@ -96,7 +95,6 @@ export function ProviderModelsSection({
     onFilterChange,
     onEditProvider,
     onToggleProviderEnabled,
-    onRefreshProvider,
     onDeleteProvider,
     onToggleModelEnabled,
     onToggleModelVisible,
@@ -141,7 +139,7 @@ export function ProviderModelsSection({
         const metaParts: string[] = [];
         if (model.deprecated) metaParts.push("已弃用");
         if (model.manual) metaParts.push("手动添加");
-        if (model.missing) metaParts.push("目录缺席，已停止派发");
+        if (model.missing) metaParts.push("已下架，已停止派发。请在能力设置中转为手动模型后再启用");
         if (manageable && canSetDefault && model.chatSuggestion) metaParts.push("能力建议待确认");
         if (model.alias) metaParts.push("别名：" + model.alias);
         const baseSummary = buildModelCapabilitySummary(model);
@@ -187,7 +185,7 @@ export function ProviderModelsSection({
                             </span>
                         )}
                         {(!manageable || !canSetDefault) && isDefault && (
-                            <Badge variant="secondary">默认</Badge>
+                            <Badge variant="secondary">本服务商默认对话</Badge>
                         )}
                         {manageable &&
                             provider.scope === "system" &&
@@ -207,7 +205,7 @@ export function ProviderModelsSection({
                 </div>
 
                 <div className="ai-model-actions inline-flex items-center gap-1.5 shrink-0">
-                    {manageable && canSetDefault && model.supportsText && model.supportsStreaming && (
+                    {manageable && canSetDefault && !model.missing && model.supportsText && model.supportsStreaming && (
                         <Tooltip>
                             <TooltipTrigger
                                 render={
@@ -218,7 +216,7 @@ export function ProviderModelsSection({
                                         className="ai-model-default-btn"
                                         data-active={isDefault || undefined}
                                         aria-pressed={isDefault}
-                                        aria-label={`设为本服务商默认 ${model.displayName}`}
+                                        aria-label={`设为本服务商默认对话 ${model.displayName}`}
                                         disabled={
                                             !usable ||
                                             controlsDisabled ||
@@ -242,17 +240,17 @@ export function ProviderModelsSection({
                                             }
                                             aria-hidden="true"
                                         />
-                                        {isDefault && <span>默认</span>}
+                                        {isDefault && <span>本服务商默认对话</span>}
                                     </Button>
                                 }
                             />
                             <TooltipContent>
-                                {isDefault ? "默认模型" : "设为默认"}
+                                {isDefault ? "本服务商默认对话" : "设为本服务商默认对话"}
                             </TooltipContent>
                         </Tooltip>
                     )}
 
-                    {manageable && provider.scope === "system" && (
+                    {manageable && !model.missing && provider.scope === "system" && (
                         <Tooltip>
                             <TooltipTrigger
                                 render={
@@ -336,7 +334,7 @@ export function ProviderModelsSection({
                         <Switch
                             aria-label={`启用 ${model.displayName}`}
                             checked={effectiveEnabled}
-                            disabled={controlsDisabled}
+                            disabled={controlsDisabled || model.missing}
                             onCheckedChange={(checked) =>
                                 onToggleModelEnabled(provider, model, checked)
                             }
@@ -404,8 +402,9 @@ export function ProviderModelsSection({
                                         : `${usableCount} / ${providerModels.length} 可用`}
                                 </span>
                             </span>
-                            <span className="ai-provider-meta text-[var(--muted)] tabular-nums truncate">
-                                {`${provider.baseUrl} · ${provider.authMode === "none" ? "本机免认证" : "Key " + provider.apiKeyMasked}`}
+                            <span className="ai-provider-meta flex min-w-0 flex-wrap gap-x-2 text-[var(--muted)] tabular-nums [overflow-wrap:anywhere]">
+                                <span>{provider.baseUrl}</span>
+                                <span>{protocols[provider.protocol ?? "openai-compatible"]} · {provider.authMode === "none" ? "本机免认证" : "Key " + provider.apiKeyMasked}</span>
                             </span>
                         </span>
                     </CollapsibleTrigger>
@@ -439,28 +438,15 @@ export function ProviderModelsSection({
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent>
                                     {canSetDefault && !provider.manualOnly && (
-                                        <DropdownMenuItem onClick={() => onEditProvider(provider, "review")}>
-                                            重新识别
+                                        <DropdownMenuItem data-ai-action="check-models" onClick={() => onEditProvider(provider, "review")}>
+                                            检查模型更新
                                         </DropdownMenuItem>
                                     )}
                                     {canSetDefault && (
                                         <DropdownMenuItem onClick={() => onEditProvider(provider, "manual")}>
-                                            手动添加模型
+                                            按 ID 添加
                                         </DropdownMenuItem>
                                     )}
-                                    {!provider.manualOnly && <DropdownMenuItem
-                                        disabled={working}
-                                        onClick={() =>
-                                            onRefreshProvider(provider.id)
-                                        }
-                                    >
-                                        <RefreshCw
-                                            size="1em"
-                                            className="icon-sm"
-                                            aria-hidden="true"
-                                        />
-                                        <span>刷新模型</span>
-                                    </DropdownMenuItem>}
                                     <DropdownMenuItem
                                         onClick={() => onEditProvider(provider)}
                                     >
@@ -581,7 +567,7 @@ export function ProviderModelsSection({
 
                     {providerModels.length === 0 ? (
                         <SettingsRow title="暂无模型">
-                            {manageable && (!provider.manualOnly || canSetDefault) && (
+                            {manageable && canSetDefault && (
                                 <Button
                                     type="button"
                                     variant="outline"
@@ -589,9 +575,9 @@ export function ProviderModelsSection({
                                     disabled={working}
                                     onClick={() => provider.manualOnly
                                         ? onEditProvider(provider, "manual")
-                                        : onRefreshProvider(provider.id)}
+                                        : onEditProvider(provider, "review")}
                                 >
-                                    {provider.manualOnly ? "手动添加模型" : "刷新"}
+                                    {provider.manualOnly ? "按 ID 添加" : "检查模型更新"}
                                 </Button>
                             )}
                         </SettingsRow>

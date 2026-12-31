@@ -77,12 +77,9 @@ export class SearcherAttachmentAdapter implements AttachmentAdapter {
         const generation = this.generation;
 
         let item;
-        const pendingId = validation.type === "document"
-            ? "pending-" + createRandomId()
-            : null;
-        if (pendingId) {
-            this.onProcessingStart?.({ id: pendingId, name: state.file.name });
-        }
+        // Text and image readers are asynchronous too, including pasted files.
+        const pendingId = createRandomId();
+        this.onProcessingStart?.({ id: pendingId, name: state.file.name });
         try {
             item = await processFileToAttachment(state.file, validation.type);
         } catch (err) {
@@ -92,9 +89,7 @@ export class SearcherAttachmentAdapter implements AttachmentAdapter {
             this.onError?.(msg);
             throw err;
         } finally {
-            if (pendingId) {
-                this.onProcessingEnd?.(pendingId);
-            }
+            this.onProcessingEnd?.(pendingId);
         }
 
         if (generation !== this.generation)

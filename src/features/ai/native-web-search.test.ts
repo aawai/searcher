@@ -392,6 +392,13 @@ test("AiChatStreamOrchestrator: routes to native OpenAI Responses and falls back
             true,
         );
 
+        const native = await service.chat.preview(ADMIN_USER.id, {
+            providerId: provider.id,
+            modelId: model.modelId,
+            message: "hello",
+            tools: { webSearch: true },
+        });
+        expect(native.permitted).toContain("原生联网搜索 · " + provider.name);
         const events1 = [];
         for await (const ev of service.streamChat(ADMIN_USER.id, {
             providerId: provider.id,
@@ -458,7 +465,7 @@ test("AiChatStreamOrchestrator: routes to native OpenAI Responses and falls back
 
         calledUrls.length = 0;
         const before = await service.chat.preview(ADMIN_USER.id, mixed);
-        expect(before.permitted.join(" ")).toContain("serper");
+        expect(before.permitted).toContain("外部联网搜索 · serper");
         await service.saveWebSearchConfig(ADMIN_USER.id, {
             providerType: "serper",
             enabled: true,
@@ -491,5 +498,26 @@ test("AiChatStreamOrchestrator: routes to native OpenAI Responses and falls back
             events2.some((e) => e.event === "token" && e.data === "From chat"),
             true,
         );
+
+        const user = ADMIN_USER.id;
+        await service.providers.setPurposeDefault(user, "nativeWebSearch", model.id);
+        await service.updateModel(user, model.id, { nativeWebSearchMode: "disabled" }, true);
+        calledUrls.length = 0;
+        const search = { message: "查找", tools: { webSearch: true } };
+        const resolved = { ...search, providerId: provider.id, modelId: model.modelId };
+        for (const payload of [search, { ...resolved, entry: "inline" }, { ...resolved, automaticModel: true }]) {
+            await expect(service.tasks.submit(user, {
+                kind: "chat", requestKey: crypto.randomUUID(), confirmUnknownCost: true, payload,
+            })).rejects.toMatchObject({ statusCode: 409, message: expect.stringContaining("原生联网") });
+        }
+        expect((await service.chat.preview(user, resolved)).permitted).toContain("外部联网搜索 · serper");
+        await service.providers.setPurposeDefault(user, "nativeWebSearch", null);
+        // The known Gemini profile supplies chat even when the proxy only declares tools.
+        expect((await service.chat.preview(user, { ...resolved, automaticModel: true })).permitted)
+            .toContain("外部联网搜索 · serper");
+        await service.providers.setPurposeDefault(user, "chat", model.id);
+        expect((await service.chat.preview(user, { ...resolved, automaticModel: true })).permitted)
+            .toContain("外部联网搜索 · serper");
+        expect(calledUrls).toEqual([]);
     });
 });
