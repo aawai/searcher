@@ -1,4 +1,6 @@
 import type { RefObject } from "react";
+import { ContextMetrics } from "./MessageEvidence.tsx";
+import { useGenerationNotice } from "./GenerationStatus.tsx";
 import { WindowPopover } from "../../components/ui/window-popover.tsx";
 import type { AiMessageDto } from "./types.ts";
 import {
@@ -31,6 +33,7 @@ export function MessageDetailsDialog({
     onOpenChange,
     anchorRef,
 }: MessageDetailsDialogProps) {
+    const notice = useGenerationNotice(message);
     if (!message) return null;
 
     const { inputTokens, outputTokens } = message;
@@ -85,7 +88,7 @@ export function MessageDetailsDialog({
                 <div className="ask-message-details__row flex items-baseline justify-between gap-4 py-1.5">
                     <dt className="text-[var(--muted)]">状态</dt>
                     <dd className="m-0 min-w-0 text-right font-medium [overflow-wrap:anywhere]">
-                        {STATUS_LABELS[message.status]}
+                        {notice?.label ?? STATUS_LABELS[message.status]}
                     </dd>
                 </div>
                 {message.modelId && (
@@ -104,6 +107,7 @@ export function MessageDetailsDialog({
                 </div>
             </dl>
 
+            {message.context && <ContextMetrics context={message.context} />}
             {timingMetrics.length > 0 && (
                 <div className="ask-message-details__usage mt-3">
                     <div className="ask-message-details__usage-title mb-1.5 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] font-medium text-[var(--muted)]">

@@ -1,18 +1,59 @@
 import { Link } from "react-router-dom";
+import { ThreadPrimitive } from "@assistant-ui/react";
+import { SearcherAssistantRuntimeProvider } from "./assistant-runtime.tsx";
+import { SearcherAssistantMessage } from "./SearcherAssistantMessage.tsx";
 import { PageHostProvider } from "../../app/page-host.tsx";
 import { expect, test } from "vitest";
 import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx";
 import { withMockFetch } from "../../testing/helpers.ts";
 import { withMounted } from "../../testing/react.ts";
-import { AnswerActions, useAnswerActions } from "./AnswerActions.tsx";
+import { makeAiMessage } from "./test-helpers.ts";
+import { AnswerActions, AnswerEvidence, SaveAnswerMenu, MessageActions } from "./AnswerActions.tsx";
 import type { AskSession } from "./useAskSession.ts";
 
+test.each(["interrupted", "failed", "complete", "report", "image"] as const)("无任务列表时回答栏与详情保持持久状态：%s", (kind) =>
+    withMounted(async ({ render, actFlush, document, mustQuery }) => {
+        const message = makeAiMessage({
+            id: "reply", role: "assistant",
+            status: kind === "report" ? "interrupted" : kind === "image" ? "complete" : kind,
+            uncertainOutcome: kind !== "image" && kind !== "report",
+            excluded: kind === "image",
+            parts: kind === "image" ? [{ type: "image-deleted" }] : kind === "report"
+                ? [{ type: "research-report", taskId: "research", title: "研究", evidenceCount: 2 }] : [],
+        });
+        const session = { messages: [message], historyEnabled: true, spaceId: null, spaces: { epoch: 1 },
+            conversation: { id: message.conversationId } } as unknown as AskSession;
+        await render(<PageHostProvider host={{
+            location: { pathname: "/", hash: "", search: "", state: null, key: "test" },
+            navigate: () => {}, active: true, narrow: false, Link,
+        }}><EscapeLayerProvider><AnswerActions session={session}>
+            <SearcherAssistantRuntimeProvider isRunning={false} messages={[message]} activeLeafMessageId={message.id}
+                draftCommand={{ text: "", version: 0 }} draftKey={0} onDraftChange={() => {}}
+                onNewMessage={async () => true} onEditMessage={async () => {}}>
+                <ThreadPrimitive.Root><ThreadPrimitive.Messages components={{
+                    UserMessage: () => null, AssistantMessage: SearcherAssistantMessage,
+                }} /></ThreadPrimitive.Root>
+            </SearcherAssistantRuntimeProvider>
+        </AnswerActions></EscapeLayerProvider></PageHostProvider>);
+        expect(document.querySelector('[data-ask-action="retry"], [data-ask-action="regenerate"]')).toBeNull();
+        if (kind === "image") {
+            await actFlush(() => mustQuery('[data-ask-action="message-menu"]').click());
+            expect(mustQuery('[role="menu"]').textContent).toContain("恢复用于后续回答");
+            expect(mustQuery('[role="menu"]').textContent).toContain("收藏消息");
+            return;
+        }
+        const label = kind === "report" ? "部分研究报告" : "结果未知，可能已计费";
+        expect(mustQuery('[role="alert"]').textContent).toContain(label);
+        await actFlush(() => mustQuery('[aria-label="消息详情"]').click());
+        expect(document.body.textContent?.split(label)).toHaveLength(3);
+    }));
+
 function SaveTrigger({ session }: { session: AskSession }) {
-    const actions = useAnswerActions();
     return (
         <>
-            <button onClick={() => actions?.select("save", session.messages[0])}>保存整条回答</button>
-            <button onClick={() => actions?.select("save", session.messages[1])}>保存另一条回答</button>
+            <SaveAnswerMenu message={session.messages[0]} trigger={<button>保存整条回答</button>} />
+            <SaveAnswerMenu message={session.messages[1]} trigger={<button>保存另一条回答</button>} />
+            <MessageActions message={session.messages[0]} />
         </>
     );
 }
@@ -35,7 +76,7 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
             conversation: { id: "thread" },
             historyEnabled: true,
             messages: [{
-                id: "reply", conversationId: "thread", status: "complete", content: "原始回答",
+                id: "reply", role: "assistant", conversationId: "thread", status: "complete", content: "原始回答",
                 parts: [{ type: "sources", sources: [
                     { type: "web", title: "网站", url: "https://example.org/source" },
                     { type: "document", title: "材料", documentId: "doc", version: 4, start: 2, end: 6 },
@@ -69,7 +110,7 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
         );
         await render();
         const click = (label: string) => ctx.actFlush(() =>
-            Array.from(ctx.document.querySelectorAll("button")).find((b) => b.textContent === label)!.click(),
+            Array.from(ctx.document.querySelectorAll<HTMLElement>('button, [role="menuitem"]')).find((b) => b.textContent === label)!.click(),
         );
         const open = async (start: number, action = "存为文档") => {
             await ctx.actFlush(() => {
@@ -89,7 +130,14 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
             await click(action);
         };
         const field = () => ctx.mustQuery<HTMLTextAreaElement>("textarea");
+        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="message-menu"]').click());
+        expect(ctx.mustQuery('[role="menu"]').textContent).toContain("单独讨论");
+        expect(ctx.document.querySelector('[role="dialog"]')).toBeNull();
+        await ctx.actFlush(() => { ctx.keyDown(ctx.mustQuery('[role="menuitem"]'), "Escape"); });
+        expect(ctx.document.querySelector('[role="menu"]')).toBeNull();
         await click("保存整条回答");
+        expect(ctx.mustQuery('[role="menu"]').textContent).toContain("存为文档");
+        expect(ctx.document.querySelector('[role="dialog"]')).toBeNull();
         await click("存为文档");
         expect(field().value).toBe("原始回答");
         await click("返回对话");
@@ -188,3 +236,31 @@ test("从同一回答选区返回后保留编辑和请求键，提交携带工�
         ] });
     }));
 });
+
+
+test("同一批图片保留已删除槽位，逐格完成时仍按原顺序展示", () =>
+    withMounted(async ({ render, mustQuery, document }) => {
+        const base = { taskId: "task", size: "1:1", prompt: "湖面" };
+        const result = {
+            ...base, type: "image-result" as const, imageId: "image", assetId: "asset", sourceId: null,
+            modelPk: "model", modelId: "m", providerName: "provider", mimeType: "image/png", bytes: 100,
+        };
+        const message = makeAiMessage({ id: "task", role: "assistant", content: "", status: "streaming", parts: [
+            { ...base, type: "image-pending", position: 1 },
+            { type: "image-deleted", position: 2 },
+            { ...result, position: 3 },
+            { ...base, type: "image-failed", position: 4, uncertain: true },
+        ] });
+        const show = () => render(<EscapeLayerProvider><AnswerEvidence message={message} /></EscapeLayerProvider>);
+        await show();
+        const grid = mustQuery(".image-message-grid");
+        expect(grid.children).toHaveLength(4);
+        expect(grid.children[1].textContent).toContain("图片已删除");
+        expect(grid.children[2].querySelector("img")?.alt).toBe("湖面");
+        expect(document.body.textContent).not.toContain("重试");
+        message.parts![0] = { ...result, position: 1, imageId: "second", prompt: "山间" };
+        await show();
+        expect(grid.children[0].querySelector("img")?.alt).toBe("山间");
+        expect(grid.children[1].textContent).toContain("图片已删除");
+        expect(grid.children[2].querySelector("img")?.alt).toBe("湖面");
+    }));

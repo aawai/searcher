@@ -14,6 +14,7 @@ import { aiConversations as c } from "../../db/ai-schema.ts";
 import { and, desc, eq, gte, isNull, lt, or, sql } from "drizzle-orm";
 
 interface GalleryQuery {
+    q?: string;
     from?: number;
     to?: number;
     model?: string;
@@ -34,13 +35,19 @@ export async function readGallery(
         eq(c.temporaryDeletePending, false),
         q.from !== undefined ? gte(i.createdAt, q.from) : undefined,
         q.to !== undefined ? lt(i.createdAt, q.to) : undefined,
+        q.q
+            ? or(
+                  sql`instr(lower(${i.prompt}),lower(${q.q}))>0`,
+                  sql`instr(lower(${c.title}),lower(${q.q}))>0`,
+              )
+            : undefined,
         q.model
             ? sql`instr(lower(${i.modelId}),lower(${q.model}))>0`
             : undefined,
         q.conversation
             ? or(
                   eq(c.id, q.conversation),
-                  sql`instr(${c.title},${q.conversation})>0`,
+                  sql`instr(lower(${c.title}),lower(${q.conversation}))>0`,
               )
             : undefined,
         q.spaceId ? eq(c.spaceId, q.spaceId) : undefined,
@@ -150,11 +157,14 @@ export function deleteImage(
         )
         .get(messageId, holder.conversationId);
     if (!message) return missing();
-    const parts = (
-        JSON.parse(String(message.parts_json)) as MessageContentPart[]
-    ).filter((p) => p.type !== "image-result" || p.imageId !== id);
-    const remaining = parts.reduce((n, p) => n + Number(p.type === "image-result"), 0);
-    if (!remaining) parts.push({ type: "image-deleted" });
+    const parts = JSON.parse(String(message.parts_json)) as MessageContentPart[];
+    let remaining = 0;
+    for (const [index, part] of parts.entries()) {
+        if (part.type !== "image-result") continue;
+        if (part.imageId === id)
+            parts[index] = { type: "image-deleted", position: part.position };
+        else remaining++;
+    }
     const content = remaining
         ? "已生成 " + remaining + " 张图片"
         : "图片已删除";

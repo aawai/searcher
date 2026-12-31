@@ -20,7 +20,8 @@ export async function latestChatReply(
                 if (!message || message.unloaded)
                     throw new Error("无法读取原对话模型，请重新打开对话。");
             }
-            if (!message.parts?.some((p) => p.type === "image-result" || p.type === "image-deleted"))
+            if (!message.parts?.some((p) => p.type === "image-result" || p.type === "image-deleted" ||
+                p.type === "image-pending" || p.type === "image-failed" || p.type === "research-report"))
                 return message;
         }
         branch.delete(id);

@@ -26,6 +26,7 @@ const concurrency = scale === "small" ? 2 : 5;
 const count = scale === "small" ? 20 : 1000;
 const viewport = { width: 1440, height: 960 };
 const model = "mock-model-standard";
+const firstWords = "你好，";
 const keys = "sampletyping";
 const now = () => performance.now();
 const started = Promise.withResolvers<void>();
@@ -34,6 +35,7 @@ using _mode = scopedEnv("NODE_ENV", "test");
 using _key = scopedEnv("ENCRYPTION_KEY", "ai-workspace-local-only");
 await using fake = await startFakeAiProvider({
     modelId: model,
+    firstWords,
     onChat: (body) => {
         if (body.stream && ++dispatches === concurrency) started.resolve();
     },
@@ -103,8 +105,7 @@ const usage = () =>
     });
 const action = (name: string) =>
     page.locator('[data-ask-action="' + name + '"]');
-const status = (state: string) =>
-    page.locator('[data-ask-task-status="' + state + '"]');
+const running = page.locator('.ask-sidebar__item[data-streaming="true"]');
 async function sampleTasks() {
     const unlock = fake.hold();
     try {
@@ -146,11 +147,7 @@ async function sampleTasks() {
         assert.equal(queue.length, concurrency);
         const peak = await usage();
         await page.goto(app.origin + "/ask/" + user.conversationId);
-        await action("tasks").click();
-        await status("running")
-            .nth(concurrency - 1)
-            .waitFor();
-        await page.keyboard.press("Escape");
+        await running.nth(concurrency - 1).waitFor();
         const composer = page.locator(".ask-composer__textarea");
         await composer.focus();
         const mountedHistory = await page
@@ -205,25 +202,37 @@ async function sampleTasks() {
         };
         const sorted = input.toSorted((a, b) => a - b);
         const p = (n: number) => sorted[Math.ceil(input.length * n) - 1];
-        await action("tasks").click();
-        assert.equal(await status("running").count(), concurrency);
+        assert.equal(await running.count(), concurrency);
+        await running.first().locator("[data-ask-conversation]").click();
+        const stop = action("stop");
+        await stop.waitFor();
+        const answer = page.locator(".ask-assistant-msg-container").filter({ hasText: firstWords });
+        await answer.waitFor();
+        const receipt = answer.locator("[data-ask-status]");
+        assert.equal(await receipt.count(), 0);
         const aborts = fake.abortCount();
         const cancelStart = now();
-        await action("cancel-task").first().click();
-        await fake.abortedSince(aborts);
-        const cancelledUpstreamMs = now() - cancelStart;
-        await status("cancelled").waitFor();
-        const cancelledUiMs = now() - cancelStart;
+        const [cancelledUpstreamMs, cancelledUiMs] = await Promise.all([
+            fake.abortedSince(aborts).then(() => now() - cancelStart),
+            Promise.all([
+                receipt.waitFor(),
+                stop.waitFor({ state: "hidden" }),
+            ]).then(() => now() - cancelStart),
+            stop.click(),
+        ]);
+        const cancelledUiStatus = await receipt.getAttribute("data-ask-status");
         unlock();
-        // A conversation refresh can replace the tray between two reads.
-        await page.waitForFunction((n) =>
-            document.querySelectorAll('[data-ask-task-status="succeeded"]').length === n - 1 &&
-            document.querySelectorAll('[data-ask-task-status="cancelled"]').length === 1,
-            concurrency,
-        );
+        await running.first().waitFor({ state: "detached" });
+        const outcomes = await app.store.nativeTransaction((db) => db.prepare(
+            `SELECT t.status, EXISTS (SELECT 1 FROM ai_task_attempts a WHERE a.task_id=t.id
+              AND (a.status='unknown' OR a.receipt_conflict=1)) AS uncertain
+             FROM ai_tasks t WHERE t.user_id=? AND t.kind='chat' ORDER BY t.status`,
+        ).all(user.id));
+        assert.deepEqual(outcomes.map((row) => row.status), ["cancelled", ...Array<string>(concurrency - 1).fill("succeeded")]);
+        assert.equal(cancelledUiStatus, outcomes[0].uncertain ? "unknown" : "interrupted");
         assert.equal(dispatches, concurrency);
-        await page.keyboard.press("Escape");
-        assert.equal(await composer.inputValue(), keys);
+        await page.locator('[data-ask-conversation="' + user.conversationId + '"]').click();
+        await page.waitForFunction((value) => document.querySelector<HTMLTextAreaElement>(".ask-composer__textarea")?.value === value, keys);
         return {
             dispatches,
             queue,
@@ -234,6 +243,7 @@ async function sampleTasks() {
             totalHistory,
             cancelledUpstreamMs,
             cancelledUiMs,
+            cancelledUiStatus,
             input: { raw: input, p50: p(0.5), p95: p(0.95), duringInput },
             succeeded: concurrency - 1,
             cancelled: 1,
@@ -249,7 +259,7 @@ async function sampleGallery() {
     page.on("request", (req) => {
         const url = new URL(req.url());
         if (/^\/api\/ai\/images\/[^/]+\/file$/.test(url.pathname))
-            (url.searchParams.get("view") === "thumb"
+            (url.searchParams.get("view") === "grid"
                 ? thumbs
                 : originals
             ).push(url.pathname);
@@ -258,13 +268,13 @@ async function sampleGallery() {
         const url = new URL(res.url());
         if (
             url.pathname.endsWith("/file") &&
-            url.searchParams.get("view") === "thumb"
+            url.searchParams.get("view") === "grid"
         )
             files.push(res.body().then((bytes) => bytes.length));
     });
     const open = now();
     await action("image-gallery").click();
-    const grid = page.locator(".image-studio-grid img");
+    const grid = page.locator(".image-gallery__wall img");
     await grid.first().waitFor();
     const visible = await grid.evaluateAll(
         async (images: HTMLImageElement[]) => {
@@ -297,8 +307,10 @@ async function sampleGallery() {
     await grid.first().click();
     const compare = page.locator(".image-studio-compare img");
     await compare.first().waitFor();
+    await action("image-more").click();
+    await action("image-versions").click();
     const other = page.locator(
-        '.image-studio details button[aria-pressed="false"]',
+        '.image-studio button[aria-pressed="false"]',
     );
     await other.waitFor();
     const switchStart = now();

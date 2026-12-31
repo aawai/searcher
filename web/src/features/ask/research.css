@@ -1,3 +1,22 @@
+.research-progress {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius);
+    background: var(--surface-hover);
+    color: var(--foreground);
+    font-size: var(--font-body-size);
+    overflow-wrap: anywhere;
+}
+.research-progress [role="status"] {
+    margin-inline-end: auto;
+    font-variant-numeric: tabular-nums;
+}
+.research-progress [role="alert"] {
+    flex-basis: 100%;
+}
 .research-panel {
     font-size: var(--font-body-size);
     color: var(--foreground);
@@ -22,7 +41,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    min-height: 44px;
+    min-height: var(--control-height);
 }
 .research-panel .research-line {
     flex-wrap: wrap;
@@ -44,7 +63,7 @@
     font: inherit;
 }
 .research-panel :is(select, summary, button:not([role="checkbox"]), a, input) {
-    min-height: 44px;
+    min-height: var(--control-height);
 }
 .research-panel summary,
 .research-panel a {
@@ -80,4 +99,13 @@
     display: grid;
     gap: var(--space-3);
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+}
+
+@media (pointer: coarse) {
+    .research-progress button,
+    .research-panel .research-line,
+    .research-panel .research-check,
+    .research-panel :is(select, summary, button:not([role="checkbox"]), a, input) {
+        min-height: var(--row-min-height);
+    }
 }

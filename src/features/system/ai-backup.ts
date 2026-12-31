@@ -5,7 +5,9 @@ import {
     computeSha256Hex,
     decodeBase64ToBytes,
 } from "../../internal/storage/binary-asset-store.ts";
-import { abandon, expire, redact } from "../ai/task-state.ts";
+import { abandon, discardEmptyImageConversation, expire, redact } from "../ai/task-state.ts";
+import { finishImageTurn } from "../ai/image-store.ts";
+import type { ImageRequest } from "../../shared/ai/image-studio.ts";
 
 // Incoming names and deletion tickets have no ownership in the destination.
 // Journal writes in the live DB; its replacement atomically claims the new
@@ -54,7 +56,9 @@ export async function installAiBackup(
 // queued request after this snapshot; ordinary crash recovery is not safe here.
 export function freezeBackupTasks(db: DatabaseSync, now: number) {
     const tasks = db
-        .prepare("SELECT id FROM ai_tasks WHERE status IN ('queued','running','cancel_requested')")
+        .prepare(`SELECT id,user_id,conversation_id,
+            CASE WHEN kind IN ('image-generation','image-editing') THEN payload_json END AS image_request
+            FROM ai_tasks WHERE status IN ('queued','running','cancel_requested')`)
         .all();
     const freeze = db.prepare(`UPDATE ai_tasks SET status=CASE
         WHEN ? THEN 'unknown'
@@ -66,6 +70,13 @@ export function freezeBackupTasks(db: DatabaseSync, now: number) {
     for (const task of tasks) {
         const id = String(task.id);
         freeze.run(Number(abandon(db, id)), now, id);
+        if (task.image_request && task.conversation_id) {
+            const userId = String(task.user_id);
+            if (discardEmptyImageConversation(db, userId, id)) continue;
+            const request: ImageRequest = JSON.parse(String(task.image_request));
+            if ((request.conversationId ?? id) === task.conversation_id)
+                finishImageTurn(db, { taskId: id, userId }, request, now, "backup");
+        }
     }
     const interrupted = db
         .prepare("UPDATE ai_messages SET status='interrupted' WHERE status='streaming'")

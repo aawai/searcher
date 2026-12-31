@@ -28,10 +28,7 @@ import { useSourceEpoch } from "./SourcePicker.tsx";
 import { MemoryPanel } from "./MemoryPanel.tsx";
 import type { SpaceState } from "./SpaceNavigator.tsx";
 import { spaceUrl, useSpaceResource } from "./space-resource.ts";
-import {
-    ConversationPager,
-    useConversationPage,
-} from "./ConversationPager.tsx";
+import { useVisibleConversations } from "./useVisibleConversations.tsx";
 import "./spaces.css";
 
 interface SpaceHomeProps {
@@ -79,7 +76,7 @@ function SpaceView({
         space && !term ? root + "/conversations" : null,
         state.epoch,
     );
-    const page = useConversationPage(list.data, spaceId);
+    const { items, boundary, expand } = useVisibleConversations(list.data, spaceId);
     const search = useSpaceResource<HistoryPage>(
         space && term
             ? "/api/ai/search?" +
@@ -142,7 +139,7 @@ function SpaceView({
                         value={prompt}
                         onValueChange={setPrompt}
                         aria-label="在空间内新建对话"
-                        placeholder="写下问题，进入对话后可添加附件再发送"
+                        placeholder="写下问题，或新建对话后添加附件"
                     />
                     <div className="ask-space-line">
                         <small>
@@ -155,9 +152,10 @@ function SpaceView({
                             variant="default"
                             type="submit"
                             data-ask-action="space-chat"
+                            data-agent-confirm={prompt.trim() ? "发送空间问题" : undefined}
                             disabled={busy || !space}
                         >
-                            {prompt.trim() ? "继续编辑" : "新建对话"}
+                            {prompt.trim() ? "发送" : "新建对话"}
                         </Button>
                     </div>
                 </form>
@@ -403,8 +401,7 @@ function SpaceView({
                 </Button>
             )}
             {list.data?.length === 0 && <small>暂无对话</small>}
-            <ConversationPager {...page} />
-            {page.items?.map((item) => (
+            {items?.map((item) => (
                 <Button
                     variant="ghost"
                     className="ask-space-result"
@@ -417,6 +414,12 @@ function SpaceView({
                     </small>
                 </Button>
             ))}
+            {boundary}
+            {expand && (
+                <Button variant="ghost" size="sm" onClick={expand}>
+                    显示更多对话
+                </Button>
+            )}
             {search.data && <small>{search.data.total} 个匹配结果</small>}
             {search.data?.items.map((hit) => (
                 <Button

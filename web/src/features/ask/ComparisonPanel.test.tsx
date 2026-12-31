@@ -4,16 +4,12 @@ import { withMounted } from "../../testing/react.ts";
 import { okEnvelopeResponse, requestPath, withMockFetch } from "../../testing/helpers.ts";
 import { makeAiMessage } from "./test-helpers.ts";
 
-test("并排查看不外发，切分支仅提交选中回答与预期修订", async () => {
+test("并排查看不外发，切分支只在本地选定回答", async () => {
     let excluded = false;
     const writes: unknown[] = [];
     const opened: string[] = [];
     await withMockFetch(
         async (_url, init) => {
-            if (init?.method === "PATCH") {
-                writes.push(JSON.parse(init.body as string));
-                return okEnvelopeResponse({ id: "c-1", activeLeafMessageId: "b", branchRevision: 8 });
-            }
             if ((init?.method ?? "GET") !== "GET") writes.push(init?.method);
             return okEnvelopeResponse({
                 question: { id: "q", text: "问题", digest: "d" },
@@ -57,7 +53,7 @@ test("并排查看不外发，切分支仅提交选中回答与预期修订", as
                                 createdAt: 1,
                                 updatedAt: 1,
                             }}
-                            onContinue={(row) => opened.push(row.id, row.activeLeafMessageId!, String(row.branchRevision))}
+                            onContinue={(id) => opened.push(id)}
                         />
                     </EscapeLayerProvider>,
                 );
@@ -68,7 +64,7 @@ test("并排查看不外发，切分支仅提交选中回答与预期修订", as
                 expect(ctx.document.body.textContent).toContain("服务乙 / M3 · 连接中断");
                 expect(ctx.document.body.textContent).toContain("服务甲 / M2 · 输入 7");
                 expect(ctx.document.body.textContent).not.toContain("prov-private-id");
-                expect(ctx.document.querySelector('[data-comparison-mode="parallel"]')).toBeNull();
+                expect(ctx.document.querySelector('[data-comparison-mode="parallel"]')).not.toBeNull();
                 excluded = true;
                 await render();
                 expect(ctx.document.body.textContent).not.toContain("第一条");
@@ -84,10 +80,8 @@ test("并排查看不外发，切分支仅提交选中回答与预期修订", as
                         .find((b) => b.textContent?.includes("沿回答 2 继续"))!
                         .click(),
                 );
-                expect(writes).toEqual([
-                    { activeLeafMessageId: "b", expectedBranchRevision: 7 },
-                ]);
-                expect(opened).toEqual(["c-1", "b", "8"]);
+                expect(writes).toEqual([]);
+                expect(opened).toEqual(["b"]);
             }),
     );
 });
@@ -99,9 +93,16 @@ const extra = {
     chunks: 1, gaps: [] as string[], assetId: null, createdAt: 1,
 } as const;
 
-test.each([200, 403, 404])("跨服务商综合：选项变化清空确认，只转发再次授权的回答标识 (%i)", async (status) => {
+test.each([
+    ["synthesis", "综合回答", 200],
+    ["synthesis", "综合回答", 403],
+    ["synthesis", "综合回答", 404],
+    ["review", "交叉审阅", 200],
+    ["parallel", "并行回答", 200],
+] as const)("%s：主按钮确认当前发送范围，重试防重 (%s %i)", async (mode, label, status) => {
     const writes: { requestKey: string }[] = [];
     const rejection = Promise.withResolvers<Response>();
+    const submitted: string[] = [];
     const reload = Promise.withResolvers<Response>();
     let rejected = false;
     await withMockFetch(
@@ -133,12 +134,11 @@ test.each([200, 403, 404])("跨服务商综合：选项变化清空确认，只�
                 const render = (added: boolean) => ctx.render(
                     <EscapeLayerProvider>
                         <ComparisonPanel open onClose={vi.fn()}
-                            models={[
-                                {
-                                    id: "m",
+                            models={(mode === "parallel" ? ["m", "n"] : ["m"]).map((id) => ({
+                                    id,
                                     providerId: "p",
                                     providerName: "接收方",
-                                    modelId: "M3",
+                                    modelId: id === "m" ? "M3" : "M4",
                                     displayName: "综合模型",
                                     enabled: true,
                                     isDefault: false,
@@ -153,8 +153,7 @@ test.each([200, 403, 404])("跨服务商综合：选项变化清空确认，只�
                                     reasoningCapabilitySource: "unknown",
                                     configurationId: "config",
                                     updatedAt: 1,
-                                },
-                            ]}
+                            }))}
                             sources={added ? [extra] : []}
                             messages={[
                                 makeAiMessage({ id: "q", role: "user" }),
@@ -168,8 +167,9 @@ test.each([200, 403, 404])("跨服务商综合：选项变化清空确认，只�
                                 updatedAt: 1,
                             }}
                             onContinue={(row) => {
-                                throw Error(row.id);
+                                throw Error(row);
                             }}
+                            onSubmitted={(task) => submitted.push(task.taskId)}
                         />
                     </EscapeLayerProvider>,
                 );
@@ -180,30 +180,39 @@ test.each([200, 403, 404])("跨服务商综合：选项变化清空确认，只�
                     Array.from(ctx.document.querySelectorAll("button")).find(
                         (b) => b.textContent?.includes(text),
                     )!;
-                await click(ctx.mustQuery('[data-ask-action="comparison-advanced"]'));
-                await click(button("综合回答"));
+                await click(button(label));
                 const answer = (n: number) =>
                     ctx.mustQuery('[aria-label="转发回答 ' + n + '"]');
-                const confirm = () =>
-                    ctx.mustQuery('section [role="checkbox"]');
+                const send = () => ctx.mustQuery<HTMLButtonElement>('[data-ask-action="comparison-send"]');
+                expect(send().disabled).toBe(true);
+                expect(ctx.document.querySelector('section [role="checkbox"]')).toBeNull();
+                if (mode === "parallel") {
+                    expect(ctx.document.body.textContent).not.toMatch(/费用|计费|可能跨服务商/);
+                    await click(ctx.mustQuery('[data-comparison-target="m"] [role="checkbox"]'));
+                    expect(send().disabled).toBe(true);
+                    await click(ctx.mustQuery('[data-comparison-target="n"] [role="checkbox"]'));
+                    await click(send());
+                    expect(writes).toMatchObject([{ payload: { mode, allowForwarding: false, answers: [] } }]);
+                    return;
+                }
+                expect(send().dataset.agentConfirm).toContain("转发");
+                expect(send().textContent).toBe("转发并开始" + label);
                 await click(answer(1));
                 await click(ctx.mustQuery('fieldset [role="checkbox"]'));
                 expect(ctx.document.body.textContent).toContain("可能跨服务商");
                 expect(ctx.document.body.textContent).toContain("预计调用 1 次");
                 expect(ctx.document.body.textContent).toContain("接收方 / M3 接收：本次问题、回答 1");
-                await click(confirm());
                 await click(answer(2));
                 await click(answer(1));
-                expect(confirm().getAttribute("aria-checked")).toBe("false");
+                expect(send().disabled).toBe(false);
                 expect(writes).toEqual([]);
-                await click(confirm());
-                await click(button("开始综合回答"));
+                await click(send());
                 expect(writes).toEqual([
                     expect.objectContaining({
                         kind: "comparison",
                         requestKey: expect.any(String),
                         payload: expect.objectContaining({
-                            mode: "synthesis",
+                            mode,
                             allowForwarding: true,
                             answers: [{ id: "b", digest: "db" }],
                             sources: [],
@@ -214,16 +223,15 @@ test.each([200, 403, 404])("跨服务商综合：选项变化清空确认，只�
                     }),
                 ]);
                 if (status === 200) {
+                    expect(submitted).toEqual(["t"]);
                     expect(ctx.document.querySelector('[aria-label="转发回答 2"]')).toBeNull();
                     return;
                 }
                 await render(true);
-                await click(ctx.mustQuery('[data-ask-action="comparison-advanced"]'));
-                await click(button("综合回答"));
+                await click(button(label));
                 await click(answer(2));
                 await click(ctx.mustQuery('fieldset [role="checkbox"]'));
-                await click(confirm());
-                await click(button("开始综合回答"));
+                await click(send());
                 expect(writes[0].requestKey).toBeTruthy();
                 expect(writes[1]).toEqual(writes[0]);
                 if (status === 403) await render(false);
@@ -241,25 +249,22 @@ test.each([200, 403, 404])("跨服务商综合：选项变化清空确认，只�
                 expect(ctx.document.body.textContent).toContain("第一条");
                 expect(ctx.document.body.textContent).not.toContain("第二条");
                 expect(ctx.mustQuery('[role="alert"]').textContent).toContain(reason);
-                await click(ctx.mustQuery('[data-ask-action="comparison-advanced"]'));
-                await click(button("综合回答"));
+                await click(button(label));
                 expect(answer(1).getAttribute("aria-checked")).toBe("false");
                 await click(answer(1));
                 await click(ctx.mustQuery('fieldset [role="checkbox"]'));
-                await click(confirm());
                 rejected = false;
-                await click(button("开始综合回答"));
+                await click(send());
                 expect(writes[2].requestKey).not.toBe(writes[0].requestKey);
                 expect(ctx.document.body.textContent).not.toContain(reason);
             }),
     );
 });
 
-test.each([false, true])("消息迟到后选择活动问题，资料刷新不丢续写、排除原问题时忽略旧响应（排除：%s）", async (removed) => {
-    const patch = Promise.withResolvers<Response>();
+test.each([false, true])("消息迟到后选择活动问题，资料刷新不重选分支、排除原问题时更新问题（排除：%s）", async (removed) => {
     const opened: string[] = [];
     await withMockFetch(async (url, init) => {
-        if (init?.method === "PATCH") return patch.promise;
+        expect(init?.method ?? "GET").toBe("GET");
         const id = requestPath(url).split("/").at(-1);
         return okEnvelopeResponse({
             question: { id, text: id, digest: "d" }, branchRevision: 1, revision: 1,
@@ -274,7 +279,7 @@ test.each([false, true])("消息迟到后选择活动问题，资料刷新不丢
                         makeAiMessage({ id: "second", role: "user" })] : []}
                     conversation={{ id: "c", userId: "u", historyEnabled: true, title: "比较",
                         activeLeafMessageId: "first", createdAt: 1, updatedAt: 1 }}
-                    onContinue={(row) => opened.push(row.activeLeafMessageId!)} />
+                    onContinue={(id) => opened.push(id)} />
             </EscapeLayerProvider>,
         );
         await render(false);
@@ -282,13 +287,11 @@ test.each([false, true])("消息迟到后选择活动问题，资料刷新不丢
         expect(ctx.document.body.textContent).toContain("回答-first");
         await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="comparison-continue"]').click());
         await render(true, true);
-        patch.resolve(okEnvelopeResponse({ id: "c", activeLeafMessageId: "a", branchRevision: 2 }));
-        await ctx.actFlush(async () => { await patch.promise; });
+        expect(opened).toEqual(["a"]);
         if (!removed) {
-            expect(opened).toEqual(["a"]);
+            expect(ctx.document.body.textContent).toContain("回答-first");
             return;
         }
-        expect(opened).toEqual([]);
         expect(ctx.document.body.textContent).toContain("回答-second");
         expect(ctx.document.body.textContent).not.toContain("回答-first");
     }));

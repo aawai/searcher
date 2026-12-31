@@ -48,6 +48,15 @@ export interface ResearchState {
         outputTokens?: number;
     };
 }
+export interface ResearchProgressSnapshot {
+    revision: number;
+    paused: boolean;
+    status: TaskSnapshot["status"];
+    step?: string;
+    evidenceCount: number;
+    hasSources: boolean;
+    inSpace: boolean;
+}
 export interface ResearchRecord extends ResearchState {
     taskId: string;
     revision: number;

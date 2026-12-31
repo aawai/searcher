@@ -21,6 +21,7 @@ export const SESSION_MAX_AGE_SECONDS = SESSION_NORMAL_MAX_AGE_SECONDS;
 export const SESSION_ACTIVITY_THROTTLE_MS = 60_000;
 export const SESSION_CACHE_TTL_MS = 10_000;
 export const SESSION_CACHE_MAX_ENTRIES = 2_048;
+export const SESSION_REVOKED = Symbol("session-revoked");
 
 // Only request admission inherits a session. Background workers may serve many users.
 const requestSession = new AsyncLocalStorage<{ tokenHash: string; now: () => number }>();
@@ -239,15 +240,17 @@ export class AuthService {
         const cleanup = () => {
             closed = true;
             clearTimeout(timer);
-            signal.removeEventListener("abort", close);
+            signal.removeEventListener("abort", disconnect);
             this.#streams.delete(watch);
         };
-        const close = () => {
+        const close = (reason?: typeof SESSION_REVOKED) => {
             if (closed) return;
             cleanup();
             sink.close();
-            void reader.cancel().catch(() => {});
+            void reader.cancel(reason).catch(() => {});
         };
+        const disconnect = () => close();
+        const revoke = () => close(SESSION_REVOKED);
         const valid = async () => {
             const [row] = await this.#store.read((db) =>
                 db.select({ expiresAt: sessions.expiresAt })
@@ -264,7 +267,7 @@ export class AuthService {
             if (closed) return false;
             const now = this.#now();
             if (!row || row.expiresAt <= now) {
-                close();
+                revoke();
                 return false;
             }
             if (scheduledExpiry === row.expiresAt) return true;
@@ -277,14 +280,14 @@ export class AuthService {
             timer.unref();
             return true;
         };
-        const recheck = () => { void valid().catch(close); };
-        const watch = { userId, tokenHash, close, recheck };
+        const recheck = () => { void valid().catch(revoke); };
+        const watch = { userId, tokenHash, close: revoke, recheck };
         return new ReadableStream<Uint8Array>({
             start: (controller) => {
                 sink = controller;
                 if (signal.aborted) return close();
                 this.#streams.add(watch);
-                signal.addEventListener("abort", close, { once: true });
+                signal.addEventListener("abort", disconnect, { once: true });
                 recheck();
             },
             async pull() {
@@ -294,7 +297,7 @@ export class AuthService {
                     if (item.done) close();
                     else if (await valid() && !closed) sink.enqueue(item.value);
                 } catch {
-                    close();
+                    revoke();
                 }
             },
             cancel(reason) {

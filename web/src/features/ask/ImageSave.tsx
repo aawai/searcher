@@ -2,7 +2,7 @@ import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import { readFileAsDataUrl } from "../../lib/wallpaper-file.ts";
 import type { DocumentPageDto, DocumentDto } from "@shared/documents.ts";
 import { api, json, ApiError } from "../../lib/api.ts";
-import { useAppState } from "../../app/state.tsx";
+import { useAppState, useOptionalAppState } from "../../app/state.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import {
     Select,
@@ -40,30 +40,74 @@ async function listDocuments(signal: AbortSignal) {
     } while (cursor);
     return options;
 }
+async function imageFile(imageId: string, view: "icon" | "original", maxBytes?: number) {
+    const resp = await fetch(imageUrl(imageId, view), { credentials: "same-origin" });
+    if (!resp.ok) throw new Error("原图已失效");
+    const data = await resp.blob();
+    if (maxBytes && data.size > maxBytes) throw new Error(wallpaperLimit);
+    return new File([data], "image-" + imageId + "." + data.type.split("/")[1], { type: data.type });
+}
+
+const wallpaperLimit = `原图超过壁纸大小上限（${WALLPAPER_MAX_BYTES / 1024 / 1024} MiB）`;
+export function useApplyImageAsWallpaper() {
+    const app = useOptionalAppState();
+    const local = !app?.user || app.deviceLocalAppearanceOverride;
+    const owner = app?.user?.id;
+    const localRef = useRef<{ local: boolean; owner?: string } | null>(null);
+    useLayoutEffect(() => {
+        localRef.current = { local, owner };
+        return () => { localRef.current = null; };
+    }, [local, owner]);
+
+    return async function applyImageAsWallpaper(imageId: string, bytes?: number): Promise<void> {
+        if (!app) throw new Error("无法读取壁纸设置");
+        if (bytes !== undefined && bytes > WALLPAPER_MAX_BYTES) throw new Error(wallpaperLimit);
+        const scope = localRef.current;
+        function checkScope() {
+            if (!scope || localRef.current !== scope || scope.local !== local || scope.owner !== owner)
+                throw new Error("壁纸存储设置已更改，请重新确认");
+        }
+        checkScope();
+        const file = await imageFile(imageId, "original", WALLPAPER_MAX_BYTES);
+        checkScope();
+        let wallpaper: string;
+        if (local) {
+            wallpaper = await readFileAsDataUrl(file);
+        } else {
+            await app.settleAppearanceSync();
+            checkScope();
+            const form = new FormData();
+            form.append("image", file);
+            const result = await api<{ url: string }>("/api/wallpaper", {
+                method: "POST",
+                body: form,
+                expectedUserId: owner,
+            });
+            wallpaper = result.url;
+        }
+        checkScope();
+        await app.setAppearance({ wallpaper });
+    };
+}
+
 const choices = {
-    wallpaper: "设为壁纸",
     icon: "设为应用图标",
     document: "插入文档末尾",
     source: "另存为空间参考图",
 };
 export function ImageSave({
     part,
+    kind,
     done,
 }: {
     part: ImageResultPart;
+    kind: keyof typeof choices;
     done: () => void;
 }) {
     const can = useAiAccess();
     const canSave = can("images", "write");
     const canSaveSource = canSave && can("spaces", "write") && can("knowledge", "write");
-    const app = useAppState();
-    const { loadWebApps } = app;
-    const localWallpaper = !app.user || app.deviceLocalAppearanceOverride;
-    const localRef = useRef(localWallpaper);
-    useLayoutEffect(() => {
-        localRef.current = localWallpaper;
-    }, [localWallpaper]);
-    const [kind, setKind] = useState<keyof typeof choices>("wallpaper");
+    const { loadWebApps } = useAppState();
     const [options, setOptions] = useState<Option[]>([]);
     const [id, setId] = useState("");
     const [name, setName] = useState(
@@ -83,13 +127,7 @@ export function ImageSave({
         };
     }, []);
     useEffect(() => {
-        if (!canSave) return;
-        if (kind === "source" && !canSaveSource) {
-            setKind("wallpaper");
-            setId("");
-            setOptions([]);
-            return;
-        }
+        if (!canSave || (kind === "source" && !canSaveSource)) return;
         const ctl = new AbortController();
         const signal = ctl.signal;
         const load =
@@ -97,9 +135,7 @@ export function ImageSave({
                 ? loadWebApps()
                 : kind === "source"
                   ? api<Option[]>("/api/ai/spaces", { signal })
-                  : kind === "document"
-                    ? listDocuments(signal)
-                    : Promise.resolve([]);
+                  : listDocuments(signal);
         load.then((values) => {
             if (!signal.aborted) setOptions(values);
         }).catch((e) => {
@@ -108,7 +144,6 @@ export function ImageSave({
         return () => ctl.abort();
     }, [kind, loadWebApps, canSave, canSaveSource]);
     if (!canSave || (kind === "source" && !canSaveSource)) return null;
-    const tooLarge = kind === "wallpaper" && part.bytes > WALLPAPER_MAX_BYTES;
     async function save() {
         setSaving(true);
         setError("");
@@ -124,20 +159,7 @@ export function ImageSave({
                     }),
                 );
             else {
-                const resp = await fetch(
-                    imageUrl(
-                        part.imageId,
-                        kind === "icon" ? "icon" : "original",
-                    ),
-                    { credentials: "same-origin" },
-                );
-                if (!resp.ok) throw new Error("原图已失效");
-                const data = await resp.blob();
-                const file = new File(
-                    [data],
-                    "image-" + part.imageId + "." + data.type.split("/")[1],
-                    { type: data.type },
-                );
+                const file = await imageFile(part.imageId, kind === "icon" ? "icon" : "original");
                 if (!active.current) return;
                 if (kind === "document") {
                     const url = "/api/documents/" + encodeURIComponent(id);
@@ -162,40 +184,19 @@ export function ImageSave({
                             await deleteDocumentAsset(id, asset.assetId);
                         throw e;
                     }
-                } else if (kind === "wallpaper" && localWallpaper) {
-                    const wallpaper = await readFileAsDataUrl(file);
-                    if (!active.current) return;
-                    if (!localRef.current) throw new Error("壁纸存储设置已更改，请重新确认");
-                    await app.setAppearance({ wallpaper });
                 } else {
                     const form = new FormData();
-                    form.append(kind === "icon" ? "icon" : "image", file);
-                    if (kind === "icon") {
-                        const icon = await api<{ id: string }>(
-                            "/api/webapp-icons/upload",
-                            { method: "POST", body: form },
-                        );
-                        if (!active.current) return;
-                        await api(
-                            "/api/webapps/" + encodeURIComponent(id),
-                            json("PATCH", {
-                                iconSource: "upload",
-                                iconAssetId: icon.id,
-                            }),
-                        );
-                        await loadWebApps({ force: true });
-                    } else {
-                        await app.settleAppearanceSync();
-                        if (!active.current) return;
-                        if (localRef.current) throw new Error("壁纸存储设置已更改，请重新确认");
-                        const result = await api<{ url: string }>(
-                            "/api/wallpaper",
-                            { method: "POST", body: form },
-                        );
-                        if (!active.current) return;
-                        if (localRef.current) throw new Error("壁纸存储设置已更改，请重新确认");
-                        await app.setAppearance({ wallpaper: result.url });
-                    }
+                    form.append("icon", file);
+                    const icon = await api<{ id: string }>(
+                        "/api/webapp-icons/upload",
+                        { method: "POST", body: form },
+                    );
+                    if (!active.current) return;
+                    await api(
+                        "/api/webapps/" + encodeURIComponent(id),
+                        json("PATCH", { iconSource: "upload", iconAssetId: icon.id }),
+                    );
+                    await loadWebApps({ force: true });
                 }
             }
             if (active.current) done();
@@ -207,36 +208,7 @@ export function ImageSave({
     }
     return (
         <fieldset disabled={saving} className="image-studio-panel">
-            <div className="flex flex-col gap-1">
-                <span className="text-sm font-medium">另存方式</span>
-                <Select
-                    items={Object.entries(choices)
-                        .filter(([key]) => key !== "source" || canSaveSource)
-                        .map(([key, label]) => ({ value: key, label }))}
-                    value={kind}
-                    onValueChange={(value) => {
-                        if (!value || value === kind) return;
-                        setReload((current) => current + 1);
-                        setKind(value as keyof typeof choices);
-                        setId("");
-                        setOptions([]);
-                        setError("");
-                    }}
-                >
-                    <SelectTrigger aria-label="另存方式">
-                        <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                        {Object.entries(choices).map(([key, label]) =>
-                            key !== "source" || canSaveSource ? (
-                                <SelectItem key={key} value={key}>
-                                    {label}
-                                </SelectItem>
-                            ) : null,
-                        )}
-                    </SelectContent>
-                </Select>
-            </div>
+            <h3>{choices[kind]}</h3>
             <img
                 key={previewKey}
                 className="image-studio-proof"
@@ -254,7 +226,6 @@ export function ImageSave({
                     setReload((value) => value + 1);
                 }}>重新加载</Button>
             </p>}
-            {kind !== "wallpaper" && (
                 <div className="flex flex-col gap-1">
                     <span className="text-sm font-medium">保存到</span>
                     <Select
@@ -285,7 +256,6 @@ export function ImageSave({
                         </SelectContent>
                     </Select>
                 </div>
-            )}
             {kind === "source" && (
                 <label>
                     资料名称
@@ -300,21 +270,14 @@ export function ImageSave({
                 {kind === "source"
                     ? "仅保存图片，不提取文字。"
                     : "另存副本，不改变原图。"}
-                {kind === "wallpaper" && !tooLarge && "将替换当前常规壁纸。"}
             </p>
-            {tooLarge && (
-                <p role="status">
-                    原图超过壁纸大小上限（{WALLPAPER_MAX_BYTES / 1024 / 1024} MiB），请选择其他另存方式。
-                </p>
-            )}
             {error && <p role="alert">{error}</p>}
             <Button
                 variant="default"
                 data-agent-confirm={choices[kind]}
                 disabled={
                     loaded !== previewKey || saving ||
-                    tooLarge ||
-                    (kind !== "wallpaper" && !id) ||
+                    !id ||
                     (kind === "source" && !name.trim())
                 }
                 onClick={save}

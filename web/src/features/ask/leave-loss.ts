@@ -2,6 +2,10 @@
 export interface AskLoss {
     /** A generation is running. */
     streaming: boolean;
+    /** Signing out cancels pending work across the account, including other conversations. */
+    backgroundWork?: boolean;
+    /** Inline entry or a rollout that does not permit continued execution. */
+    cancelOnLeave?: boolean;
     /** The shown conversation is temporary: it is deleted when released. */
     temporary: boolean;
     /** Unsent text in the composer, or kept for another conversation. */
@@ -20,14 +24,19 @@ export interface AskLoss {
  */
 export type AskLeave = "switch" | "close" | "logout";
 
+function stopsGeneration(loss: AskLoss, leave: AskLeave) {
+    return leave === "logout" ? loss.streaming || !!loss.backgroundWork
+        : loss.streaming && (loss.temporary || !!loss.cancelOnLeave);
+}
+
 export function needsConfirmation(loss: AskLoss, leave: AskLeave): boolean {
-    return loss.streaming || loss.temporary || loss.attachments ||
+    return stopsGeneration(loss, leave) || loss.temporary || loss.attachments ||
         loss.imageDraft || (leave !== "switch" && loss.draft);
 }
 
-/** Leaving the page loses the stream and unsent input; temporary leases expire on their own. */
+/** A resumable conversation survives a disconnected browser. */
 export function warnsOnUnload(loss: AskLoss): boolean {
-    return loss.streaming || loss.draft || loss.attachments || loss.imageDraft;
+    return (loss.streaming && (loss.temporary || !!loss.cancelOnLeave)) || loss.draft || loss.attachments || loss.imageDraft;
 }
 
 export const LEAVE_TITLES: Record<AskLeave, string> = {
@@ -45,9 +54,11 @@ export const LEAVE_ACTIONS: Record<AskLeave, string> = {
 /** The consequences to show, most severe first; empty when nothing is lost. */
 export function lossDescriptions(loss: AskLoss, leave: AskLeave): string[] {
     const items: string[] = [];
-    if (loss.streaming) {
+    if (stopsGeneration(loss, leave)) {
         items.push(
-            loss.temporary
+            leave === "logout"
+                ? "此账户正在生成和等待生成的内容都将停止。"
+                : loss.temporary
                 ? "回答将被终止且不保留。"
                 : "回答将中断，已生成内容会保留。",
         );

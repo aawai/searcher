@@ -27,6 +27,7 @@ interface Options {
     ) => void;
     validateReference: (ref: DraftReference) => boolean;
     onNewDraft?: () => void;
+    captureContext?: () => () => void;
     hasLocalBackground?: () => boolean;
     availableSpaces?: ReadonlyMap<string, string>;
 }
@@ -36,6 +37,8 @@ interface Editor {
     temporary: boolean;
     record?: DraftRecord;
     pending?: DraftRecord;
+    attachmentCount: number;
+    cleared?: { record: DraftRecord; restoreContext?: () => void };
     superseded?: "edit" | "move";
     missing: boolean;
     invalid: boolean;
@@ -55,8 +58,10 @@ export function useConversationDraft(options: Options) {
         callbacks.current = options;
     });
     const restore = useCallback((e: Editor, record?: DraftRecord) => {
+        e.cleared = undefined;
         e.superseded = undefined;
         e.missing = !!record?.attachments;
+        e.attachmentCount = 0;
         const refs =
             record?.refs.filter(callbacks.current.validateReference) ?? [];
         e.invalid = refs.length !== (record?.refs.length ?? 0);
@@ -134,6 +139,7 @@ export function useConversationDraft(options: Options) {
             scope,
             store,
             temporary,
+            attachmentCount: 0,
             missing: false,
             invalid: false,
         };
@@ -176,17 +182,21 @@ export function useConversationDraft(options: Options) {
                 attachmentCount === undefined
                     ? !!old?.attachments
                     : attachmentCount > 0;
+            const countChanged = attachmentCount !== undefined && attachmentCount !== e.attachmentCount;
+            if (attachmentCount !== undefined) e.attachmentCount = attachmentCount;
             const reselected = e.missing && attachmentCount !== undefined;
             if (reselected) e.missing = false;
             if (refs) e.invalid = false;
             if (
                 text === (old?.text ?? "") &&
                 !refs &&
+                !countChanged &&
                 attachments === !!old?.attachments
             ) {
                 if (reselected) refresh();
                 return;
             }
+            e.cleared = undefined;
             const failed = e.store.failed;
             const protectedBefore = e.store.protectedDrafts;
             // A subsequent edit must not overwrite an unacknowledged submission.
@@ -219,17 +229,24 @@ export function useConversationDraft(options: Options) {
         },
         [change],
     );
+    const getVersion = useCallback((): unknown => editor.current?.record, []);
     const capture = useCallback(() => {
         const e = editor.current;
         const record = e?.record;
-        if (e) e.pending = record;
+        if (e && record) {
+            e.pending = record;
+            refresh();
+        }
         return (accepted = true) => {
             if (!record || !e || e.pending !== record) return;
             e.pending = undefined;
             if (!e.store.active || (owner.current && owner.current !== e.store)) return;
             if (!accepted) {
-                if (editor.current === e && e.record === record && record.attachments) {
-                    e.missing = true;
+                if (editor.current === e && e.record === record) {
+                    if (record.attachments) {
+                        e.missing = true;
+                        e.attachmentCount = 0;
+                    }
                     refresh();
                 }
                 return;
@@ -275,6 +292,16 @@ export function useConversationDraft(options: Options) {
             ? e.store.list(temporary)
             : [];
     const versions = records.filter((r) => e && matches(r, e.scope));
+    const cleared = e?.cleared;
+    useLayoutEffect(() => {
+        if (!e || !cleared) return;
+        const timer = window.setTimeout(() => {
+            if (e.cleared !== cleared) return;
+            e.cleared = undefined;
+            refresh();
+        }, 15000);
+        return () => window.clearTimeout(timer);
+    }, [e, cleared]);
     function orphanedSpace(record: DraftRecord) {
         const branch = record.scope.branchId;
         return branchId === null && branch?.startsWith("space:") &&
@@ -348,6 +375,7 @@ export function useConversationDraft(options: Options) {
         newDraft,
         change,
         attachments,
+        getVersion,
         capture,
         forget,
         hasDrafts,
@@ -363,11 +391,24 @@ export function useConversationDraft(options: Options) {
         get current() {
             return e?.record;
         },
+        pending: !!e?.record && e.pending === e.record,
         clear: () => {
-            if (!e || e !== editor.current) return;
-            e.store.forget(e.scope, false);
+            if (!e || e !== editor.current || !e.store.active || !e.record ||
+                e.record === e.pending || e.store.hasConflict(e.scope, e.temporary)) return;
+            const snapshot = { record: e.record, restoreContext: callbacks.current.captureContext?.() };
+            e.store.remove(e.record, e.temporary);
             resetComposer();
             restore(e);
+            e.cleared = snapshot;
+        },
+        canUndoClear: !!cleared && !!store?.active && e?.store === store && !versions.length,
+        undoClear: () => {
+            if (!e || !cleared || e !== editor.current || e.cleared !== cleared ||
+                e.record || !e.store.active || e.store.list(e.temporary).some((r) => matches(r, e.scope))) return;
+            const saved = e.store.save(e.scope, e.temporary, undefined, cleared.record);
+            if (!saved) return;
+            restore(e, saved);
+            if (!e.invalid) cleared.restoreContext?.();
         },
         dismissMissing: () => change(e?.record?.text ?? "", undefined, 0),
     };

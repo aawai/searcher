@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useOptionalAppState } from "../../app/state.tsx";
 import type { HistoryFacets, HistoryPage, HistoryQuery } from "@shared/ai/search.ts";
+import { SlidersHorizontal, X } from "lucide-react";
+import { ChromeIcon } from "../../components/ui/retro-pixel-icons.tsx";
+import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import {
@@ -24,6 +27,8 @@ export type HistoryView = keyof typeof views;
 export interface HistorySearchState {
     view: HistoryView;
     controls: React.ReactNode;
+    renderControls: (allowOpen: boolean) => React.ReactNode;
+    closeFilters: () => void;
     remote: boolean;
     results: (
         locate: (id: string, message: string | null) => void,
@@ -241,32 +246,41 @@ export function useHistorySearch(
     }, [key, scope, revoked]);
     const update = (name: keyof Filters, value: string) =>
         setFilters((prev) => ({ ...prev, ...(name === "hasDocument" ? { documentId: undefined } : {}), [name]: value }));
-    const controls = (
-        <>
-            <div className="ask-history-tools">
-                <NativeSelect
-                    aria-label="历史分类"
-                    value={view}
-                    onChange={(event) =>
-                        setView(event.currentTarget.value as HistoryView)
-                    }
-                >
-                    {Object.entries(views).map(([id, label]) => (
-                        <NativeSelectOption key={id} value={id}>
-                            {id === "recent" && remote ? "搜索全部历史" : label}
-                        </NativeSelectOption>
-                    ))}
-                </NativeSelect>
-                <Button
-                    variant="ghost"
-                    aria-expanded={expanded}
-                    onClick={() => setExpanded(!expanded)}
-                >
-                    筛选{count ? ` (${count})` : ""}
-                </Button>
-            </div>
-            {expanded && (
-                <div className="ask-history-filters">
+    const activeCount = count + Number(view !== "recent");
+    function clearFilters() {
+        setView("recent");
+        setFilters({});
+    }
+    const renderControls = (allowOpen: boolean) => (
+        <div className="ask-history-tools">
+            <Popover
+                open={allowOpen && expanded}
+                onOpenChange={(next) => setExpanded(allowOpen ? next : false)}
+            >
+                <PopoverTrigger render={
+                    <Button variant="ghost" size="icon" className="ask-history-filter-trigger"
+                        aria-label={activeCount ? `筛选历史对话，已选 ${activeCount} 项` : "筛选历史对话"} />
+                }>
+                    <ChromeIcon name="sliders" fallback={SlidersHorizontal} size={16} aria-hidden="true" />
+                    {activeCount > 0 && <span aria-hidden="true">{activeCount}</span>}
+                </PopoverTrigger>
+                <PopoverContent className="ask-history-filters" side="bottom" align="end" aria-label="筛选历史对话">
+                    <label>
+                        分类
+                        <NativeSelect
+                            aria-label="历史分类"
+                            value={view}
+                            onChange={(event) =>
+                                setView(event.currentTarget.value as HistoryView)
+                            }
+                        >
+                            {Object.entries(views).map(([id, label]) => (
+                                <NativeSelectOption key={id} value={id}>
+                                    {id === "recent" && remote ? "搜索全部历史" : label}
+                                </NativeSelectOption>
+                            ))}
+                        </NativeSelect>
+                    </label>
                     {!spaceId && !!spaces?.size && (
                         <label>
                             空间
@@ -368,12 +382,17 @@ export function useHistorySearch(
                             onValueChange={(v) => update("to", v)}
                         />
                     </label>
-                    <Button variant="ghost" onClick={() => setFilters({})}>
+                    <Button variant="ghost" onClick={clearFilters} disabled={!activeCount}>
                         重置筛选
                     </Button>
-                </div>
+                </PopoverContent>
+            </Popover>
+            {activeCount > 0 && (
+                <Button variant="ghost" size="icon" onClick={clearFilters} aria-label="清除筛选">
+                    <X size={16} aria-hidden="true" />
+                </Button>
             )}
-        </>
+        </div>
     );
     const favorites = useMemo(() => {
         if (view !== "favorite") return;
@@ -472,5 +491,7 @@ export function useHistorySearch(
             </div>
         );
     };
-    return { view, controls, remote, results };
+    const closeFilters = () => setExpanded(false);
+    const controls = renderControls(true);
+    return { view, controls, renderControls, closeFilters, remote, results };
 }

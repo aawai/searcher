@@ -1,6 +1,6 @@
 import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { useAiAccess } from "./ai-access.tsx";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type {
     AiConversationDto,
     AiMessageDto,
@@ -49,11 +49,10 @@ interface Options {
     isCurrent?: () => boolean;
     guard: string | null;
     historyGuard: string | null;
-    view: Pick<ConversationView, "side" | "leaf" | "reviewing" | "refresh" | "follow">;
+    view: Pick<ConversationView, "side" | "leaf" | "accept" | "refresh" | "follow">;
     tasks: ChatTaskState;
     signalEpoch: React.MutableRefObject<number>;
     onError: (value: string | null) => void;
-    onPendingTask: (id: string) => void;
     sendImmediate: UseAskStreamResult["sendChatRequest"];
     capture: () => (accepted?: boolean) => void;
     expectsAttachments: () => boolean;
@@ -91,6 +90,21 @@ function replayContext(previous: AiMessageDto["context"]): ContextSelection {
     };
 }
 
+function previewFingerprint(request: ChatStreamRequest) {
+    return JSON.stringify([
+        request.message,
+        request.context ?? null,
+        request.expectedBranchRevision ?? null,
+        request.attachments?.map((a) => [
+            a.id,
+            a.type,
+            a.name,
+            a.mimeType ?? "",
+            a.data?.length ?? 0,
+        ]) ?? [],
+    ]);
+}
+
 export function useAskDelivery(opts: Options) {
     const access = useAiAccess();
     const can = useCommittedRef(access);
@@ -105,17 +119,12 @@ export function useAskDelivery(opts: Options) {
         view,
         onError,
     } = opts;
-    const [background, setBackground] = useState(false);
     const [busy, setBusy] = useState(false);
     const session = useCommittedRef(opts);
     const sending = useRef(false);
-    const preview = useRef<{ id: string; message: string } | null>(null);
+    const preview = useRef<{ id: string; fingerprint: string } | null>(null);
     const requestId = useRef(0);
-    const inQueue = tasks.active !== null;
-    const canQueue = !!conversation && !tasks.recovering && !view.side && !view.reviewing &&
-        access("chat", "send") && tasks.active?.status !== "cancel_requested" &&
-        tasks.running?.status !== "cancel_requested";
-    const asTask = background || inQueue;
+    const canSend = access("chat", "send");
     const scope = useRef(0);
     const settings = JSON.stringify([tools, opts.generation, opts.interaction, opts.inheritedTools, opts.automaticModel]);
     function resolveRoute(current: Options, attachments?: AttachmentInput[], options?: SendChatRequestOptions) {
@@ -148,9 +157,7 @@ export function useAskDelivery(opts: Options) {
             parentMessageId:
                 options?.editMessageId || options?.regenerateMessageId
                     ? undefined
-                    : ((view.side
-                          ? view.leaf
-                          : conversation?.activeLeafMessageId) ?? undefined),
+                    : (view.leaf ?? undefined),
             editMessageId: options?.editMessageId,
             regenerateMessageId: options?.regenerateMessageId,
             expectedActiveLeafMessageId: conversation
@@ -181,14 +188,11 @@ export function useAskDelivery(opts: Options) {
         scope.current++;
     }, [
         opts.draftIdentity, opts.isCurrent, opts.accountId, opts.historyEnabled,
-        opts.systemInstruction, settings, spaceId, space?.revision, conversation?.id,
-        conversation?.revision, conversation?.branchRevision, conversation?.activeLeafMessageId,
+        opts.systemInstruction, settings, spaceId, space?.revision, context, conversation?.id,
+        conversation?.revision, conversation?.branchRevision,
         view.side?.id, view.leaf, model?.id, model?.configurationId, model?.providerId,
-        model?.modelId, tasks.active?.taskId, canQueue,
+        model?.modelId, tasks.active?.taskId, tasks.recovering, canSend,
     ]);
-    useEffect(() => {
-        setBackground(false);
-    }, [conversation?.id, view.side?.id, spaceId]);
     async function send(
         text: string,
         attachments?: AttachmentInput[],
@@ -196,14 +200,8 @@ export function useAskDelivery(opts: Options) {
     ): Promise<boolean> {
         if (sending.current || session.current.draftIdentity !== opts.draftIdentity)
             return false;
-        const backgroundDenied = () => asTask && !can.current("chat", "send")
-            ? "后台生成已暂停，请等待当前任务结束或改为即时生成。"
-            : null;
-        const denied = tasks.recovering
-            ? "正在核实上轮进度，请稍后再发送。"
-            : backgroundDenied();
-        if (denied) {
-            onError(denied);
+        if (tasks.active || tasks.recovering) {
+            onError(tasks.recovering ? "正在核实上轮进度，请稍后再发送。" : "请先停止生成或等待本轮结束。");
             return false;
         }
         const editing = !!(
@@ -218,26 +216,14 @@ export function useAskDelivery(opts: Options) {
             (opts.expectsAttachments() && !attachments?.length
                 ? "请重选或移除未恢复的附件。"
                 : null);
-        if (
-            guard ||
-            !recipient ||
-            (view.reviewing && !editing)
-        ) {
-            onError(
-                guard ??
-                    (!recipient
-                        ? "请选择可用的对话模型。"
-                        : "请先决定从哪里继续。"),
-            );
+        if (guard || !recipient) {
+            onError(guard ?? "请选择可用的对话模型。");
             return false;
         }
-        if (
-            inQueue &&
-            (!canQueue ||
-                options?.editMessageId ||
-                options?.regenerateMessageId)
-        ) {
-            onError("请等待上一轮结束后再编辑或切换分支。");
+        const switching = !editing && !view.side && !!conversation && !!view.leaf &&
+            view.leaf !== conversation.activeLeafMessageId;
+        if (switching && !can.current("chat", "write")) {
+            onError("当前仅可浏览其他版本，请回到原分支发送。");
             return false;
         }
         sending.current = true;
@@ -249,24 +235,23 @@ export function useAskDelivery(opts: Options) {
         const startScope = scope.current;
         const confirmDraft = editing ? undefined : opts.capture();
         const request = build(text, attachments, options, route);
-        const inspected = editing ? null : preview.current;
-        const questionChanged =
-            inspected && inspected.message !== request.message;
-        const previewRequired =
-            (editing && (recipient.id !== model?.id ||
-                Object.entries(route.tools).some(([key, enabled]) => enabled && !tools[key as keyof ToolsConfig]))) ||
-            questionChanged ||
-            request.context?.reading === "analyze" ||
-            Boolean(request.context?.sources?.length) ||
-            Boolean(request.context?.references?.some((r) => r.type === "document")) ||
-            !!original?.context?.references.length ||
-            !!original?.context?.excerptMessageIds?.length;
+        const inspected = editing || switching ? null : preview.current;
+        const previewStale = !!inspected && inspected.fingerprint !== previewFingerprint(request);
+        if (previewStale || switching) preview.current = null;
+        const previewRequired = request.context?.reading === "analyze";
+        let switched: AiConversationDto | undefined;
         const authorized = () => {
             const latest = session.current;
             const next = resolveRoute(latest, attachments, options);
             if (
                 intent !== requestId.current ||
                 scope.current !== startScope ||
+                startEpoch !== opts.signalEpoch.current ||
+                latest.tasks.active || latest.tasks.recovering ||
+                latest.view.leaf !== view.leaf ||
+                (latest.conversation?.branchRevision !== conversation?.branchRevision &&
+                    (!switched || latest.conversation?.branchRevision !== switched.branchRevision ||
+                        latest.conversation?.activeLeafMessageId !== switched.activeLeafMessageId)) ||
                 !opts.isCurrent?.() ||
                 next.model?.id !== recipient.id ||
                 next.model.configurationId !== recipient.configurationId ||
@@ -276,14 +261,20 @@ export function useAskDelivery(opts: Options) {
                 latest.accountId !== opts.accountId ||
                 (!editing && latest.context !== context)
             ) return false;
-            const reason = backgroundDenied() ||
-                (editing ? latest.historyGuard : latest.guard) ||
+            const reason = (editing ? latest.historyGuard : latest.guard) ||
                 latest.restricted(request.context);
             if (reason) onError(reason);
             return !reason;
         };
         try {
             if (!authorized()) return false;
+            if (switching) {
+                switched = await view.accept();
+                if (!switched || !authorized()) return false;
+                request.expectedActiveLeafMessageId = switched.activeLeafMessageId;
+                request.expectedBranchRevision = switched.branchRevision;
+                request.expectedRevision = switched.revision;
+            }
             if (previewRequired) {
                 const proposed = await api<ContextPreview>(
                     "/api/ai/context/preview",
@@ -298,45 +289,21 @@ export function useAskDelivery(opts: Options) {
                 )
                     return false;
                 if (!authorized()) return false;
-                if (inQueue && (proposed.batchInputTokens ?? 0) > 0) {
-                    onError("分批分析不能排队，请等待上一轮结束后重新预览。");
-                    return false;
-                }
                 if (proposed.problems.length) {
                     onError(proposed.problems.join(" "));
                     return false;
                 }
                 if (
                     inspected &&
-                    !questionChanged &&
+                    !previewStale &&
                     inspected.id !== proposed.previewId
                 ) {
                     onError("发送范围已变化，请重新核对。");
                     return false;
                 }
                 request.previewId = proposed.previewId;
-            } else if (inspected) request.previewId = inspected.id;
-            const key = createRandomId();
-            if (asTask) {
-                const next = await tasks.submit({
-                    kind: "chat",
-                    requestKey: key,
-                    payload: request,
-                    predecessorId: tasks.active?.taskId,
-                });
-                confirmDraft?.();
-                if (
-                    intent === requestId.current &&
-                    startEpoch === opts.signalEpoch.current &&
-                    opts.draftIdentity === session.current.draftIdentity
-                ) {
-                    opts.onPendingTask(next.taskId);
-                    setBackground(false);
-                    preview.current = null;
-                }
-                return true;
-            }
-            request.requestKey = key;
+            } else if (inspected && !previewStale) request.previewId = inspected.id;
+            request.requestKey = createRandomId();
             let accepted: StreamMeta | undefined;
             let completed = false;
             const ok = await opts.sendImmediate(text, attachments, {
@@ -347,10 +314,11 @@ export function useAskDelivery(opts: Options) {
                     completed = true;
                 },
                 onMeta(meta) {
+                    // A receipt owns only the captured revision, even after navigation.
+                    confirmDraft?.();
                     if (intent !== requestId.current) return;
                     accepted = meta;
                     if (!conversation) opts.onAdopt?.(meta.conversationId);
-                    confirmDraft?.();
                     preview.current = null;
                     if (meta.assistantMessageId)
                         view.follow(
@@ -393,28 +361,19 @@ export function useAskDelivery(opts: Options) {
             sending.current = false;
             opts.holdVision?.(false);
             setBusy(false);
-            setBackground(false);
             preview.current = null;
         },
-        background,
-        setBackground,
         busy,
-        canQueue,
-        inQueue,
-        preview: (value: ContextPreview | null, message: string) => {
+        preview: (value: ContextPreview | null, requestOrMessage: ChatStreamRequest | string) => {
+            const request = typeof requestOrMessage === "string"
+                ? build(requestOrMessage)
+                : requestOrMessage;
             preview.current = value
-                ? { id: value.previewId, message: message.trim() }
+                ? { id: value.previewId, fingerprint: previewFingerprint(request) }
                 : null;
         },
-        disabled:
-            busy ||
-            !!opts.guard ||
-            tasks.recovering ||
-            view.reviewing ||
-            !model ||
-            (background && !access("chat", "send")) ||
-            (inQueue && !canQueue),
-        label: tasks.recovering ? "核实任务中" : inQueue ? "加入队列" : background ? "后台生成" : "发送（Enter）",
+        disabled: busy || !!opts.guard || !!tasks.active || tasks.recovering || !model,
+        label: tasks.recovering ? "核实进度中" : "发送（Enter）",
     };
 }
 export type AskDelivery = ReturnType<typeof useAskDelivery>;

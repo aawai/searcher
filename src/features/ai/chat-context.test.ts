@@ -26,6 +26,29 @@ import { AiSpaceService } from "./space-service.ts";
 const user = TEST_USER.id;
 const answer = (text: string) => sseResponse([sseContent(text), SSE_DONE]);
 
+test("研究报告留在会话内，续问默认不向模型重发全文", async () => {
+    const sent: string[] = [];
+    await withAiService({ mock: {
+        models: ["gpt-4o"],
+        onChat: ({ body }) => {
+            sent.push(JSON.stringify(body));
+            return answer("报告全文 R-779");
+        },
+    } }, async ({ store, service }) => {
+        const { conversationId, messageId } = (await collectChatStream(
+            service.streamChat(user, { message: "之前的提问" }),
+        )).meta!;
+        await store.nativeTransaction(db => db.prepare("UPDATE ai_messages SET parts_json=? WHERE id=?").run(
+            JSON.stringify([{ type: "research-report", taskId: "report", title: "研究", evidenceCount: 1 }]), messageId,
+        ));
+        await collectChatStream(service.streamChat(user, { conversationId, message: "继续" }));
+        expect(sent[1]).toContain("之前的提问");
+        expect(sent[1]).not.toContain("报告全文 R-779");
+        expect((await service.getConversation(user, conversationId)).messages.find(m => m.id === messageId)?.content)
+            .toContain("报告全文 R-779");
+    });
+});
+
 test("限定 A 时排除 B 的历史、背景、工具和联网；只有逐字命中的引文允许进入成果", async () => {
     const sent: string[] = [];
     await withAiService(

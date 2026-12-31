@@ -56,6 +56,10 @@ interface Props {
 export function MessageEvidence(props: Props) {
     const { context: c } = props;
     const [expanded, setExpanded] = useState(false);
+    if (!c.citations.length && !c.references.length && !c.retrieved.length &&
+        !c.coverage.length && !c.verification && !c.memories.length && !c.historyIds.length &&
+        !c.excerptBackground && !props.parts?.some((p) => p.type === "tool-result" ||
+            (p.type === "sources" && p.sources.length))) return null;
     return (
         <details
             className="ask-evidence"
@@ -150,8 +154,6 @@ export function ContextManifest({
             </strong>
             <small>
                 {modes[c.mode]} · {readings[c.reading]}
-                {c.spaceRevision !== undefined &&
-                    ` · 空间修订 ${c.spaceRevision}`}
             </small>
             {c.excerptBackground && <p className="whitespace-pre-wrap break-all">回答选段：{c.excerptBackground}</p>}
             {preview && (
@@ -203,10 +205,7 @@ export function ContextManifest({
                     <span key={i}>{label} · 无定位信息</span>
                 );
             })}
-            <small>
-                {c.summary ? "使用阶段摘要" : "未用阶段摘要"} · 检索历史{" "}
-                {c.historyIds.length} 条 · 记忆 {c.memories.length} 条
-            </small>
+            {c.memories.length > 0 && <strong>记忆 · {c.memories.length} 条</strong>}
             {c.memories.map((m) => (
                 <span key={m.id}>
                     {m.topic} · v{m.revision}
@@ -214,7 +213,7 @@ export function ContextManifest({
             ))}
             {c.historyIds.length > 0 && (
                 <details>
-                    <summary>历史消息</summary>
+                    <summary>历史消息 · {c.historyIds.length} 条</summary>
                     {c.historyIds.map((id) => {
                         const owner = history.get(id);
                         return owner ? (
@@ -260,13 +259,7 @@ export function ContextManifest({
             {c.reading === "relevant" && (
                 <small>只核对相关片段，未命中不代表全文没有。</small>
             )}
-            {c.expectedCalls !== 0 && <small>
-                {c.batchInputTokens ? "累计输入估算" : "输入估算"}{" "}
-                {c.estimatedTokens} Token · 单次容量 {c.capacity ?? "未知"} · 回答预留{" "}
-                {c.reservedTokens} · {callSummary(c)}
-                {c.batchInputTokens &&
-                    `，其中分批核对输入约 ${c.batchInputTokens} Token`}
-            </small>}
+            {preview && <ContextMetrics context={preview} />}
             {target && (
                 <SourceViewer
                     key={[target.sourceId, target.versionId].join(":")}
@@ -279,6 +272,24 @@ export function ContextManifest({
                     }
                 />
             )}
+        </div>
+    );
+}
+
+export function ContextMetrics({ context: c }: { context: MessageContext }) {
+    return (
+        <div className="grid gap-1 text-[var(--muted)]">
+            <small>
+                {c.summary ? "使用阶段摘要" : "未用阶段摘要"}
+                {c.spaceRevision !== undefined && ` · 空间修订 ${c.spaceRevision}`}
+            </small>
+            {c.expectedCalls !== 0 && <small>
+                {c.batchInputTokens ? "累计输入估算" : "输入估算"}{" "}
+                {c.estimatedTokens} Token · 单次容量 {c.capacity ?? "未知"} · 回答预留{" "}
+                {c.reservedTokens} · {callSummary(c)}
+                {c.batchInputTokens &&
+                    `，其中分批核对输入约 ${c.batchInputTokens} Token`}
+            </small>}
         </div>
     );
 }

@@ -27,6 +27,7 @@ import { visibleMessageText } from "@shared/ai/projection.ts";
 import { attachmentText, validateAttachments } from "./attachments.ts";
 import type { OpenAIChatMessage } from "./client.ts";
 import { stripRawToolMarkup } from "./tool-synthesis.ts";
+import { uncertainChatOutcome } from "./conversation-service.ts";
 import { AiServiceError } from "./errors.ts";
 import { requireStage } from "./rollout.ts";
 import { describePrice, snapshotPrice } from "./pricing.ts";
@@ -353,8 +354,8 @@ async function generationPath(
         let parent: string | null = null,
             variantGroupId: string | null = null;
         if (targetId) {
-            const [target] = await db
-                .select()
+            const [selected] = await db
+                .select({ message: aiMessages, uncertain: uncertainChatOutcome(userId) })
                 .from(aiMessages)
                 .where(
                     and(
@@ -364,6 +365,9 @@ async function generationPath(
                 )
                 .limit(1)
                 .all();
+            const target = selected?.message;
+            if (request.regenerateMessageId && selected?.uncertain)
+                throw new AiServiceError("结果未知，可能已计费，无法重新生成。", 409);
             if ((request.editMessageId || request.regenerateMessageId) && target?.contextJson) {
                 const previous = JSON.parse(target.contextJson) as MessageContext;
                 const selection = request.context;
@@ -384,7 +388,10 @@ async function generationPath(
                     throw new AiServiceError("原回答不存在，无法重新生成", 404);
                 if (target.partsJson) {
                     const parts: MessageContentPart[] = JSON.parse(target.partsJson);
-                    if (parts.some((part) => part.type === "image-result" || part.type === "image-deleted"))
+                    if (parts.some((part) => part.type === "research-report"))
+                        throw new AiServiceError("研究报告无法作为普通回答重新生成。", 409);
+                    if (parts.some((part) => part.type === "image-result" || part.type === "image-deleted" ||
+                        part.type === "image-pending" || part.type === "image-failed"))
                         throw new AiServiceError("请在图片详情中重新生成图片。", 409);
                 }
                 variantGroupId = target.variantGroupId ?? target.id;
@@ -426,12 +433,12 @@ async function generationPath(
                     !request.sideThreadId &&
                     targetId !== branch.activeLeafMessageId
                 )
-                    throw new AiServiceError("请先选择「从这里继续」。", 409);
+                    throw new AiServiceError("续写位置已更新，请刷新后重新选择回答版本。", 409);
                 parent = target.id;
             }
             if (target.status === "streaming")
                 throw new AiServiceError(
-                    "父消息仍在生成，请排队或等待完成。",
+                    "上一轮仍在生成，请等待完成。",
                     409,
                 );
             if (
@@ -647,6 +654,8 @@ function visibleHistory(
         if (
             excerpts.has(m.id) ||
             m.excluded ||
+            (m.role === "assistant" && m.partsJson?.includes('"research-report"') &&
+                (JSON.parse(m.partsJson) as MessageContentPart[]).some((part) => part.type === "research-report")) ||
             m.status === "streaming" ||
             m.status === "failed" ||
             m.role === "system"

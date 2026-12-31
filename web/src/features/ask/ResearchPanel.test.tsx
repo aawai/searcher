@@ -36,6 +36,148 @@ function setInputValue(node: HTMLTextAreaElement | HTMLInputElement, value: stri
     node.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+test.each([true, false])("渠道未返回时不承诺仅访问指定站点，也不能提交未确定的联网范围（渠道可用：%s）", async (available) => {
+    const channel = Promise.withResolvers<Response>();
+    await withMockFetch(async (input) => requestPath(input).endsWith("/channel")
+        ? channel.promise : okEnvelopeResponse([]), () => withMounted(async (ctx) => {
+        const { ResearchPanel } = await import("./ResearchPanel.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        await ctx.render(<EscapeLayerProvider>
+            <ResearchPanel onClose={vi.fn()} onOpen={vi.fn()} models={models} sources={[]} spaceId={null}
+                conversation={{ id: "c", userId: "u", title: "核对", historyEnabled: true, createdAt: 1, updatedAt: 1 }} />
+        </EscapeLayerProvider>);
+        expect(ctx.document.body.textContent).not.toContain("不访问网页");
+        await ctx.actFlush(() => {
+            const [plan, pages] = ctx.document.querySelectorAll<HTMLTextAreaElement>("textarea");
+            setInputValue(plan, "查证报告");
+            setInputValue(pages, "https://example.com");
+        });
+        const submit = ctx.mustQuery<HTMLButtonElement>('[data-ask-action="research-submit"]');
+        expect(submit.disabled).toBe(true);
+        expect(ctx.document.body.textContent).not.toContain("仅访问指定站点");
+        await ctx.actFlush(() => channel.resolve(available
+            ? okEnvelopeResponse({ search: { name: "指定渠道", version: "v" } })
+            : new Response(null, { status: 503 })));
+        if (available) {
+            expect(ctx.document.body.textContent).toContain("仅研究计划发送给 指定渠道");
+        } else {
+            expect(submit.disabled).toBe(true);
+            await ctx.actFlush(() => Array.from(ctx.document.querySelectorAll("button"))
+                .find((b) => b.textContent === "不搜索全网")!.click());
+            expect(ctx.document.body.textContent).toContain("仅访问指定站点");
+        }
+        expect(submit.disabled).toBe(false);
+    }));
+});
+
+test("进度临时失败可重试，恢复后清除提示，暂停被拒后停止请求", async () => {
+    let reads = 0;
+    await withMockFetch(async (input) => {
+        if (requestPath(input).endsWith("/control")) return new Response(null, { status: 403 });
+        if (++reads === 1) return new Response(null, { status: 503 });
+        return okEnvelopeResponse({ revision: 1, paused: false, status: "running", evidenceCount: 3 });
+    }, () => withMounted(async (ctx) => {
+        const { ResearchProgress } = await import("./ResearchPanel.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        await ctx.render(<EscapeLayerProvider><ResearchProgress taskId="a" onDetails={vi.fn()} /></EscapeLayerProvider>);
+        const click = (label: string) => ctx.actFlush(() =>
+            Array.from(ctx.document.querySelectorAll("button")).find((b) => b.textContent === label)!.click());
+        expect(ctx.mustQuery('[role="alert"]').textContent).toContain("请求失败");
+        await click("重试");
+        expect(ctx.document.querySelector('[role="alert"]')).toBeNull();
+        expect(ctx.document.body.textContent).toContain("3 条证据");
+        await click("暂停");
+        expect(reads).toBe(2);
+        expect(ctx.document.body.textContent).not.toMatch(/详情|重试|3 条证据/);
+    }));
+});
+
+test("联网默认值只适用于新研究，保留手动选择并服从空间禁用", async () => {
+    await withMockFetch(async (input) => okEnvelopeResponse(
+        requestPath(input).endsWith("/channel") ? { search: { name: "搜索", version: "v" } } : [],
+    ), () => withMounted(async (ctx) => {
+        // Load UI modules only after withMounted installs the DOM.
+        const { ResearchPanel } = await import("./ResearchPanel.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        const render = (off: boolean) => ctx.render(
+            <EscapeLayerProvider>
+                <ResearchPanel onClose={vi.fn()} onOpen={vi.fn()} models={models} sources={[]}
+                    conversation={{ id: "c", userId: "u", title: "测试", historyEnabled: true, spaceId: "s", createdAt: 1, updatedAt: 1 }}
+                    spaceId="s" toolPreference={off ? "off" : "ask"} />
+            </EscapeLayerProvider>,
+        );
+        const web = () => ctx.mustQuery<HTMLElement>('[role="checkbox"]');
+        await render(true);
+        expect(web().getAttribute("aria-checked")).toBe("false");
+        await render(false);
+        expect(web().getAttribute("aria-checked")).toBe("true");
+        await ctx.actFlush(() => web().click());
+        await render(false);
+        expect(web().getAttribute("aria-checked")).toBe("false");
+        await ctx.actFlush(() => web().click());
+        await render(true);
+        expect(web().getAttribute("aria-checked")).toBe("false");
+    }));
+});
+
+test("重启研究沿用指定网页范围，不因渠道可用扩大联网授权", async () => {
+    await withMockFetch(async (input) => {
+        const url = requestPath(input);
+        if (url.includes("/history/")) return okEnvelopeResponse([{ taskId: "a", plan: "核对", createdAt: 1 }]);
+        if (url.endsWith("/channel")) return okEnvelopeResponse({ search: { name: "搜索", version: "v" } });
+        if (!url.endsWith("/research/a")) return okEnvelopeResponse([]);
+        return okEnvelopeResponse({
+            request: { plan: "核对", pages: ["https://example.org"], sources: [], web: false },
+            task: { status: "succeeded", attempts: [], budget: { maxCalls: 2 } },
+            evidence: [], gaps: [], finished: true,
+        });
+    }, () => withMounted(async (ctx) => {
+        // Load UI modules only after withMounted installs the DOM.
+        const { ResearchPanel } = await import("./ResearchPanel.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        await ctx.render(<EscapeLayerProvider>
+            <ResearchPanel onClose={vi.fn()} onOpen={vi.fn()} models={models} sources={[]} spaceId={null}
+                conversation={{ id: "c", userId: "u", title: "核对", historyEnabled: true, createdAt: 1, updatedAt: 1 }} />
+        </EscapeLayerProvider>);
+        await ctx.actFlush(() => Array.from(ctx.document.querySelectorAll("button")).find((b) => b.textContent === "重新研究")!.click());
+        expect(ctx.mustQuery('[role="checkbox"]').getAttribute("aria-checked")).toBe("false");
+    }));
+});
+
+test("会话进度卡可查看详情、按版本暂停和确认中止，不展示证据原文", async () => {
+    let paused = false;
+    let cancelled = false;
+    const details = vi.fn();
+    await withMockFetch(async (input, init) => {
+        const url = requestPath(input);
+        if (url.endsWith("/control")) {
+            expect(JSON.parse(String(init?.body))).toEqual({ paused: true, revision: 2 });
+            paused = true;
+        }
+        if (url === "/api/ai/tasks/a/cancel") cancelled = true;
+        return okEnvelopeResponse({
+            revision: 2, paused, status: "running", step: "交叉核验", evidenceCount: 2,
+        });
+    }, () => withMounted(async (ctx) => {
+        // Load UI modules only after withMounted installs the DOM.
+        const { ResearchProgress } = await import("./ResearchPanel.tsx");
+        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
+        await ctx.render(<EscapeLayerProvider><ResearchProgress taskId="a" onDetails={details} /></EscapeLayerProvider>);
+        const click = (label: string) => ctx.actFlush(() =>
+            Array.from(ctx.document.querySelectorAll("button")).find((b) => b.textContent === label)!.click());
+        expect(ctx.document.body.textContent).toContain("交叉核验");
+        expect(ctx.document.body.textContent).toContain("2 条证据");
+        await click("详情");
+        expect(details).toHaveBeenCalledWith("a");
+        await click("暂停");
+        expect(ctx.document.body.textContent).toContain("已暂停");
+        await click("中止");
+        expect(cancelled).toBe(false);
+        await click("中止研究");
+        expect(cancelled).toBe(true);
+    }));
+});
+
 test("研究范围变更无需重复确认；校验调用上限和全网渠道", async () => {
     const sent: string[] = [];
     await withMockFetch(
@@ -124,7 +266,7 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
     let available = true;
     let running = false;
     let denied = false;
-    const reload = Promise.withResolvers<Response>();
+    let unauthorizedReads = 0;
     const extra = {
         sourceId: "other", versionId: "other-version", revision: 1, available: true, current: true,
         title: "无关资料", spaceId: "s", version: 1, kind: "text", documentId: null,
@@ -142,13 +284,16 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
         }
         if (!url.includes("/research/")) return okEnvelopeResponse([]);
         if (url.includes("/history/")) return okEnvelopeResponse(authorized
-            ? [{ taskId: "A", createdAt: 1 }, { taskId: "B", createdAt: 2 }] : []);
+            ? [{ taskId: "A", plan: "第一份研究", createdAt: 1 }, { taskId: "B", plan: "第二份研究", createdAt: 2 }] : []);
         if (url.endsWith("/channel")) return okEnvelopeResponse({ search: null });
         if (url.endsWith("/control")) {
             denied = true;
             return new Response(null, { status: 403 });
         }
-        if (denied) return reload.promise;
+        if (denied) {
+            unauthorizedReads++;
+            return new Response(null, { status: 403 });
+        }
         if (!available) return new Response(null, { status: 404 });
         return okEnvelopeResponse({
             paused: running,
@@ -183,7 +328,7 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
             expect(option).toBeTruthy();
             await ctx.actFlush(() => option!.click());
         };
-        await chooseHistory("B");
+        await chooseHistory("第二份研究");
         save.resolve(okEnvelopeResponse({ messageId: "report" }));
         await ctx.actFlush(async () => { await save.promise; });
         expect(opened).toEqual([]);
@@ -198,7 +343,7 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
         expect(button.disabled).toBe(false);
         await ctx.actFlush(() => button.click());
         expect(submitted).toBe(true);
-        await chooseHistory("B");
+        await chooseHistory("第二份研究");
         start.resolve(okEnvelopeResponse({ taskId: "C" }));
         await ctx.actFlush(async () => { await start.promise; });
         expect(ctx.document.body.textContent).toContain("摘录-B");
@@ -220,12 +365,11 @@ test("切换研究记录不接受迟到的保存导航，移出空间重新读�
         await clickAction("确认范围并继续");
         expect(ctx.document.body.textContent).not.toContain("摘录-B");
         expect(ctx.document.querySelector('textarea[data-slot="textarea"]')).toBeNull();
-        reload.resolve(new Response(null, { status: 403 }));
-        await ctx.actFlush(async () => { await reload.promise; });
+        expect(unauthorizedReads).toBe(0);
         denied = false;
         running = false;
-        await chooseHistory("A");
-        await chooseHistory("B");
+        await chooseHistory("第一份研究");
+        await chooseHistory("第二份研究");
         expect(ctx.document.body.textContent).toContain("摘录-B");
         authorized = false;
         await render(null);

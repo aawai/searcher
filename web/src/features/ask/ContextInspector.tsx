@@ -49,7 +49,9 @@ import { ContextSummary, type SummaryInput } from "./ContextSummary.tsx";
 import "./context-inspector.css";
 
 interface Props {
-    hideTrigger?: boolean;
+    open?: boolean;
+    onOpenChange?: (open: boolean) => void;
+    hideWhenEmpty?: boolean;
     fallbackFocus?: RefObject<HTMLElement | null>;
     conversation: AiConversationDto | null;
     messages: AiMessageDto[];
@@ -64,13 +66,20 @@ interface Props {
     onEnableWebSearch?: () => void;
 }
 export function ContextInspector(props: Props) {
-    const [open, setOpen] = useState(false);
+    const [visible, setVisible] = useState(false);
+    const open = props.open ?? visible;
+    const setOpen = props.onOpenChange ?? setVisible;
     const trigger = useRef<HTMLButtonElement>(null);
     const reviewed = useRef<Review | null>(null);
     useEffect(() => {
         reviewed.current = null;
     }, [props.conversation?.id, props.request.spaceId, props.request.expectedBranchRevision, props.epoch]);
     const { context } = props.request;
+    const strict = context?.mode === "strict";
+    const label = strict ? "严格引文" : "高级上下文";
+    const hideTrigger = props.hideWhenEmpty && !strict && !context?.background?.trim() &&
+        !context?.excerptBackground && !props.conversation?.pinnedReferences?.length &&
+        !context?.sources?.length && !context?.references?.some((ref) => ref.type !== "document");
     const count =
         (context?.references?.length ?? 0) +
         (context?.sources?.length ?? 0) +
@@ -79,34 +88,35 @@ export function ContextInspector(props: Props) {
         Number(!!context?.excerptBackground);
     return (
         <>
-            {!props.hideTrigger && (
+            {!hideTrigger && (
                 <Button
                     ref={trigger}
                     type="button"
                     variant="ghost"
-                    size="icon"
-                    className="ask-composer__icon-btn ask-range-trigger"
+                    size="sm"
+                    className="ask-range-trigger"
                     title="发送范围"
-                    aria-label={count ? `发送范围，已添加资料 ${count}` : "发送范围"}
+                    aria-label={`${label}，发送范围${count ? `，已添加资料 ${count}` : ""}`}
                     data-ask-action="context"
                     aria-haspopup="dialog"
                     aria-expanded={open}
                     onClick={() => setOpen(true)}
                 >
                     <ScanText aria-hidden="true" />
+                    {label}
                     {count > 0 && <span aria-hidden="true">{count}</span>}
                 </Button>
             )}
             <Dialog open={open} onOpenChange={(next) => {
                 setOpen(next);
-                if (!next && props.hideTrigger) {
+                if (!next && hideTrigger) {
                     queueMicrotask(() => props.fallbackFocus?.current?.focus({ preventScroll: true }));
                 }
             }}>
                 <DialogContent
                     scrollable
                     className="ask-context-dialog"
-                    finalFocus={props.hideTrigger ? false : trigger}
+                    finalFocus={hideTrigger ? false : trigger}
                 >
                     <DialogHeader>
                         <div className="ask-context-row">
@@ -391,7 +401,7 @@ function Inspector({
         .filter((r) => r.type === "document")
         .map((r) => ({
             id: r.id,
-            displayTitle: matchEntry(r, preview)?.title ?? r.id,
+            displayTitle: matchEntry(r, preview)?.title ?? "待核对文档",
         }));
     return (
         <fieldset

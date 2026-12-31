@@ -16,6 +16,7 @@ import {
 } from "./chat-plan.ts";
 import {
     openChat,
+    persistedSources,
     stageTurn,
     commitTurn,
     committedResult,
@@ -47,7 +48,7 @@ import {
     executeToolCall,
     resolveCanonicalToolName,
 } from "./tools.ts";
-import type { ChatStreamRequest, MessageContentPart } from "./types.ts";
+import type { ChatStreamRequest, MessageContentPart, SourcesPart } from "./types.ts";
 import type { ActiveStreamTracker } from "./active-stream-tracker.ts";
 import type { AiProviderService } from "./provider-service.ts";
 import { type AiTemporaryLeaseService } from "./temporary-lease-service.ts";
@@ -78,9 +79,13 @@ export type ChatStreamEvent =
               | "token"
               | "tool-call"
               | "tool-result"
-              | "sources"
               | "error";
           data: unknown;
+      }
+    | {
+          event: "sources";
+          data: { sources: SourcesPart["sources"] };
+          part: SourcesPart;
       }
     | {
           event: "done";
@@ -151,6 +156,12 @@ export class AiChatStreamOrchestrator {
                 );
             image.url = "data:" + asset.mimeType + ";base64," + encodeBytesToBase64(asset.bytes);
         }
+    }
+
+    historyEnabled(userId: string, conversationId: string) {
+        return this.#store.nativeTransaction((db) => !!db.prepare(
+            "SELECT 1 FROM ai_conversations WHERE id=? AND user_id=? AND history_enabled=1 AND deleted_at IS NULL",
+        ).get(conversationId, userId));
     }
 
     prepare(
@@ -278,6 +289,8 @@ export class AiChatStreamOrchestrator {
             });
             convId = opened.id;
             created = opened.created;
+            // Notify only after openChat's transaction has committed its task binding.
+            if (created) publishAiChange(userId, "conversation", opened.id);
             // Newly staged questions are not other conversations, even before the first answer is committed.
             plan.spaceOptions.omitConversationId = opened.id;
             const turn = await stageTurn(
@@ -735,14 +748,9 @@ export class AiChatStreamOrchestrator {
                                 chunk.sources.length > 0
                             ) {
                                 emittedAnyOutput = true;
-                                yield {
-                                    event: "sources",
-                                    data: { sources: chunk.sources },
-                                };
-                                assistantParts.push({
-                                    type: "sources",
-                                    sources: chunk.sources,
-                                });
+                                const part = persistedSources(chunk.sources);
+                                assistantParts.push(part);
+                                yield { event: "sources", data: { sources: chunk.sources }, part };
                             } else if (
                                 !isFinalForcedRound &&
                                 chunk.type === "tool_calls" &&
@@ -902,25 +910,9 @@ export class AiChatStreamOrchestrator {
                                         execResult.sources &&
                                         execResult.sources.length > 0
                                     ) {
-                                        yield {
-                                            event: "sources",
-                                            data: {
-                                                sources: execResult.sources,
-                                            },
-                                        };
-                                        assistantParts.push({
-                                            type: "sources",
-                                            sources: execResult.sources.map(
-                                                (source) =>
-                                                    source.type === "document"
-                                                        ? {
-                                                              ...source,
-                                                              snippet:
-                                                                  undefined,
-                                                          }
-                                                        : source,
-                                            ),
-                                        });
+                                        const part = persistedSources(execResult.sources);
+                                        assistantParts.push(part);
+                                        yield { event: "sources", data: { sources: execResult.sources }, part };
                                     }
 
                                     assistantParts.push(

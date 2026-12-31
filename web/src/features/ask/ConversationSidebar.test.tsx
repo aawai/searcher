@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import ReactDOMServer from "react-dom/server";
 import { TooltipProvider } from "../../components/ui/tooltip.tsx";
@@ -31,6 +31,7 @@ test("ConversationSidebar: renders both context-menu row trigger and accessible 
             <ConversationSidebar
                 history={[makeConversation("c-1", "系统架构讨论")]}
                 activeId="c-1"
+                streamingConversationIds={new Set()}
                 drawerOpen={false}
                 onDrawerOpenChange={() => {}}
                 onSelectConversation={() => {}}
@@ -54,10 +55,10 @@ test("ConversationSidebar: renders streaming pulse indicator for active backgrou
             <ConversationSidebar
                 history={[
                     makeConversation("c-1", "生成中会话"),
-                    makeConversation("c-2", "空闲会话"),
+                    makeConversation("c-2", "生成中会话二"),
                 ]}
                 activeId="c-2"
-                streamingConversationId="c-1"
+                streamingConversationIds={new Set(["c-1", "c-2"])}
                 drawerOpen={false}
                 onDrawerOpenChange={() => {}}
                 onSelectConversation={() => {}}
@@ -70,7 +71,7 @@ test("ConversationSidebar: renders streaming pulse indicator for active backgrou
 
     assertStringIncludes(html, 'data-streaming="true"');
     assertStringIncludes(html, "ask-sidebar__streaming-dot");
-    assertStringIncludes(html, 'aria-label="正在生成"');
+    assertEquals(html.match(/aria-label="正在生成"/g)?.length, 2);
 });
 
 test("ConversationSidebar: coarse pointer hides permanent row menu button", async () => {
@@ -98,6 +99,7 @@ test("ConversationSidebar: filters out temporary conversations from history list
             <ConversationSidebar
                 history={[temp]}
                 activeId={null}
+                streamingConversationIds={new Set()}
                 drawerOpen={false}
                 onDrawerOpenChange={() => {}}
                 onSelectConversation={() => {}}
@@ -151,6 +153,7 @@ test("ConversationSidebar: supports Arrow/Home/End focus nav, F2 rename with Esc
                         <ConversationSidebar
                             history={history}
                             activeId="c-1"
+                            streamingConversationIds={new Set()}
                             drawerOpen={false}
                             onDrawerOpenChange={() => {}}
                             onSelectConversation={() => {}}
@@ -248,6 +251,8 @@ test("历史抽屉按归属、归档和最近关闭分组，正文命中只请�
         const old = globalThis.fetch;
         const calls: string[] = [];
         globalThis.fetch = (url) => {
+            if (String(url).includes("/facets"))
+                return Promise.resolve(Response.json({ status: true, data: { models: [], documents: [] } }));
             calls.push(String(url));
             return Promise.resolve(
                 Response.json({
@@ -271,6 +276,7 @@ test("历史抽屉按归属、归档和最近关闭分组，正文命中只请�
         };
         try {
             const agent = createAgent();
+            const gallery = vi.fn();
             await ctx.render(
                 <EscapeLayerProvider>
                     <TooltipProvider>
@@ -293,7 +299,9 @@ test("历史抽屉按归属、归档和最近关闭分组，正文命中只请�
                                 },
                             ]}
                             spaceNames={new Map([["s", "工作区"]])}
+                            onOpenGallery={gallery}
                             activeId={null}
+                            streamingConversationIds={new Set()}
                             drawerOpen={false}
                             onDrawerOpenChange={() => {}}
                             onSelectConversation={(id) => locations.push([id])}
@@ -309,13 +317,26 @@ test("历史抽屉按归属、归档和最近关闭分组，正文命中只请�
             );
             assertEquals(ctx.host.textContent?.includes("工作区"), true);
             assertEquals(ctx.host.textContent?.includes("归档标题"), false);
-            const select = ctx.host.querySelector<HTMLSelectElement>(
+            await ctx.actFlush(() => ctx.mustQuery<HTMLButtonElement>(".ask-sidebar__top .ask-sidebar__nav-item").click());
+            assertEquals(gallery.mock.calls.length, 1);
+            const trigger = ctx.mustQuery<HTMLButtonElement>('[aria-label="筛选历史对话"]');
+            await ctx.actFlush(() => trigger.click());
+            const select = ctx.document.querySelector<HTMLSelectElement>(
                 '[aria-label="历史分类"]',
             )!;
             await ctx.actFlush(() => {
+                select.focus();
+                for (const key of ["ArrowDown", "ArrowUp", "Home", "End"]) {
+                    const event = new ctx.env.win.KeyboardEvent("keydown", { key, cancelable: true, bubbles: true });
+                    select.dispatchEvent(event as unknown as Event);
+                    assertEquals(event.defaultPrevented, false);
+                    assertEquals(select.ownerDocument.activeElement === select, true);
+                }
                 select.value = "closed";
                 select.dispatchEvent(new Event("change", { bubbles: true }));
             });
+            assertEquals(trigger.getAttribute("aria-expanded"), "true");
+            await ctx.actFlush(() => trigger.click());
             assertEquals(ctx.host.textContent?.includes("归档标题"), true);
             assertEquals(ctx.host.textContent?.includes("已删标题"), false);
             assertEquals(
@@ -361,19 +382,32 @@ test("历史抽屉按归属、归档和最近关闭分组，正文命中只请�
     });
 });
 
-test("长历史：直接进入旧对话仍可定位，键盘跨页不跳过、不重复、不切换分支", () =>
+test("长历史：直接进入旧对话仍可定位，触底追加后键盘可连续遍历、不切换分支", ({ onTestFinished }) =>
     withMounted(async (ctx) => {
         const now = Date.now();
-        const rows = Array.from({ length: 127 }, (_, index) =>
+        const rows = Array.from({ length: 167 }, (_, index) =>
             makeConversation("c-" + index, "Line " + index, now - index),
         );
         const opened: string[] = [];
-        await ctx.render(
+        let intersect!: () => void;
+        onTestFinished(() => { vi.unstubAllGlobals(); });
+        vi.stubGlobal("IntersectionObserver", class {
+            private callback: IntersectionObserverCallback;
+            constructor(callback: IntersectionObserverCallback) {
+                this.callback = callback;
+            }
+            observe(target: Element) {
+                intersect = () => this.callback([{ target, isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+            }
+            disconnect() {}
+        });
+        const renderSidebar = (activeId: string) => ctx.render(
             <EscapeLayerProvider>
                 <TooltipProvider>
                     <ConversationSidebar
                         history={rows}
-                        activeId="c-110"
+                        activeId={activeId}
+                        streamingConversationIds={new Set()}
                         drawerOpen={false}
                         onDrawerOpenChange={() => {}}
                         onSelectConversation={(id) => opened.push(id)}
@@ -405,22 +439,15 @@ test("长历史：直接进入旧对话仍可定位，键盘跨页不跳过、�
                 );
             });
         }
-        const category = ctx.host.querySelector<HTMLSelectElement>(
-            '.ask-sidebar [aria-label="历史分类"]',
-        )!;
-        category.focus();
-        for (const key of ["ArrowDown", "ArrowUp", "Home", "End"]) {
-            const event = new ctx.env.win.KeyboardEvent("keydown", {
-                key,
-                cancelable: true,
-                bubbles: true,
-            });
-            await ctx.actFlush(() => {
-                category.dispatchEvent(event as unknown as Event);
-            });
-            assertEquals(event.defaultPrevented, false);
-            assertEquals(category.ownerDocument.activeElement === category, true);
-        }
+        await renderSidebar("c-111");
+        const list = ctx.host.querySelector<HTMLElement>(".ask-sidebar__list")!;
+        const search = ctx.host.querySelector<HTMLInputElement>("input")!;
+        search.focus();
+        list.getBoundingClientRect = () => ({ top: 10, bottom: 210 } as DOMRect);
+        items()[110].getBoundingClientRect = () => ({ top: 610, bottom: 640 } as DOMRect);
+        await renderSidebar("c-110");
+        assertEquals(list.scrollTop, 430);
+        assertEquals(search.ownerDocument.activeElement === search, true);
         const initial = items().find(
             (el) => el.getAttribute("aria-current") === "page",
         )!;
@@ -430,15 +457,18 @@ test("长历史：直接进入旧对话仍可定位，键盘跨页不跳过、�
         assertEquals(active(), "c-0");
         const first = items();
         const boundary = first.length;
-        assertEquals(boundary < rows.length, true);
-        first.at(-1)!.focus();
+        assertEquals(boundary, 121);
+        await move("End");
+        assertEquals(active(), "c-120");
         await move("ArrowDown");
         assertEquals(active(), "c-" + boundary);
+        await ctx.actFlush(() => intersect());
+        assertEquals(items().length, rows.length);
         await move("ArrowUp");
         assertEquals(active(), "c-" + (boundary - 1));
         await move("End");
-        assertEquals(active(), "c-126");
+        assertEquals(active(), "c-166");
         assertEquals(opened, []);
         await ctx.actFlush(() => items().at(-1)!.click());
-        assertEquals(opened, ["c-126"]);
+        assertEquals(opened, ["c-166"]);
     }));

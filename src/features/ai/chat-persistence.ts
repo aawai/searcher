@@ -8,6 +8,7 @@ import type {
 import type {
     MessageContentPart,
     MessageStatus,
+    SourcesPart,
 } from "./types.ts";
 import type { PreparedChat } from "./chat-plan.ts";
 import { advanceBranch, requireBranch, type BranchState } from "./branch.ts";
@@ -96,6 +97,17 @@ function streamTitle(
                 projectMessage("user", String(first?.content ?? "")),
         ),
     );
+}
+
+/** Live document excerpts must never be included in a task or message snapshot. */
+export function persistedSources(sources: SourcesPart["sources"]): SourcesPart {
+    return {
+        type: "sources",
+        sources: sources.some((source) => source.type === "document")
+            ? sources.map((source) => source.type === "document"
+                ? { ...source, snippet: undefined } : source)
+            : sources,
+    };
 }
 
 /** A previously claimed task may have staged a complete turn before the first dispatch. */

@@ -2,7 +2,7 @@ import { useAiAccess } from "./ai-access.tsx";
 import { textFieldAdapter, type TextEditorAdapter } from "@ui-sdk/react/trigger-menu";
 import { useComposerAddAttachment } from "@assistant-ui/core/react";
 import { ComposerCommands } from "./ComposerCommands.tsx";
-import { AskComposerTools, SendMode, SessionContext, SessionToolActions, SessionToolPanel, type SessionTool } from "./AskComposerTools.tsx";
+import { AskComposerTools, SessionContext, SessionToolActions, SessionToolPanel, type SessionTool } from "./AskComposerTools.tsx";
 import type { AskSession } from "./useAskSession.ts";
 import {
     createContext,
@@ -132,7 +132,7 @@ const TOOL_OPTIONS: readonly {
         capability: "documents",
     },
     { key: "apps", id: "tool-apps", label: "搜索应用", capability: "apps" },
-    { key: "images", id: "tool-images", label: "建议生成图片（确认后执行）" },
+    { key: "images", id: "tool-images", label: "生成图片" },
     {
         key: "webSearch",
         id: "tool-web",
@@ -645,7 +645,6 @@ export const SearcherComposer = memo(function SearcherComposer({
                     }
                     className="ask-composer__send-btn"
                     data-ask-action="send"
-                    data-send-mode={session?.delivery.inQueue ? "queue" : session?.delivery.background ? "background" : "immediate"}
                     data-empty={isComposerEmpty ? "true" : undefined}
                     aria-label={sendTooltip}
                 />
@@ -665,6 +664,7 @@ export const SearcherComposer = memo(function SearcherComposer({
             ref={setComposerContainerRef}
             className="ask-composer-container mx-auto w-full"
         >
+            {session && <AskComposerTools session={session} onReturn={() => textareaRef.current?.focus()} />}
             <ComposerPrimitive.Root
                 className="ask-composer-surface relative flex flex-col gap-1"
                 data-composer-compact={isCompact ? "true" : undefined}
@@ -704,6 +704,8 @@ export const SearcherComposer = memo(function SearcherComposer({
                     role="group"
                     aria-label="已添加的附件与引用文档"
                 >
+                    {session && <SessionContext session={session} open={panel === "context"}
+                        onOpenChange={(open) => setPanel(open ? "context" : null)} fallbackFocus={toolsTrigger} />}
                     <ComposerAttachmentPreviewContext.Provider
                         value={setPreviewImageId}
                     >
@@ -923,7 +925,6 @@ export const SearcherComposer = memo(function SearcherComposer({
                                 </PopoverClose>
                             }
                         />
-                        {session && <SessionContext session={session} />}
                         <Popover open={toolsOpen} onOpenChange={setToolsOpen}>
                             <Tooltip>
                                 <TooltipTrigger
@@ -1089,13 +1090,12 @@ export const SearcherComposer = memo(function SearcherComposer({
                                             <span>{!session.historyEnabled ? "仅临时对话有效" : !session.can("chat", "write") ? "仅在当前窗口有效" : session.choice.value.tools ? "本对话已单独设置" : "跟随个人检索默认值"}</span>
                                             {session.choice.value.tools && <Button type="button" variant="link" size="sm"
                                                 data-ask-action="inherit-tools" disabled={session.choice.saving} onClick={session.choice.inherit}>跟随默认</Button>}
-                                            {session.historyEnabled && session.can("chat", "write") && <details>
-                                                <summary>个人检索默认值</summary>
-                                                <p>将文档、应用和联网开关用于首页及跟随默认的对话，不包括生图建议。</p>
-                                                <Button type="button" variant="outline" size="sm" disabled={session.choice.saving || savingDefaults}
+                                            {session.historyEnabled && session.can("chat", "write") && (
+                                                <Button type="button" variant="ghost" size="sm" disabled={session.choice.saving || savingDefaults}
+                                                    title="将文档、应用和联网开关用于首页及跟随默认的对话，不包括生成图片"
                                                     data-ask-action="save-tool-defaults" data-agent-confirm="更改首页及跟随默认的对话使用的检索设置"
-                                                    onClick={() => void session.saveDefaults()}>设为个人默认</Button>
-                                            </details>}
+                                                    onClick={() => void session.saveDefaults()}>设为默认</Button>
+                                            )}
                                         </div>
                                     )}
                                     {showGeminiConflictHint && (
@@ -1267,7 +1267,6 @@ export const SearcherComposer = memo(function SearcherComposer({
                             aria-hidden="true"
                         />
                         <ThreadPrimitive.If running={false}>
-                            {session && <SendMode session={session} />}
                             <Tooltip>
                                 {sendDisabled || hasPendingAttachments ? (
                                     sendTrigger
@@ -1315,7 +1314,6 @@ export const SearcherComposer = memo(function SearcherComposer({
                 }} />}
             {editor && session && <ComposerCommands editor={editor}
                 onImage={!session.view.side && can("images", "send") ? (prompt) => session.openImage("generate", prompt) : undefined} />}
-            {session && <AskComposerTools session={session} onReturn={() => textareaRef.current?.focus()} />}
             {previewableImages.length > 0 && (
                 <ImagePreviewDialog
                     open={previewInitialIndex >= 0}

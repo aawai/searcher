@@ -12,11 +12,12 @@ import * as chat from "./useChatTasks.ts";
 import * as spaces from "./SpaceNavigator.tsx";
 import { useAskCapabilities } from "./useAskCapabilities.ts";
 import { notifyAiCapabilitiesChanged } from "../omnibox/useAiModels.ts";
+import type { SendChatRequestOptions } from "./useAskStream.ts";
 import { useAskSession, type AskSession } from "./useAskSession.ts";
 import { useConversationHistory } from "./useConversationHistory.ts";
 import { makeAiMessage } from "./test-helpers.ts";
 import type { ConversationFullData } from "./types.ts";
-import type { ContextPreview } from "@shared/ai/context.ts";
+import type { ContextPreview, ContextSelection } from "@shared/ai/context.ts";
 
 const task = {
     taskId: "pending",
@@ -39,14 +40,13 @@ const answer = makeAiMessage({
 afterEach(() => vi.restoreAllMocks());
 function fixture(existing = false, routeId?: string, queued = false, spaceId?: string, original = answer,
     messages = [message, original], pinnedReferences?: ConversationFullData["conversation"]["pinnedReferences"]) {
-    const submit = vi.fn(async () => task);
     const read = vi.spyOn(network, "api").mockResolvedValue([]);
     vi.spyOn(spaces, "useSpaces").mockReturnValue({
         spaces: [{ id: "space", name: "Work" }],
         epoch: 0,
     } as unknown as ReturnType<typeof spaces.useSpaces>);
     vi.spyOn(chat, "useChatTasks").mockReturnValue({
-        tasks: [task], active: queued ? task : null, submit,
+        tasks: [task], active: queued ? task : null, running: queued ? task : null,
     } as unknown as chat.ChatTaskState);
     const inputRef = { current: "" };
     const epoch = { current: 0 };
@@ -89,7 +89,7 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
             ready, aiHandoff: handoff,
             historyEnabled: true,
             accountId: owner,
-            model: models.find(m => m.id === selected), modelPinned: pinned || manual,
+            recipient: () => ({ model: models.find(m => m.id === selected), modelPinned: pinned || manual }),
             choice: {
                 value: { modelPk: pinned || manual ? selected : null }, tools, adopt,
                 change: ({ modelPk }: { modelPk: string }) => { setManual(true); select(modelPk); },
@@ -112,7 +112,7 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
         return null;
     }
     return {
-        Editor, models, submit, read, onError, sendImmediate, retryOpen, epoch, adopt,
+        Editor, models, read, onError, sendImmediate, retryOpen, epoch, adopt,
         get session() { return session; },
         get history() { return sidebar.history; },
         get loadHistory() { return sidebar.loadHistory; },
@@ -196,14 +196,13 @@ test("only a successful silent refresh supersedes a user refresh failure", async
         }
     });
 });
-test("background preview rechecks chat permission before submitting without blocking modal", async () => {
+test("analysis rechecks changed rollout before submitting", async () => {
     await withMounted(async ({ render, actFlush }) => {
         const permission = vi.spyOn(access, "useAiAccess").mockReturnValue(() => true);
         const f = fixture();
         await render(<f.Editor />);
         await actFlush(() => {
             f.session.editor.update({ reading: "analyze" });
-            f.session.delivery.setBackground(true);
         });
         const pending = Promise.withResolvers<{ problems: string[]; previewId: string }>();
         f.read.mockReturnValueOnce(pending.promise);
@@ -213,7 +212,6 @@ test("background preview rechecks chat permission before submitting without bloc
         await render(<f.Editor />);
         await actFlush(() => { pending.resolve({ problems: [], previewId: "review" }); });
         expect(await sent).toBe(false);
-        expect(f.submit).not.toHaveBeenCalled();
         expect(f.sendImmediate).not.toHaveBeenCalled();
     });
 });
@@ -241,19 +239,24 @@ test("首发未绑定期间不允许更改接收方或授权，发送失败后�
 test("late acceptance after unmount removes only the submitted revision", async () => {
     await withMounted(async ({ render, actFlush }) => {
         const f = fixture();
-        const pending = Promise.withResolvers<typeof task>();
-        f.submit.mockReturnValueOnce(pending.promise);
+        const pending = Promise.withResolvers<boolean>();
+        f.sendImmediate.mockImplementationOnce(async (...args: unknown[]) => {
+            const accepted = await pending.promise;
+            if (accepted) (args[2] as SendChatRequestOptions).onMeta?.({
+                type: "meta", conversationId: "accepted", userMessageId: "q", assistantMessageId: "a",
+            });
+            return accepted;
+        });
         await render(<f.Editor />);
         await actFlush(() => {
             f.session.editor.onDraftChange("sent");
-            f.session.delivery.setBackground(true);
         });
         let sent!: Promise<boolean>;
         await actFlush(() => { sent = f.session.delivery.send("sent"); });
-        expect(f.submit).toHaveBeenCalledOnce();
+        expect(f.sendImmediate).toHaveBeenCalledOnce();
         await actFlush(() => f.session.editor.onDraftChange("next"));
         await render(null);
-        pending.resolve(task);
+        pending.resolve(true);
         expect(await sent).toBe(true);
         await render(<f.Editor />);
         expect(f.session.editor.draft.alternatives.map((r) => r.text)).toEqual(["next"]);
@@ -435,21 +438,19 @@ test("failed submission keeps the sent revision and edits; restoring requires th
             f.session.editor.onDraftChange("A");
             f.session.editor.draft.attachments(1);
             f.session.setVision(true);
-            f.session.delivery.setBackground(true);
         });
-        const pending = Promise.withResolvers<typeof task>();
-        f.submit.mockReturnValueOnce(pending.promise);
+        const pending = Promise.withResolvers<boolean>();
+        f.sendImmediate.mockReturnValueOnce(pending.promise);
         let sent!: Promise<boolean>;
         await actFlush(async () => {
             expect(await f.session.delivery.send("A")).toBe(false);
         });
-        expect(f.submit).not.toHaveBeenCalled();
         await actFlush(() => {
             sent = f.session.delivery.send("A", [{
                 id: "image", name: "image.png", type: "image", mimeType: "image/png", data: "data:image/png;base64,YQ==",
             }]);
         });
-        expect(f.submit).toHaveBeenCalledOnce();
+        expect(f.sendImmediate).toHaveBeenCalledOnce();
         await actFlush(() => {
             f.session.editor.onDraftChange("B");
             f.session.editor.draft.attachments(0);
@@ -549,8 +550,7 @@ for (const feature of ["spaces", "knowledge", "chat"]) {
             });
             expect(f.read).not.toHaveBeenCalled();
             expect(f.sendImmediate).not.toHaveBeenCalled();
-            expect(f.submit).not.toHaveBeenCalled();
-        });
+            });
     });
 }
 
@@ -583,14 +583,14 @@ test("regeneration reviews the saved rendered excerpt without borrowing draft ba
         const f = fixture(true, undefined, false, undefined, original);
         await render(<f.Editor />);
         await actFlush(() => f.session.editor.update({ background: "PRIVATE-2945" }));
-        f.read.mockResolvedValueOnce({ problems: ["来源已失效"] });
+        f.read.mockClear();
         await actFlush(async () => {
             await f.session.delivery.send("again", undefined, { regenerateMessageId: "answer" });
         });
-        const proposal = JSON.parse(String(f.read.mock.calls.at(-1)?.[1]?.body));
+        expect(f.read).not.toHaveBeenCalled();
+        const proposal = (f.sendImmediate.mock.calls[0] as unknown as [string, undefined, { request: { context: ContextSelection } }])[2].request;
         expect(proposal.context).toMatchObject({ excerptMessageIds: ["source"], excerptBackground: "selected" });
         expect(proposal.context.background).toBeUndefined();
-        expect(f.sendImmediate).not.toHaveBeenCalled();
     });
 });
 
@@ -608,18 +608,16 @@ test("editing ignores unsent context, regeneration reviews only the original ref
         });
         expect(f.sendImmediate).toHaveBeenCalledWith("edit", undefined,
             expect.objectContaining({ request: expect.objectContaining({ context: {} }) }));
-        const problem = "原文档已失效，请移除引用。";
-        f.read.mockResolvedValueOnce({ problems: [problem] });
+        f.read.mockClear();
         await actFlush(async () => {
             await f.session.delivery.send("again", undefined, { regenerateMessageId: "answer" });
         });
-        const proposal = JSON.parse(String(f.read.mock.calls.at(-1)?.[1]?.body));
-        expect(proposal.context).toEqual({
-            mode: "strict", reading: "full", sources: [],
-            references: answer.context?.references,
-        });
-        expect(f.onError).toHaveBeenLastCalledWith(problem);
-        expect(f.sendImmediate).toHaveBeenCalledTimes(1);
+        expect(f.read).not.toHaveBeenCalled();
+        expect(f.sendImmediate).toHaveBeenLastCalledWith("again", undefined, expect.objectContaining({
+            request: expect.objectContaining({ context: expect.objectContaining({
+                mode: "strict", reading: "full", sources: [], references: answer.context?.references,
+            }) }),
+        }));
         expect(f.session.editor.selection.background).toBe("private background");
     });
 });
@@ -661,41 +659,23 @@ test("space handoff honors an empty document list and resets instruction and dra
     });
 });
 
-for (const stage of ["submit", "read"]) {
-    test("new draft detaches late background " + stage, async () => {
-        await withMounted(async ({ render, actFlush }) => {
-            const f = fixture();
-            const submitted = Promise.withResolvers<typeof task>();
-            const result = Promise.withResolvers<ConversationFullData>();
-            if (stage === "submit") f.submit.mockReturnValueOnce(submitted.promise);
-            f.read.mockReturnValue(result.promise);
-            await render(<f.Editor />);
-            await actFlush(() => f.session.delivery.setBackground(true));
-            let sent!: Promise<boolean>;
-            await actFlush(() => { sent = f.session.delivery.send("old"); });
-            expect(f.submit).toHaveBeenCalledOnce();
-            expect(f.session.choice.saving).toBe(true);
-            if (stage === "read") {
-                expect(f.read).toHaveBeenCalledOnce();
-                expect(f.adopt).toHaveBeenCalledWith("old");
-            } else expect(f.adopt).not.toHaveBeenCalled();
-            const before = f.session.editor.draft.identity;
-            await actFlush(() => f.session.create({ draft: "next", notes: [] }));
-            await actFlush(async () => {
-                submitted.resolve(task);
-                result.resolve({
-                    conversation: { id: "old" } as ConversationFullData["conversation"],
-                    messages: [],
-                });
-                await sent;
-            });
-            expect(f.session.waiting).toBeUndefined();
-            expect(f.session.conversation).toBeNull();
-            expect(f.session.editor.draft.identity).not.toBe(before);
-            expect(f.session.editor.draft.current?.text).toBe("next");
-        });
+test("switching drafts detaches a late stream without overwriting the new text", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        const submitted = Promise.withResolvers<boolean>();
+        f.sendImmediate.mockReturnValueOnce(submitted.promise);
+        await render(<f.Editor />);
+        let sent!: Promise<boolean>;
+        await actFlush(() => { sent = f.session.delivery.send("old"); });
+        expect(f.session.choice.saving).toBe(true);
+        const before = f.session.editor.draft.identity;
+        await actFlush(() => f.session.create({ draft: "next", notes: [] }));
+        await actFlush(async () => { submitted.resolve(true); await sent; });
+        expect(f.session.conversation).toBeNull();
+        expect(f.session.editor.draft.identity).not.toBe(before);
+        expect(f.session.editor.draft.current?.text).toBe("next");
     });
-}
+});
 
 test("reselecting an unloaded current route retries the read", async () => {
     await withMounted(async ({ render, actFlush }) => {
@@ -706,23 +686,110 @@ test("reselecting an unloaded current route retries the read", async () => {
     });
 });
 
-test("queued analysis refuses real batches and auto-attaches previewId for single-call analysis", async () => {
-    await withMounted(async ({ render, actFlush }) => {
-        const f = fixture(true, undefined, true);
+test("正在生成时不预检也不排队，空闲时只有全文分析要求预检", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const busy = fixture(true, undefined, true);
+        await render(<busy.Editor />);
+        await actFlush(() => busy.session.editor.update({ reading: "analyze" }));
+        expect(busy.session.delivery.disabled).toBe(true);
+        await actFlush(async () => { expect(await busy.session.delivery.send("next")).toBe(false); });
+        expect(busy.sendImmediate).not.toHaveBeenCalled();
+        expect(busy.read).not.toHaveBeenCalled();
+        await render(null);
+        const f = fixture(true);
         await render(<f.Editor />);
-        await actFlush(() => f.session.delivery.setBackground(true));
         await actFlush(() => f.session.editor.update({ reading: "analyze" }));
         f.read.mockResolvedValueOnce({ problems: [], previewId: "batch", batchInputTokens: 42 });
-        await actFlush(async () => { await f.session.delivery.send("next"); });
-        expect(f.onError).toHaveBeenLastCalledWith(expect.stringContaining("等待上一轮结束后重新预览"));
-        expect(f.submit).not.toHaveBeenCalled();
-        f.read.mockResolvedValueOnce({ problems: [], previewId: "one", batchInputTokens: 0 });
-        await actFlush(async () => { await f.session.delivery.send("next"); });
-        expect(f.submit).toHaveBeenCalledOnce();
-        const firstSubmit = f.submit.mock.calls[0] as unknown as [{ payload: { previewId?: string } }] | undefined;
-        expect(firstSubmit?.[0].payload.previewId).toBe("one");
-    });
-});
+        await actFlush(async () => { expect(await f.session.delivery.send("next")).toBe(true); });
+        expect(f.sendImmediate).toHaveBeenCalledWith("next", undefined,
+            expect.objectContaining({ request: expect.objectContaining({ previewId: "batch" }) }));
+    }));
+
+test("改问后普通文档聊天既不预检也不复用原问题的 previewId", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const f = fixture(true);
+        await render(<f.Editor />);
+        await actFlush(() => f.session.editor.update({ references: [{ type: "document", id: "doc", version: 2 }] }));
+        f.session.delivery.preview({ previewId: "stale" } as ContextPreview, "旧问题");
+        f.read.mockClear();
+        await actFlush(async () => { expect(await f.session.delivery.send("新问题")).toBe(true); });
+        expect(f.read).not.toHaveBeenCalled();
+        expect(f.sendImmediate).toHaveBeenCalledWith("新问题", undefined, expect.objectContaining({
+            request: expect.not.objectContaining({ previewId: expect.anything() }),
+        }));
+    }));
+
+test.each([false, true])("浏览版本不写库，发送前切换分支；冲突=%s", (conflict) =>
+    withMounted(async ({ render, actFlush }) => {
+        const alternate = makeAiMessage({ ...answer, id: "alternate" });
+        const f = fixture(true, undefined, false, undefined, answer, [message, answer, alternate]);
+        await render(<f.Editor />);
+        await actFlush(() => f.session.view.readLeaf("alternate"));
+        await actFlush(() => f.session.editor.onDraftChange("继续"));
+        expect(f.read).not.toHaveBeenCalled();
+        expect(f.session.delivery.disabled).toBe(false);
+        if (conflict) {
+            f.read.mockRejectedValueOnce(new network.ApiError(409, "分支已更新"))
+                .mockResolvedValueOnce({ conversation: { ...f.session.conversation, branchRevision: 3 }, messages: [message, answer, alternate] });
+        } else {
+            f.read.mockResolvedValueOnce({ ...f.session.conversation, activeLeafMessageId: "alternate", branchRevision: 1 });
+        }
+        await actFlush(async () => { expect(await f.session.delivery.send("继续")).toBe(!conflict); });
+        expect(f.read).toHaveBeenNthCalledWith(1, "/api/ai/conversations/c-1", expect.objectContaining({
+            method: "PATCH", body: JSON.stringify({ activeLeafMessageId: "alternate", expectedBranchRevision: 0 }),
+        }));
+        if (conflict) {
+            expect(f.read).toHaveBeenCalledTimes(2);
+            expect(f.sendImmediate).not.toHaveBeenCalled();
+            expect(f.session.editor.draft.current?.text).toBe("继续");
+            expect(f.session.view.notice).toContain("分支已更新");
+        } else {
+            expect(f.sendImmediate).toHaveBeenCalledWith("继续", undefined, expect.objectContaining({
+                request: expect.objectContaining({ parentMessageId: "alternate", expectedActiveLeafMessageId: "alternate", expectedBranchRevision: 1 }),
+            }));
+        }
+    }));
+
+test("空间首页直接发送等待空间接收方解析，且只发送一次", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        const policy = Promise.withResolvers<unknown>();
+        f.read.mockReturnValueOnce(policy.promise);
+        await render(<f.Editor />);
+        await actFlush(() => f.session.create({ draft: "空间问题", spaceId: "space", notes: [], autoSend: true }));
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+        await actFlush(() => policy.resolve({ defaults: { chat: "space-model" } }));
+        expect(f.sendImmediate).toHaveBeenCalledExactlyOnceWith("空间问题", undefined, expect.objectContaining({
+            request: expect.objectContaining({ spaceId: "space", modelId: "space-model" }),
+        }));
+    }));
+
+test.each(["背景", "引用", "附件", "改回原文"])("空间自动发送等待期间编辑%s，保留新草稿而不外发", (edit) =>
+    withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        const policy = Promise.withResolvers<unknown>();
+        f.read.mockReturnValueOnce(policy.promise);
+        await render(<f.Editor />);
+        await actFlush(() => f.session.create({ draft: "空间问题", spaceId: "space", notes: [], autoSend: true }));
+        await actFlush(() => {
+            const { editor } = f.session;
+            if (edit === "背景") editor.update({ background: "尚未确认的材料" });
+            else if (edit === "引用") editor.update({ references: [{ type: "document", id: "new", version: 1 }] });
+            else if (edit === "附件") editor.draft.attachments(1);
+            else {
+                editor.onDraftChange("临时编辑");
+                editor.onDraftChange("空间问题");
+            }
+        });
+        await actFlush(() => policy.resolve({ defaults: { chat: "space-model" } }));
+        expect(f.session.model?.id).toBe("space-model");
+        expect(f.sendImmediate).not.toHaveBeenCalled();
+        expect(f.session.editor.draft.current?.text).toBe("空间问题");
+        if (edit === "背景") expect(f.session.editor.selection.background).toBe("尚未确认的材料");
+        if (edit === "引用") expect(f.session.editor.selection.references?.[0].id).toBe("new");
+        if (edit === "附件") expect(f.session.editor.draft.current?.attachments).toBe(true);
+    }));
+
 
 test("a hidden specialist default never falls through to chat", async () => {
     await withMounted(async ({ render, actFlush }) => {
@@ -964,7 +1031,7 @@ test("重答从原问题重放图片，不继承草稿的排除条件；编辑�
         expect(replay.context?.excludeHistoricalImages).toBeUndefined();
     }));
 
-test("其他分支及未发送草稿中的图片不会改变文字重答接收方，预览校验后直接发送", () =>
+test("其他分支及未发送草稿中的图片不会改变文字重答接收方，无需额外预检", () =>
     withMounted(async ({ render, actFlush }) => {
         const other = makeAiMessage({ ...message, id: "other", parts: [
             { type: "attachment", id: "pic", name: "x.png", mimeType: "image/png" },
@@ -975,12 +1042,12 @@ test("其他分支及未发送草稿中的图片不会改变文字重答接收�
         expect(f.session.model?.id).toBe("model");
         await actFlush(() => f.session.setVision(true));
         expect(f.session.model?.id).toBe("special");
-        f.read.mockResolvedValueOnce({ problems: [], previewId: "plain", model: "model" });
+        f.read.mockClear();
         await actFlush(async () => {
             expect(await f.session.delivery.send("文字", undefined, { regenerateMessageId: "answer" })).toBe(true);
         });
         expect(f.sendImmediate).toHaveBeenCalledWith("文字", undefined, expect.objectContaining({
-            request: expect.objectContaining({ automaticModel: true, modelId: "model", providerId: "p-model", previewId: "plain" }),
+            request: expect.objectContaining({ automaticModel: true, modelId: "model", providerId: "p-model" }),
         }));
         expect(f.session.model?.id).toBe("special");
     }));
@@ -1213,8 +1280,10 @@ test.each(["prov-personal", null])("history with provider %s never defaults to a
                 instruction: null, retryOpen: vi.fn(), sendImmediate, onError: vi.fn(),
                 host: { location: { search: "" } }, leaseOwner: { forget: vi.fn() },
                 ready: true, aiHandoff: null, historyEnabled: true, accountId: "owner",
-                model: sameProvModels.find((m) => m.id === selected) ?? null,
-                modelPinned: resolution.modelPinned, lockedProviderId: resolution.lockedProviderId,
+                recipient: () => ({
+                    model: sameProvModels.find((m) => m.id === selected) ?? null,
+                    modelPinned: resolution.modelPinned, lockedProviderId: resolution.lockedProviderId,
+                }),
                 choice: { value: {}, tools: {}, adopt: vi.fn() },
                 tools: {}, generation: {}, models: sameProvModels,
                 clearReasoning: vi.fn(),
@@ -1294,3 +1363,23 @@ test("已保存对话默认指向不可自动选用的模型时提示重选，�
         expect(f.session.guard).toBe("请选择可用的对话模型。");
         expect(f.session.delivery.disabled).toBe(true);
     }));
+
+test("预览后未改问题正文但修改引用或分支时清空过期 previewId，普通发送不透传旧 ID", async () => {
+    await withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor />);
+        await actFlush(() => {
+            f.session.delivery.preview(
+                { previewId: "old-preview", problems: [] } as unknown as ContextPreview,
+                f.session.delivery.build("总结一下"),
+            );
+        });
+        await actFlush(() => {
+            f.session.editor.update({ references: [{ type: "document", id: "doc-2", version: 1, policy: "once" }] });
+        });
+        await actFlush(async () => { await f.session.delivery.send("总结一下"); });
+        expect(f.sendImmediate).toHaveBeenCalledOnce();
+        const [,, options] = f.sendImmediate.mock.calls[0] as unknown as [string, unknown, { request: { previewId?: string } }];
+        expect(options.request.previewId).toBeUndefined();
+    });
+});

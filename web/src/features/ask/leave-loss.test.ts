@@ -26,7 +26,7 @@ test("switching keeps text drafts of history conversations but not attachments",
     );
     assertEquals(
         needsConfirmation({ ...NOTHING, streaming: true }, "switch"),
-        true,
+        false,
     );
     assertEquals(
         needsConfirmation({ ...NOTHING, temporary: true }, "switch"),
@@ -43,6 +43,16 @@ test("an unsent image is local even in a saved conversation", () => {
     assertEquals(warnsOnUnload(loss), true);
 });
 
+test("仅退出登录会停止可恢复的当前回答和其他会话的生成", () => {
+    for (const work of [{ streaming: true }, { backgroundWork: true }]) {
+        const loss = { ...NOTHING, ...work };
+        assertEquals(needsConfirmation(loss, "switch"), false);
+        assertEquals(needsConfirmation(loss, "close"), false);
+        assertEquals(needsConfirmation(loss, "logout"), true);
+        assertEquals(lossDescriptions(loss, "logout"), ["此账户正在生成和等待生成的内容都将停止。"]);
+    }
+});
+
 test("closing and signing out lose every unsent draft", () => {
     for (const leave of ["close", "logout"] as const) {
         assertEquals(needsConfirmation(NOTHING, leave), false);
@@ -55,14 +65,16 @@ test("closing and signing out lose every unsent draft", () => {
 
 test("leaving the page warns for streams and unsent input only", () => {
     assertEquals(warnsOnUnload({ ...NOTHING, temporary: true }), false);
-    assertEquals(warnsOnUnload({ ...NOTHING, streaming: true }), true);
+    assertEquals(warnsOnUnload({ ...NOTHING, streaming: true }), false);
+    assertEquals(warnsOnUnload({ ...NOTHING, streaming: true, temporary: true }), true);
+    assertEquals(needsConfirmation({ ...NOTHING, streaming: true, cancelOnLeave: true }, "switch"), true);
     assertEquals(warnsOnUnload({ ...NOTHING, draft: true }), true);
     assertEquals(warnsOnUnload({ ...NOTHING, attachments: true }), true);
 });
 
 test("consequences distinguish kept history content from deleted temporary content", () => {
     assertEquals(
-        lossDescriptions({ ...NOTHING, streaming: true }, "close"),
+        lossDescriptions({ ...NOTHING, streaming: true, cancelOnLeave: true }, "close"),
         [
             "回答将中断，已生成内容会保留。",
         ],

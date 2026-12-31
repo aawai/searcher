@@ -1,9 +1,11 @@
 import { useAiSubmission } from "../../lib/use-ai-submission.ts";
 import { Checkbox } from "../../components/ui/checkbox.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { AiSpace } from "@shared/ai/spaces.ts";
 import type { AiConversationDto, AiModelDto } from "@shared/ai/types.ts";
 import type {
     ResearchChannel,
+    ResearchProgressSnapshot,
     ResearchRecord,
     ResearchScope,
     ResearchRequest,
@@ -49,6 +51,9 @@ import { useAiAccess } from "./ai-access.tsx";
 
 interface Props {
     conversation: AiConversationDto | null;
+    initialTaskId?: string;
+    onSubmitted?: (task: TaskSnapshot) => void;
+    toolPreference?: AiSpace["toolPreference"];
     spaceId: string | null;
     sources: readonly SourceVersion[];
     models: readonly AiModelDto[];
@@ -99,7 +104,10 @@ export function ResearchPanel({ onClose, sourceError, ...props }: Props & {
     );
 }
 type Saved = Props & { conversation: AiConversationDto };
-type History = { taskId: string; createdAt: number };
+type History = { taskId: string; createdAt: number; plan: string };
+function historyLabel(h: History) {
+    return h.plan + " · " + new Date(h.createdAt).toLocaleString();
+}
 function Workspace(props: Saved) {
     const can = useAiAccess();
     const canStart =
@@ -107,7 +115,7 @@ function Workspace(props: Saved) {
         (!(props.spaceId || props.conversation.spaceId) ||
             can("spaces", "send"));
     const [history, setHistory] = useState<History[]>([]);
-    const [taskId, setTaskId] = useState<string>();
+    const [taskId, setTaskId] = useState<string | undefined>(props.initialTaskId);
     const [seed, setSeed] = useState<ResearchSeed>();
     const [error, setError] = useState("");
     const [epoch, setEpoch] = useState(0);
@@ -151,7 +159,7 @@ function Workspace(props: Saved) {
                             ...(canStart ? [{ value: "__new__", label: "新研究" }] : []),
                             ...history.map((h) => ({
                                 value: h.taskId,
-                                label: `${new Date(h.createdAt).toLocaleString()} · ${h.taskId.slice(0, 6)}`,
+                                label: historyLabel(h),
                             })),
                         ]}
                         value={current || "__new__"}
@@ -165,7 +173,7 @@ function Workspace(props: Saved) {
                             {canStart && <SelectItem value="__new__">新研究</SelectItem>}
                             {history.map((h) => (
                                 <SelectItem key={h.taskId} value={h.taskId}>
-                                    {`${new Date(h.createdAt).toLocaleString()} · ${h.taskId.slice(0, 6)}`}
+                                    {historyLabel(h)}
                                 </SelectItem>
                             ))}
                         </SelectContent>
@@ -224,6 +232,8 @@ function Plan({
     spaceId,
     sources,
     models,
+    toolPreference,
+    onSubmitted,
     seed,
     start,
 }: Saved & { seed?: ResearchSeed; start: (id: string) => void }) {
@@ -243,7 +253,7 @@ function Plan({
     const model = options.find((m) => m.id === pk);
     const [plan, setPlan] = useState(initial?.plan ?? "");
     const [urls, setUrls] = useState(initial?.pages.join("\n") ?? "");
-    const [web, setWeb] = useState(initial?.web ?? false);
+    const [webChoice, setWeb] = useState(initial?.web);
     const [selected, setChosen] = useState<SourceSelection[]>(
         () => initial?.sources ?? [],
     );
@@ -252,11 +262,16 @@ function Plan({
     const [minutes, setMinutes] = useState(
         (seed?.budget.maxDurationMs ?? 300000) / 60000,
     );
-    const [channel, setChannel] = useState<ResearchChannel | null>(null);
+    const [channel, setChannel] = useState<ResearchChannel | null>();
+    const [channelError, setChannelError] = useState("");
+    const offline = toolPreference === "off";
+    const pending = !offline && channel === undefined && webChoice !== false;
+    const web = !offline && (webChoice ?? !!channel);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const key = useRef({ hash: "", id: "" });
     useEffect(() => {
+        if (offline || channel !== undefined || channelError) return;
         const ac = new AbortController();
         api<{ search: ResearchChannel | null }>(base + "/channel", {
             signal: ac.signal,
@@ -265,11 +280,12 @@ function Plan({
                 if (!ac.signal.aborted) setChannel(r.search);
             })
             .catch((e) => {
-                if (!ac.signal.aborted) setError(e.message);
+                if (ac.signal.aborted) return;
+                setChannelError(e instanceof Error ? e.message : "无法读取全网搜索通道");
             });
         return () => ac.abort();
-    }, []);
-    const pages = urls
+    }, [offline, channel, channelError]);
+    const pages = offline ? [] : urls
         .split("\n")
         .map((t) => t.trim())
         .filter(Boolean);
@@ -278,7 +294,7 @@ function Plan({
         plan,
         pages,
         web,
-        search: web ? channel : null,
+        search: web ? channel ?? null : null,
         sources: chosen.map(asSelection),
         approved: true,
         modelPk: pk,
@@ -310,7 +326,10 @@ function Plan({
                     signal: submissionSignal(),
                 },
             );
-            if (mounted.current) start(task.taskId);
+            if (mounted.current) {
+                onSubmitted?.(task);
+                start(task.taskId);
+            }
         } catch (e) {
             setError(e instanceof Error ? e.message : "无法开始研究");
             setBusy(false);
@@ -330,6 +349,7 @@ function Plan({
             ? "请输入不含账号密码的 HTTPS 地址，每行不超过 2048 个字符。"
             : "";
     const invalid =
+        pending ||
         !model ||
         !plan.trim() ||
         !!pageError ||
@@ -382,12 +402,15 @@ function Plan({
                 <Textarea
                     rows={3}
                     placeholder="https://example.org/report"
-                    value={urls}
+                    disabled={offline}
+                    value={offline ? "" : urls}
                     onInput={(e) => setUrls(e.currentTarget.value)}
                 />
             </label>
             <label className="research-check">
                 <Checkbox
+                    disabled={offline}
+                    indeterminate={pending && webChoice === undefined}
                     checked={web}
                     onCheckedChange={(next) => setWeb(next)}
                 />
@@ -395,15 +418,22 @@ function Plan({
             </label>
             {pageError && <p role="alert">{pageError}</p>}
             <p>
+                {offline && "空间已关闭联网，请选择资料。"}
                 {!!pages.length && "指定网页只允许同源重定向。"}
-                {web
+                {pending ? channelError ? null : "正在读取全网搜索通道…" : !offline && (web
                     ? channel
                         ? "仅研究计划发送给 " +
                           channel.name +
                           "，不发送文件或历史。"
                         : "没有可用的外部搜索通道，请关闭全网搜索。"
-                    : pages.length ? "仅访问指定站点，不搜索全网。" : "不访问网页或搜索全网。"}
+                    : pages.length ? "仅访问指定站点，不搜索全网。" : "不访问网页或搜索全网。")}
             </p>
+            {pending && channelError && (
+                <p role="alert">
+                    {channelError} <Button onClick={() => setChannelError("")}>重试</Button>
+                    <Button onClick={() => setWeb(false)}>不搜索全网</Button>
+                </p>
+            )}
             <div className="flex flex-col gap-1">
                 <span className="text-sm font-medium">核验模型</span>
                 <Select
@@ -426,8 +456,8 @@ function Plan({
             </div>
             <p>
                 核验模型将收到计划和所选资料、网页的标题与摘录。
-                预计 {estimatedCalls} 次调用（网页 {pages.length}、搜索 {Number(web)}、核验 1），
-                每次重定向另计。暂停计入时长。
+                {!pending && <>预计 {estimatedCalls} 次调用（网页 {pages.length}、搜索 {Number(web)}、核验 1），每次重定向另计。</>}
+                暂停计入时长。
             </p>
             <details>
                 <summary>调整上限 · 最多 {calls} 次调用，{minutes} 分钟</summary>
@@ -458,7 +488,7 @@ function Plan({
             </details>
             {invalidLimits ? (
                 <p role="alert">请展开调整上限，填写 1–42 次调用和 1–10 分钟的整数。</p>
-            ) : calls < estimatedCalls && (
+            ) : !pending && calls < estimatedCalls && (
                 <p role="status">调用上限低于预计次数，可能只能保留部分证据，无法完成核验。</p>
             )}
             {error && <p role="alert">{error}</p>}
@@ -473,6 +503,127 @@ function Plan({
         </fieldset>
     );
 }
+export function StopResearch({ stop, setStop, onConfirm }: {
+    stop: boolean;
+    setStop: (open: boolean) => void;
+    onConfirm: () => void;
+}) {
+    return (
+        <AlertDialog open={stop} onOpenChange={setStop}>
+            <AlertDialogContent>
+                <AlertDialogHeader>
+                    <AlertDialogTitle>中止研究？</AlertDialogTitle>
+                    <AlertDialogDescription>
+                        保留已完成的证据。已发送的请求无法撤回，中止后无法恢复。
+                    </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                    <AlertDialogCancel>取消</AlertDialogCancel>
+                    <AlertDialogAction onClick={onConfirm}>
+                        中止研究
+                    </AlertDialogAction>
+                </AlertDialogFooter>
+            </AlertDialogContent>
+        </AlertDialog>
+    );
+}
+
+export function ResearchProgress({ taskId, onDetails }: {
+    taskId: string;
+    onDetails: (taskId: string) => void;
+}) {
+    const can = useAiAccess();
+    const [snapshot, setSnapshot] = useState<ResearchProgressSnapshot>();
+    const [busy, setBusy] = useState(false);
+    const [stop, setStop] = useState(false);
+    const [error, setError] = useState("");
+    const [denied, setDenied] = useState(false);
+    const [epoch, setEpoch] = useState(0);
+    const [controlError, setControlError] = useState("");
+    const path = base + "/" + encodeURIComponent(taskId);
+    const controlSignal = useAiSubmission(JSON.stringify([
+        taskId, can("research", "send"), can("spaces", "send"), can("knowledge", "send"),
+    ]));
+    useEffect(() => {
+        if (busy || denied) return;
+        const ac = new AbortController();
+        let timer: ReturnType<typeof setTimeout>;
+        async function refresh() {
+            try {
+                const next = await api<ResearchProgressSnapshot>(path + "?view=progress", { signal: ac.signal });
+                if (ac.signal.aborted) return;
+                setSnapshot(next);
+                setError("");
+                if (isTaskActive(next.status)) timer = setTimeout(refresh, 2000);
+            } catch (e) {
+                if (ac.signal.aborted) return;
+                setSnapshot(undefined);
+                setStop(false);
+                setDenied(inaccessible(e));
+                setError(e instanceof Error ? e.message : "无法读取研究进度");
+            }
+        }
+        void refresh();
+        return () => {
+            ac.abort();
+            clearTimeout(timer);
+        };
+    }, [path, busy, denied, epoch]);
+    async function control(action: "pause" | "cancel") {
+        if (busy || !snapshot) return;
+        setBusy(true);
+        setControlError("");
+        try {
+            if (action === "cancel") {
+                await api("/api/ai/tasks/" + encodeURIComponent(taskId) + "/cancel", { method: "POST" });
+            } else {
+                await api(path + "/control", {
+                    ...json("POST", { paused: !snapshot.paused, revision: snapshot.revision }),
+                    signal: controlSignal(),
+                });
+            }
+        } catch (e) {
+            setDenied(inaccessible(e));
+            setControlError(e instanceof Error ? e.message : "操作失败");
+        } finally {
+            setSnapshot(undefined);
+            setBusy(false);
+        }
+    }
+    if (snapshot && !isTaskActive(snapshot.status)) return null;
+    const canResume = can("research", "send") && (!snapshot?.inSpace || can("spaces", "send")) &&
+        (!snapshot?.hasSources || can("knowledge", "send"));
+    return (
+        <section className="research-progress" aria-label="深度研究">
+            <span role="status">
+                深度研究 · {snapshot ? (
+                    <>{snapshot.status === "cancel_requested" ? status.cancel_requested
+                        : snapshot.paused ? "已暂停" : snapshot.step || status[snapshot.status]}
+                        {" · "}{snapshot.evidenceCount} 条证据</>
+                ) : busy ? "更新中…" : error ? "未取得进度" : "读取进度中…"}
+            </span>
+            {!denied && <Button variant="ghost" onClick={() => onDetails(taskId)}>详情</Button>}
+            {snapshot && snapshot.status !== "cancel_requested" && <>
+                {(!snapshot.paused || canResume) && (
+                    <Button variant="ghost" disabled={busy} onClick={() => control("pause")}>
+                        {snapshot.paused ? "恢复" : "暂停"}
+                    </Button>
+                )}
+                <Button variant="ghost-danger" disabled={busy} onClick={() => setStop(true)}>中止</Button>
+                <StopResearch stop={stop} setStop={setStop} onConfirm={() => control("cancel")} />
+            </>}
+            {(error || controlError) && <span role="alert">{error || controlError}</span>}
+            {error && !denied && (
+                <Button variant="ghost" onClick={() => setEpoch((v) => v + 1)}>重试</Button>
+            )}
+        </section>
+    );
+}
+
+function inaccessible(error: unknown) {
+    return error instanceof ApiError && [401, 403, 404, 410, 423].includes(error.code);
+}
+
 type RunProps = Saved & { taskId: string; restart: (r: ResearchRecord) => void };
 function AuthorizedRun(props: RunProps) {
     const [scope, setScope] = useState<readonly SourceSelection[]>();
@@ -513,6 +664,7 @@ function Run({
     const [epoch, setEpoch] = useState(0);
     const path = base + "/" + encodeURIComponent(taskId);
     const deadline = r?.task.expiresAt;
+    const [denied, setDenied] = useState(false);
     const controlSignal = useAiSubmission(JSON.stringify([
         taskId, can("research", "send"), can("spaces", "send"), can("knowledge", "send"),
     ]));
@@ -525,7 +677,7 @@ function Run({
         return () => clearTimeout(timer);
     }, [deadline]);
     useEffect(() => {
-        if (busy) return;
+        if (busy || denied) return;
         const ac = new AbortController();
         let timer: ReturnType<typeof setTimeout>;
         async function load() {
@@ -547,8 +699,10 @@ function Run({
             } catch (e) {
                 if (!ac.signal.aborted) {
                     setRecord(undefined);
-                    if (e instanceof ApiError && (e.code === 403 || e.code === 404))
+                    if (inaccessible(e)) {
+                        setDenied(true);
                         revoke();
+                    }
                     setError(e instanceof Error ? e.message : "无法读取报告");
                 }
             }
@@ -558,7 +712,7 @@ function Run({
             clearTimeout(timer);
             ac.abort();
         };
-    }, [path, busy, epoch, onScope]);
+    }, [path, busy, denied, epoch, onScope]);
     function revoke() {
         setRecord(undefined);
         setEdit(undefined);
@@ -571,8 +725,10 @@ function Run({
         try {
             await fn();
         } catch (e) {
-            if (e instanceof ApiError && (e.code === 403 || e.code === 404))
+            if (inaccessible(e)) {
+                setDenied(true);
                 revoke();
+            }
             setError(e instanceof Error ? e.message : "操作失败");
         } finally {
             setBusy(false);
@@ -582,14 +738,14 @@ function Run({
     const warning = error && (
         <p role="alert">
             {error}{" "}
-            <Button
+            {!denied && <Button
                 onClick={() => {
                     setError("");
                     setEpoch((v) => v + 1);
                 }}
             >
                 刷新
-            </Button>
+            </Button>}
         </p>
     );
     if (!r) return warning || <p>读取中…</p>;
@@ -778,31 +934,11 @@ function Run({
                     )}
                 </fieldset>
             )}
-            <AlertDialog open={stop} onOpenChange={setStop}>
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>中止研究？</AlertDialogTitle>
-                        <AlertDialogDescription>
-                            保留已完成的证据。已发送的请求无法撤回，中止后无法恢复。
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel>取消</AlertDialogCancel>
-                        <AlertDialogAction
-                            onClick={() =>
-                                act(async () => {
-                                    await api(
-                                        "/api/ai/tasks/" + taskId + "/cancel",
-                                        { method: "POST" },
-                                    );
-                                })
-                            }
-                        >
-                            中止研究
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
+            <StopResearch stop={stop} setStop={setStop} onConfirm={() =>
+                act(async () => {
+                    await api("/api/ai/tasks/" + encodeURIComponent(taskId) + "/cancel", { method: "POST" });
+                })
+            } />
             {r.evidence.map((e) => (
                 <details key={e.key}>
                     <summary>

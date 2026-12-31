@@ -1,3 +1,4 @@
+import { ResearchProgress } from "./ResearchPanel.tsx";
 import { ThreadPrimitive } from "@assistant-ui/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useCommittedRef } from "../../lib/use-committed-ref.ts";
@@ -284,6 +285,10 @@ export function SearcherThread({
     }, [hasConversationMap, mapTurns, onActiveTurnChange, viewportRef]);
 
     const hasModels = composerProps.models.length > 0;
+    const { session } = composerProps;
+    const research = session?.liveTask?.kind === "research" && !session.view.side ? (
+        <ResearchProgress key={session.liveTask.taskId} taskId={session.liveTask.taskId} onDetails={session.setResearchId} />
+    ) : null;
     const jumpToLatest = (
         <Button
             variant="outline"
@@ -350,6 +355,7 @@ export function SearcherThread({
                             )}
                         </div>
 
+                        {research}
                         {imageOnlyActions}
                         {!imageOnlyActions && (hasModels || modelsLoaded) && (
                             <div className="ask-empty-composer-wrap w-full">
@@ -390,6 +396,7 @@ export function SearcherThread({
                         <ThreadPrimitive.Messages
                             components={THREAD_MESSAGE_COMPONENTS}
                         />
+                        {research}
                         {isAwaitingMeta && (
                             <div
                                 className="ask-assistant-msg-container mx-auto flex w-full min-w-0 flex-col gap-3"

@@ -21,11 +21,8 @@
         min-width: 0;
         flex-shrink: 0;
     }
-    & [data-ask-action="comparison-advanced"] {
-        align-self: flex-start;
-        white-space: normal;
-        height: auto;
-        min-height: 44px;
+    & [data-ask-action="comparison-send"] {
+        margin-block-start: var(--space-2);
     }
     & [role="tablist"] {
         display: flex;

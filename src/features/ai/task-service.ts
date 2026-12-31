@@ -46,6 +46,7 @@ import {
     abandon,
     assertVisible,
     digest,
+    discardEmptyImageConversation,
     expire,
     identity,
     retentionMs,
@@ -69,6 +70,10 @@ export type {
     TaskIdentity,
     TaskTarget,
 } from "./task-executor.ts";
+
+function changesConversation(kind: string) {
+    return kind === "chat" || kind === "research" || kind === "image-generation" || kind === "image-editing";
+}
 
 function compatible(target: TaskTarget, next: TaskTarget) {
     if (
@@ -181,6 +186,7 @@ export class AiTaskService {
     async revokeUser(userId: string, purged?: readonly Pick<TaskRow, "id" | "status">[]) {
         this.#revocations.set(userId, (this.#revocations.get(userId) ?? 0) + 1);
         // Soft deletion already terminalized the rows in the account transaction.
+        const removed: string[] = [];
         const rows = purged ?? await this.#store.nativeTransaction((db) => {
             const rows = db
                 .prepare(
@@ -188,7 +194,10 @@ export class AiTaskService {
                 )
                 .all(userId) as Pick<TaskRow, "id" | "status">[];
             for (const row of rows) {
-                if (row.status === "queued") abandon(db, row.id);
+                if (row.status === "queued") {
+                    abandon(db, row.id);
+                    if (discardEmptyImageConversation(db, userId, row.id)) removed.push(row.id);
+                }
                 db.prepare(
                     `update ai_tasks set status=?,reason='账户已退出，任务已停止',updated_at=?,seq=seq+1 where id=?`,
                 ).run(
@@ -199,6 +208,7 @@ export class AiTaskService {
             }
             return rows;
         });
+        for (const id of removed) publishAiChange(userId, "conversation", id);
         for (const { id, status } of rows) {
             if (!isTaskActive(status)) continue;
             this.#running.get(id)?.abort();
@@ -379,8 +389,9 @@ export class AiTaskService {
             assertVisible(db, userId, row.conversation_id, now);
             const p: ImageRequest = JSON.parse(row.payload_json);
             const progress = row.progress_json && JSON.parse(row.progress_json);
-            // A temporary first request already owns a conversation and a lease.
-            if (row.conversation_id !== (p.conversationId ?? (p.historyEnabled ? null : id)) ||
+            // Existing unbound history failures predate submit-time binding.
+            const bound = p.conversationId ?? (p.historyEnabled && row.conversation_id === null ? null : id);
+            if (row.conversation_id !== bound ||
                 row.conversation_id !== scope.conversationId || p.spaceId !== scope.spaceId ||
                 p.historyEnabled !== scope.historyEnabled || p.expectedRevision !== scope.expectedRevision ||
                 p.expectedBranchRevision !== scope.expectedBranchRevision ||
@@ -401,8 +412,10 @@ export class AiTaskService {
                 if (raw !== original.raw || kind !== original.kind || !executor.guard) throw missing();
                 guardTaskStage(db, userId, kind, payload, target);
                 executor.guard(db, { userId, taskId: id, payload }, "submit");
-                const { prompt, edit, sourceId, modelPk, size } = payload;
-                return { prompt, edit, sourceId, modelPk, size, count: 1 as const };
+                const { edit, sourceId, modelPk } = payload;
+                const first = payload.items?.[0];
+                return { prompt: first?.prompt ?? payload.prompt, edit, sourceId, modelPk,
+                    size: first?.size ?? payload.size, count: 1 as const };
             });
         } catch (error) {
             if (error instanceof AiServiceError) throw missing();
@@ -559,6 +572,7 @@ export class AiTaskService {
             assertVisible(db, userId, row.conversation_id, this.#now());
             if (row.status !== "queued" && row.status !== "running")
                 return null;
+            const removed = row.status === "queued" && discardEmptyImageConversation(db, userId, id);
             if (row.status === "queued") abandon(db, id);
             db.prepare(
                 `update ai_tasks set status=?,updated_at=?,seq=seq+1 where id=?`,
@@ -567,9 +581,10 @@ export class AiTaskService {
                 this.#now(),
                 id,
             );
-            return row.status;
+            return { status: row.status, removed };
         });
         if (changed) {
+            if (changed.removed) publishAiChange(userId, "conversation", id);
             this.#running.get(id)?.abort();
             this.#notify(userId, id);
             this.#kick();
@@ -579,7 +594,7 @@ export class AiTaskService {
         } catch (error) {
             if (!chat || !changed || !(error instanceof AiServiceError) || error.statusCode !== 404)
                 throw error;
-            return { taskId: id, status: changed === "queued" ? "cancelled" : "cancel_requested", redacted: true };
+            return { taskId: id, status: changed.status === "queued" ? "cancelled" : "cancel_requested", redacted: true };
         }
     }
     async recover() {
@@ -603,26 +618,30 @@ export class AiTaskService {
                         `select status from ai_task_attempts where task_id=? and status not in ('prepared','released') limit 1`,
                     )
                     .get(row.id);
+                const stagedImage = (row.kind === "image-generation" || row.kind === "image-editing") &&
+                    db.prepare("SELECT 1 FROM ai_messages WHERE task_id=? AND status='streaming'").get(row.id);
                 const uncertain =
-                    (dispatched || row.status === "cancel_requested") &&
+                    (dispatched || stagedImage || row.status === "cancel_requested") &&
                     abandon(db, row.id);
                 const status =
                     row.status === "cancel_requested"
                         ? "cancelled"
                         : uncertain
                           ? "unknown"
-                          : dispatched
+                          : dispatched || stagedImage
                             ? "partial"
                             : "queued";
-                if (status !== "queued")
+                if (status !== "queued") {
                     executor?.interrupt?.(db, identity(row));
+                    if (!stagedImage) discardEmptyImageConversation(db, row.user_id, row.id);
+                }
                 db.prepare(
                     `update ai_tasks set status=?,reason=?,seq=seq+1,generation=generation+1,progress_json=case when ?='queued' then null else progress_json end,updated_at=? where id=?`,
                 ).run(
                     status,
                     uncertain
                         ? "服务中断，结果未知，请核对任务状态"
-                        : dispatched
+                        : dispatched || stagedImage
                           ? "服务中断，未重复派发"
                           : null,
                     status,
@@ -633,6 +652,8 @@ export class AiTaskService {
             return rows;
         });
         for (const row of changed) {
+            if (changesConversation(row.kind) && row.conversation_id)
+                publishAiChange(row.user_id, "conversation", row.conversation_id);
             this.#notify(row.user_id, row.id);
         }
         this.#kick();
@@ -909,7 +930,7 @@ export class AiTaskService {
                             db.prepare(
                                 `update ai_tasks set status='failed',reason='并发额度为零，已暂停',updated_at=?,seq=seq+1 where id=?`,
                             ).run(this.#now(), id);
-                            return null;
+                            return discardEmptyImageConversation(db, userId, id) ? false : null;
                         }
                     }
                     const now = this.#now();
@@ -922,6 +943,7 @@ export class AiTaskService {
                 if (claim === undefined) continue;
                 this.#notify(userId, id);
                 if (!claim) {
+                    if (claim === false) publishAiChange(userId, "conversation", id);
                     this.#dirty = true;
                     continue;
                 }
@@ -1232,7 +1254,7 @@ export class AiTaskService {
                     this.#now(),
                     id,
                 );
-                if (row.kind === "chat")
+                if (changesConversation(row.kind))
                     changedConversation = current.conversation_id;
             });
         } catch (error) {
@@ -1254,8 +1276,9 @@ export class AiTaskService {
                 // changed back since the async check. Receipts are independent.
                 if (completion && row.kind === "chat")
                     db.prepare("UPDATE ai_tasks SET progress_json=NULL, result_id=NULL WHERE id=?").run(id);
-                executor?.interrupt?.(db, input);
                 const unknown = abandon(db, id);
+                executor?.interrupt?.(db, input);
+                if (current.conversation_id === id) discardEmptyImageConversation(db, userId, id);
                 const cancelled = current.status === "cancel_requested";
                 const status = cancelled
                     ? "cancelled"
@@ -1280,7 +1303,7 @@ export class AiTaskService {
                     this.#now(),
                     id,
                 );
-                if (row.kind === "chat" && current.conversation_id)
+                if (changesConversation(row.kind) && current.conversation_id)
                     changedConversation = String(current.conversation_id);
             });
         } finally {

@@ -1,4 +1,5 @@
 import sharp from "sharp";
+import { geminiRatios, imageRatios, isCustomImageSize, openAiImageSize } from "@shared/ai/image-studio.ts";
 import type { ProviderProtocol } from "@shared/ai/provider-protocol.ts";
 import { normalizeBaseUrl, openAIUsage } from "./client.ts";
 import { geminiUsage } from "./native-client.ts";
@@ -10,9 +11,18 @@ import { AiServiceError } from "./errors.ts";
 import type { AttemptUsage } from "./task-executor.ts";
 
 export const imageSizes = {
-    openai: ["1024x1024", "1536x1024", "1024x1536"],
-    gemini: ["1:1", "4:3", "3:4", "16:9", "9:16"],
+    openai: ["1024x1024", "1536x1024", "1024x1536", ...imageRatios],
+    gemini: [...geminiRatios.slice(1), "auto"],
 };
+
+export function protocolImageSize(protocol: keyof typeof imageSizes, size: string) {
+    if (size === "auto") return undefined;
+    if (protocol === "openai") {
+        const pixels = openAiImageSize(size);
+        if (isCustomImageSize(pixels)) return pixels;
+    } else if (geminiRatios.some((ratio) => ratio === size)) return size;
+    throw new AiServiceError("模型不支持此图片尺寸");
+}
 export const maxImageBytes = 8 * 1024 * 1024;
 export type Original = { bytes: Uint8Array<ArrayBuffer>; mimeType: string };
 export async function validateOriginal(
@@ -48,7 +58,6 @@ export function requestOriginal(input: {
         modelId: model,
         protocol,
         prompt,
-        size,
         reference,
         signal,
         fetchFn,
@@ -58,6 +67,7 @@ export function requestOriginal(input: {
     if (input.providerProtocol !== "openai-compatible" && !(native && protocol === "gemini"))
         throw new AiServiceError("模型不支持此图片协议");
     if (!apiKey.trim()) throw new AiServiceError("请检查服务商的认证配置");
+    const size = protocolImageSize(protocol, input.size);
     const headers = new Headers({ Authorization: "Bearer " + apiKey });
     let target: string, body: BodyInit;
     if (protocol === "gemini") {
@@ -81,7 +91,7 @@ export function requestOriginal(input: {
             contents: [{ role: "user", parts }],
             generationConfig: {
                 responseModalities: ["IMAGE"],
-                imageConfig: { aspectRatio: size },
+                imageConfig: size ? { aspectRatio: size } : undefined,
             },
         });
     } else {
@@ -93,7 +103,7 @@ export function requestOriginal(input: {
             const form = new FormData();
             form.set("prompt", prompt);
             form.set("model", model);
-            form.set("size", size);
+            if (size) form.set("size", size);
             form.set("n", "1");
             form.set(
                 "image",

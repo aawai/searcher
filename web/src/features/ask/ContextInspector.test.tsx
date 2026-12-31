@@ -194,7 +194,7 @@ test("关闭不请求，草稿变化废弃过时预览，未授权时不擅自�
                 );
                 await ctx.render(view("old"));
                 expect(calls).toEqual([]);
-                expect(ctx.mustQuery('[data-ask-action="context"]').getAttribute("aria-label")).toBe("发送范围");
+                expect(ctx.mustQuery('[data-ask-action="context"]').getAttribute("aria-label")).toBe("高级上下文，发送范围");
                 await ctx.actFlush(() =>
                     ctx.mustQuery('[data-ask-action="context"]').click(),
                 );
@@ -476,7 +476,7 @@ test("刷新核对保留手工摘要，分支变化要求重新核对", async ()
                 <button ref={fallback}>更多对话操作</button>
                 <ContextInspector conversation={{ ...conversation, branchRevision }}
                     messages={[makeAiMessage({ id: "a", role: "assistant" })]}
-                    hideTrigger={!background} fallbackFocus={fallback}
+                    hideWhenEmpty fallbackFocus={fallback}
                     request={{ message: "", conversationId: conversation.id, context: { background } }} epoch={0}
                     onPreview={vi.fn()} onChange={vi.fn()} onRefresh={vi.fn()}
                     onOpenMessage={vi.fn()} onOpenDocument={vi.fn()} onCarry={vi.fn()} />
@@ -534,6 +534,20 @@ test("全文分析展示获准的调用总上限，普通预览保留估算语�
     }));
 
 
+test.each(["message", "conversation"] as const)("仅引用 %s 时可从高级上下文查看发送范围", (type) =>
+    withMounted(async (ctx) => {
+        await ctx.render(
+            <EscapeLayerProvider>
+                <ContextInspector conversation={null} messages={[]} hideWhenEmpty
+                    request={{ message: "", context: { references: [{ type, id: "old" }] } }} epoch={0}
+                    onPreview={vi.fn()} onChange={vi.fn()} onRefresh={vi.fn()}
+                    onOpenMessage={vi.fn()} onOpenDocument={vi.fn()} onCarry={vi.fn()} />
+            </EscapeLayerProvider>,
+        );
+        const trigger = ctx.mustQuery('button[aria-label="高级上下文，发送范围，已添加资料 1"]');
+        expect(trigger.textContent).toContain("高级上下文");
+    }));
+
 test("主动选择结合联网即开启搜索并保留已选版本", () =>
     withMockFetch(async () => okEnvelopeResponse(preview), () => withMounted(async (ctx) => {
         const enable = vi.fn();
@@ -557,8 +571,8 @@ test("主动选择结合联网即开启搜索并保留已选版本", () =>
             </EscapeLayerProvider>,
         );
         const trigger = ctx.mustQuery('[data-ask-action="context"]');
-        expect(trigger.textContent).toBe("1");
-        expect(trigger.getAttribute("aria-label")).toContain("已添加资料 1");
+        expect(trigger.textContent).toContain("严格引文");
+        expect(trigger.getAttribute("aria-label")).toBe("严格引文，发送范围，已添加资料 1");
         await ctx.actFlush(() => trigger.click());
         expect(ctx.query('[aria-label="搜索历史"]')).toBeNull();
         const choose = async () => {

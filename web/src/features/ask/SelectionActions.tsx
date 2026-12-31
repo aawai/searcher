@@ -1,3 +1,4 @@
+import { Button } from "../../components/ui/button.tsx";
 import { Checkbox } from "../../components/ui/checkbox.tsx";
 import { useAiAccess } from "./ai-access.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -111,7 +112,7 @@ export function SelectionActions({
     includePrefix,
 }: {
     includePrefix?: boolean;
-    onAction: (action: SelectionAction, selection: AnswerSelection) => void;
+    onAction: (action: SelectionAction, selection: AnswerSelection, rect?: DOMRect) => void;
 }) {
     const can = useAiAccess();
     const marker = useRef<HTMLSpanElement>(null);
@@ -200,7 +201,8 @@ export function SelectionActions({
         )
             return;
         scope.ownerDocument.getSelection()?.removeAllRanges();
-        onAction(action, current);
+        if (action === "save") onAction(action, current, pick.rect);
+        else onAction(action, current);
     }
     return (
         <>
@@ -224,36 +226,36 @@ export function SelectionActions({
                         }}
                     >
                         {can("chat", "send") && (
-                            <button type="button" onClick={() => apply("ask")}>
+                            <Button variant="ghost" size="sm" type="button" onClick={() => apply("ask")}>
                                 {labels.ask}
-                            </button>
+                            </Button>
                         )}
-                        <button type="button" onClick={() => apply("copy")}>
+                        <Button variant="ghost" size="sm" type="button" onClick={() => apply("copy")}>
                             {labels.copy}
-                        </button>
-                        <button
+                        </Button>
+                        <Button variant="ghost" size="sm"
                             type="button"
                             aria-expanded={!!pick.expanded}
                             onClick={() => setPick({ ...pick, expanded: !pick.expanded })}
                         >
                             更多
-                        </button>
+                        </Button>
                         {pick.expanded && (
                             <div className="flex w-full flex-wrap border-t border-[var(--border-subtle)]">
                                 {can("chat", "send") &&
                                     (["side", "explain", "translate", "rewrite", "verify"] as const)
                                         .map((action) => (
-                                            <button
+                                            <Button variant="ghost" size="sm"
                                                 key={action}
                                                 type="button"
                                                 onClick={() => apply(action)}
                                             >
                                                 {labels[action]}
-                                            </button>
+                                            </Button>
                                         ))}
-                                <button type="button" onClick={() => apply("save")}>
+                                <Button variant="ghost" size="sm" type="button" onClick={() => apply("save")}>
                                     {labels.save}
-                                </button>
+                                </Button>
                             </div>
                         )}
                     </div>,
@@ -275,17 +277,17 @@ export function SideThreadActions({
     onBring: (ids: string[]) => void;
 }) {
     const [selected, setSelected] = useState<string[]>([]);
-    const [modal, setModal] = useState<"discard" | "preview" | null>(null);
+    const [discard, setDiscard] = useState(false);
     const chosen = conclusions.filter((c) => selected.includes(c.id));
     return (
         <div className="ask-side-actions">
-            <button
+            <Button variant="ghost" size="sm"
                 type="button"
                 data-ask-action="return-from-side"
                 onClick={onReturn}
             >
                 返回原对话
-            </button>
+            </Button>
             {!!conclusions.length && (
                 <details>
                     <summary>选择结论</summary>
@@ -306,54 +308,31 @@ export function SideThreadActions({
                             {c.text.slice(0, 120)}
                         </label>
                     ))}
-                    <button
+                    <Button variant="ghost" size="sm"
                         type="button"
                         disabled={!chosen.length}
-                        onClick={() => setModal("preview")}
+                        data-ask-action="bring-side"
+                        onClick={() => onBring(chosen.map((c) => c.id))}
                     >
-                        预览带回内容
-                    </button>
+                        引用到原对话
+                    </Button>
                 </details>
             )}
-            <button type="button" onClick={() => setModal("discard")}>
+            <Button variant="ghost" size="sm" type="button" onClick={() => setDiscard(true)}>
                 丢弃本次讨论
-            </button>
-            <AlertDialog
-                open={!!modal}
-                onOpenChange={(open) => {
-                    if (!open) setModal(null);
-                }}
-            >
+            </Button>
+            <AlertDialog open={discard} onOpenChange={setDiscard}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
-                        <AlertDialogTitle>
-                            {modal === "discard"
-                                ? "丢弃本次讨论？"
-                                : "带回选中结论？"}
-                        </AlertDialogTitle>
+                        <AlertDialogTitle>丢弃本次讨论？</AlertDialogTitle>
                         <AlertDialogDescription>
-                            {modal === "discard"
-                                ? "本次单独讨论将被删除，原对话不受影响。"
-                                : "仅将下列内容带回原对话，不会自动发送。"}
+                            本次单独讨论将被删除，原对话不受影响。
                         </AlertDialogDescription>
                     </AlertDialogHeader>
-                    {modal === "preview" && (
-                        <pre className="ask-draft-preview">
-                            {chosen.map((c) => c.text).join("\n\n")}
-                        </pre>
-                    )}
                     <AlertDialogFooter>
                         <AlertDialogCancel>取消</AlertDialogCancel>
-                        <AlertDialogAction
-                            disabled={modal === "preview" && !chosen.length}
-                            onClick={() => {
-                                if (modal === "discard") onDiscard();
-                                else if (chosen.length)
-                                    onBring(chosen.map((c) => c.id));
-                                setModal(null);
-                            }}
-                        >
-                            {modal === "discard" ? "丢弃" : "带回原对话"}
+                        <AlertDialogAction data-agent-confirm="丢弃本次讨论" onClick={onDiscard}>
+                            丢弃
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>

@@ -6,6 +6,7 @@ import type {
     ResearchRequest,
     ResearchScope,
 } from "@shared/ai/research.ts";
+import type { MessageContentPart } from "@shared/ai/types.ts";
 import type { MessageContext } from "@shared/ai/context.ts";
 import { retentionMs } from "./task-state.ts";
 import { AiServiceError } from "./errors.ts";
@@ -280,6 +281,7 @@ export function saveReport(
     userId: string,
     taskId: string,
     now: number,
+    mode: "manual" | "commit" = "manual",
 ) {
     const { state: s, messageId } = readRecord(db, userId, taskId, now);
     const p = s.request;
@@ -294,12 +296,12 @@ export function saveReport(
             "select status,provider_id,model_id from ai_tasks where user_id=? and id=?",
         )
         .get(userId, taskId);
-    if (
-        !task ||
-        ["running", "queued", "cancel_requested"].includes(String(task.status))
-    )
+    // The executor commits the report before the task's terminal update in the same transaction.
+    if (!task || (mode === "commit"
+        ? task.status !== "running" || !s.finished || s.paused
+        : ["running", "queued", "cancel_requested"].includes(String(task.status))))
         throw new AiServiceError("请先停止研究", 409);
-    if (task.status !== "succeeded" && task.status !== "partial")
+    if (mode === "manual" && task.status !== "succeeded" && task.status !== "partial")
         s.finished = false;
     const retrieved = s.evidence.flatMap((e) => (e.anchor ? [e.anchor] : []));
     const context: MessageContext = {
@@ -348,8 +350,18 @@ export function saveReport(
     };
     const mid = crypto.randomUUID();
     const body = report(s, false);
+    const parts: MessageContentPart[] = [
+        { type: "research-report", taskId, title: p.plan, evidenceCount: s.evidence.length },
+    ];
+    // Preserve web attribution without retaining excerpts, URL parameters or page titles.
+    const sources = s.evidence.flatMap(({ key, url }) => {
+        if (!url) return [];
+        const { origin, hostname, pathname } = new URL(url);
+        return [{ type: "web" as const, title: key + " · " + hostname, url: origin + pathname }];
+    });
+    if (sources.length) parts.push({ type: "sources", sources });
     db.prepare(
-        "insert into ai_messages(id,conversation_id,parent_message_id,role,content,status,provider_id,model_id,task_id,context_json,projection,input_tokens,output_tokens,created_at) select ?,id,active_leaf_message_id,'assistant',?,?,(select id from ai_providers where id=?),?,?,?,?,?,?,? from ai_conversations where id=? and user_id=?",
+        "insert into ai_messages(id,conversation_id,parent_message_id,role,content,status,provider_id,model_id,task_id,context_json,parts_json,projection,input_tokens,output_tokens,created_at) select ?,id,active_leaf_message_id,'assistant',?,?,(select id from ai_providers where id=?),?,?,?,?,?,?,?,? from ai_conversations where id=? and user_id=?",
     ).run(
         mid,
         body,
@@ -358,6 +370,7 @@ export function saveReport(
         context.model,
         taskId,
         JSON.stringify(context),
+        JSON.stringify(parts),
         projectMessage(
             "assistant",
             [p.plan, s.analysis, s.disputes].filter(Boolean).join("\n\n"),

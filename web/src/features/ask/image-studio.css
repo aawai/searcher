@@ -12,16 +12,13 @@
     overflow: auto;
     overscroll-behavior: contain;
     text-align: start;
-    background: var(--background);
+    background: var(--surface-l3);
     line-height: 1.5;
 }
 .image-studio-card.image-studio-panel {
     border: 1px solid var(--border);
     border-radius: var(--radius);
     padding: var(--space-3);
-}
-.image-studio-result {
-    max-width: min(100%, 320px);
 }
 .image-studio-card :is(button, label, fieldset),
 .image-studio-fields {
@@ -62,7 +59,7 @@
 .image-studio-panel :is(textarea, select, input) {
     min-width: 0;
     width: 100%;
-    min-height: 44px;
+    min-height: var(--control-height);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     padding: var(--space-2);
@@ -80,13 +77,7 @@
 .image-studio-grid {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
 }
-.image-studio-compare {
-    display: flex;
-    gap: var(--space-2);
-}
-.image-studio-grid .button,
-.image-studio-message.button,
-.image-studio-compare .button {
+.image-studio-grid .button {
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
@@ -99,12 +90,7 @@
     padding: var(--space-1);
     font-size: var(--font-metadata-size);
 }
-.image-studio-message.button {
-    max-width: min(100%, 320px);
-}
 .image-studio-grid img,
-.image-studio-compare img,
-.image-studio-message img,
 .image-studio-proof {
     object-fit: contain;
     background: var(--surface-stage);
@@ -122,7 +108,6 @@
     font-variant-numeric: tabular-nums;
 }
 .image-studio :is(button:not([role="checkbox"]), a, summary) {
-    min-height: 44px;
     cursor: pointer;
 }
 .image-studio :is(a, summary) {
@@ -132,15 +117,138 @@
     text-underline-offset: 3px;
 }
 .image-studio :focus-visible,
-.image-studio-message:focus-visible {
+.image-studio-message:focus-visible,
+.image-result-actions a:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
 }
-@media (max-width: 480px) {
-    .image-studio-compare {
-        flex-direction: column;
+@media (pointer: coarse) {
+    .image-studio-panel :is(textarea, select, input) {
+        min-height: var(--row-min-height);
     }
-    .image-studio-compare img {
-        max-height: 30dvh;
+    .image-studio :is(button:not([role="checkbox"], .search-field-clear, .button--icon), a, summary) {
+        min-height: var(--row-min-height);
     }
+}
+.image-sizes {
+    grid-column: 1 / -1;
+}
+.image-studio-card .image-sizes .image-studio-tools {
+    justify-content: flex-start;
+}
+.image-message-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: var(--space-2);
+    width: 100%;
+}
+.image-message-grid > :only-child {
+    grid-column: 1 / -1;
+}
+.image-studio-result {
+    position: relative;
+    min-width: 0;
+}
+.image-studio-message.button {
+    display: block;
+    width: 100%;
+    height: auto;
+    padding: 0;
+    overflow: hidden;
+    border-radius: var(--radius);
+}
+.image-studio-message img {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: 75dvh;
+    object-fit: contain;
+}
+.image-result-actions {
+    justify-content: center;
+    gap: var(--space-1);
+    background: var(--surface-l3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: var(--space-1);
+    font-size: var(--font-body-size);
+}
+.image-result-actions a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--control-compact-height);
+    padding-inline: var(--space-2);
+    border-radius: var(--control-radius);
+    color: var(--foreground);
+    font-size: var(--font-metadata-size);
+    text-decoration: none;
+}
+@media (hover: hover) {
+    .image-result-actions a:hover {
+        background: var(--surface-hover);
+    }
+}
+.image-wallpaper-note {
+    margin: var(--space-1) 0 0;
+    font-size: var(--font-metadata-size);
+    color: var(--muted);
+    text-align: center;
+}
+.image-wallpaper-note[role="alert"] {
+    color: var(--danger);
+}
+@media (hover: hover) and (pointer: fine) {
+    .image-result-actions {
+        position: absolute;
+        inset: auto var(--space-1) var(--space-1);
+        opacity: 0;
+        pointer-events: none;
+    }
+    .image-studio-result:is(:hover, :focus-within) .image-result-actions {
+        opacity: 1;
+        pointer-events: auto;
+    }
+}
+.image-progress {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-1);
+    width: 100%;
+    min-height: 7rem;
+    max-height: 75dvh;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: var(--space-2);
+    background: var(--surface-stage);
+    color: var(--foreground);
+}
+[data-visual-style="retro"] :is(.image-progress, .image-result-actions) {
+    border-radius: 0;
+    border-color: var(--retro-ink-border);
+}
+@media (forced-colors: active) {
+    :is(.image-progress, .image-result-actions) {
+        border: 1px solid CanvasText;
+    }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .image-progress-pending {
+        background-image: linear-gradient(110deg, transparent 35%, color-mix(in srgb, var(--foreground) 7%, transparent) 50%, transparent 65%);
+        background-size: 250% 100%;
+        animation: image-wait 2s linear infinite;
+    }
+    .image-studio-message img { animation: image-reveal 180ms ease-out; }
+    .image-result-actions { transition: opacity 160ms ease-out; }
+}
+@keyframes image-wait {
+    from { background-position: 100% 0; }
+    to { background-position: 0 0; }
+}
+@keyframes image-reveal {
+    from { opacity: 0; }
 }

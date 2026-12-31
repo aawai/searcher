@@ -108,6 +108,16 @@ export function useAskDraft(scope: Scope) {
     }, []);
     const draft = useConversationDraft({
         ...scope,
+        captureContext: () => {
+            // Keep one-turn text and reference policies in memory only. Restoring
+            // through setReferences also rechecks permissions and document ranges.
+            const snapshot = current.current;
+            const missing = missingBackground.current;
+            return () => {
+                missingBackground.current = missing;
+                setReferences(snapshot);
+            };
+        },
         hasLocalBackground: () => !!current.current.background?.trim() || !!current.current.excerptBackground,
         branchId:
             !conversationId && spaceId ? "space:" + spaceId : scope.branchId,
