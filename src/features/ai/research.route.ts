@@ -1,4 +1,4 @@
-import { guardTaskStage, requireStage } from "./rollout.ts";
+import { guardTaskAccess } from "./task-access.ts";
 import { checkConnectionConditions } from "./cost-consent.ts";
 import type { TaskBudget } from "@shared/ai/tasks.ts";
 import type { TaskTarget } from "./task-executor.ts";
@@ -59,7 +59,7 @@ export function controlResearch(
         ).get(target.providerId, target.modelId, taskId, userId)!;
         // Validate authorization, connection fingerprint and remaining task call bound without cost popups.
         if (next.plan !== previous.plan || (sent.syntheses && digest(previous) !== digest(next))) {
-            guardTaskStage(db, userId, "research", next, target);
+            guardTaskAccess(db, userId, "research", target);
             checkConnectionConditions(db, target, "research");
             const budget: TaskBudget = JSON.parse(task.budget_json);
             if (budget.maxCalls - Number(sent.calls) <= 0)
@@ -170,8 +170,6 @@ export function registerResearchRoutes(
         (c, d) =>
             aiResponse(c, () =>
                 store.nativeTransaction((db) => {
-                    if (!d.paused)
-                        requireStage(c.get("user").id, "research", "send");
                     return controlResearch(
                         db,
                         c.get("user").id,

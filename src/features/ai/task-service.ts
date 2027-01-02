@@ -20,7 +20,7 @@ import type {
     AttemptUsage,
 } from "./task-executor.ts";
 import { outsideRequestSession, requestSessionValid } from "../auth/service.ts";
-import { guardTaskStage } from "./rollout.ts";
+import { guardTaskAccess } from "./task-access.ts";
 import { checkConnectionConditions, connectionFingerprint } from "./cost-consent.ts";
 import { assertAiDispatchAllowed } from "../../db/ai-restore.ts";
 import { AiServiceError } from "./errors.ts";
@@ -327,7 +327,7 @@ export class AiTaskService {
                     )
                         throw new AiServiceError("前驱任务不属于当前对话", 409);
                 }
-                guardTaskStage(db, userId, request.kind, input.payload, target);
+                guardTaskAccess(db, userId, request.kind, target);
                 executor.guard?.(db, input, "submit");
                 if (request.kind !== "source-index") {
                     assertAiDispatchAllowed(db);
@@ -410,7 +410,7 @@ export class AiTaskService {
             return await this.#store.nativeTransaction((db) => {
                 const { kind, payload, raw } = read(db);
                 if (raw !== original.raw || kind !== original.kind || !executor.guard) throw missing();
-                guardTaskStage(db, userId, kind, payload, target);
+                guardTaskAccess(db, userId, kind, target);
                 executor.guard(db, { userId, taskId: id, payload }, "submit");
                 const { edit, sourceId, modelPk } = payload;
                 const first = payload.items?.[0];
@@ -997,7 +997,7 @@ export class AiTaskService {
                     throw new AiServiceError("任务已停止或时长耗尽", 409);
                 assertVisible(db, userId, current.conversation_id, this.#now());
                 if (phase === "claim" || phase === "dispatch") {
-                    guardTaskStage(db, userId, row.kind, input.payload, target);
+                    guardTaskAccess(db, userId, row.kind, target);
                     if (row.kind !== "source-index") assertAiDispatchAllowed(db);
                 }
                 if (phase && phase !== "checkpoint")

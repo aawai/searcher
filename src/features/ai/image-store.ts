@@ -15,8 +15,9 @@ import { insertAsset, readAiAsset, type StagedAsset } from "./asset-service.ts";
 import { AiServiceError } from "./errors.ts";
 import { assertVisible } from "./task-state.ts";
 import { requireBranch, advanceBranch } from "./branch.ts";
-import { requireStage } from "./rollout.ts";
 import { requireSpaceNative } from "./space-service.ts";
+import { requireSharedApproval } from "./task-access.ts";
+import { guardDispatchModel } from "./dispatch-model.ts";
 import { TEMP_LEASE_TTL_MS } from "./temporary-lease-service.ts";
 import type { TaskIdentity } from "./task-executor.ts";
 
@@ -156,9 +157,12 @@ export function guardReferenceUpload(
     p: ImageRequest,
     now: number,
 ) {
-    requireStage(userId, "images", "send");
-    if (p.spaceId || (p.conversationId && requireBranch(db, userId, p.conversationId).spaceId))
-        requireStage(userId, "spaces", "send");
+    guardDispatchModel(db, userId, p.modelPk, p.configurationId, "imageEditing");
+    const model = db
+        .prepare("SELECT provider_id FROM ai_models WHERE id=?")
+        .get(p.modelPk) as { provider_id: string } | undefined;
+    if (!model) throw new AiServiceError("模型不存在", 404);
+    requireSharedApproval(db, model.provider_id);
     guardImage(
         db,
         { taskId: conversationId, userId, payload: p },

@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useAiAccess } from "./ai-access.tsx";
 import { memoryTopicKey, type AiMemory, type MemoryScope } from "@shared/ai/spaces.ts";
 import { useSourceEpoch } from "./SourcePicker.tsx";
 import { Button } from "../../components/ui/button.tsx";
@@ -83,12 +82,10 @@ function ScopedMemoryPanel({
     onExcludedChange,
     onOpenConversation,
 }: MemoryProps) {
-    const can = useAiAccess();
-    const canWrite = can("spaces", "write");
     const defaultScope = conversationId ? "conversation" : spaceId ? "space" : "global";
     const [scope, setScope] = useState<MemoryScope>(defaultScope);
     const [once, setOnce] = useState(!!onBackgroundChange);
-    const temporary = !!onBackgroundChange && (once || !canWrite);
+    const temporary = !!onBackgroundChange && once;
     const [topic, setTopic] = useState("");
     const [content, setContent] = useState(initialContent);
     const [expires, setExpires] = useState("");
@@ -123,9 +120,9 @@ function ScopedMemoryPanel({
     const { data, refresh } = list;
     const currentKey = useRef<string | null>(null);
     useLayoutEffect(() => {
-        currentKey.current = canWrite ? list.key : null;
+        currentKey.current = list.key;
         return () => { currentKey.current = null; };
-    }, [list.key, canWrite]);
+    }, [list.key]);
     const liveEdit = editing && data?.find((item) => item.id === editing.id);
     const editConflict = !!liveEdit && liveEdit.revision !== editing?.revision;
     const preview = !!data && list.key === reviewed?.key;
@@ -263,46 +260,44 @@ function ScopedMemoryPanel({
     }
     return (
         <section className="ask-spaces ask-space-stack" aria-label="记忆与决定">
-            {(canWrite || onBackgroundChange) && (
-                <div className="ask-space-actions" role="group" aria-label="使用范围">
-                    {onBackgroundChange && (
-                        <Button
-                            type="button"
-                            disabled={busy || !!editing}
-                            variant={temporary ? "default" : "ghost"}
-                            aria-pressed={temporary}
-                            onClick={() => {
-                                setOnce(true);
-                                setReviewed(undefined);
-                            }}
-                        >
-                            仅本次
-                        </Button>
-                    )}
-                    {canWrite && (["conversation", "space", "global"] as const)
-                            .filter(
-                                (key) =>
-                                    key === "global" ||
-                                    (key === "space" ? spaceId : conversationId),
-                            )
-                            .map((key) => (
-                                <Button
-                                    type="button"
-                                    key={key}
-                                    disabled={busy || !!editing}
-                                    variant={!temporary && key === scope ? "default" : "ghost"}
-                                    aria-pressed={!temporary && key === scope}
-                                    onClick={() => {
-                                        setOnce(false);
-                                        setScope(key);
-                                        setReviewed(undefined);
-                                    }}
-                                >
-                                    {labels[key]}
-                                </Button>
-                            ))}
-                </div>
-            )}
+            <div className="ask-space-actions" role="group" aria-label="使用范围">
+                {onBackgroundChange && (
+                    <Button
+                        type="button"
+                        disabled={busy || !!editing}
+                        variant={temporary ? "default" : "ghost"}
+                        aria-pressed={temporary}
+                        onClick={() => {
+                            setOnce(true);
+                            setReviewed(undefined);
+                        }}
+                    >
+                        仅本次
+                    </Button>
+                )}
+                {(["conversation", "space", "global"] as const)
+                        .filter(
+                            (key) =>
+                                key === "global" ||
+                                (key === "space" ? spaceId : conversationId),
+                        )
+                        .map((key) => (
+                            <Button
+                                type="button"
+                                key={key}
+                                disabled={busy || !!editing}
+                                variant={!temporary && key === scope ? "default" : "ghost"}
+                                aria-pressed={!temporary && key === scope}
+                                onClick={() => {
+                                    setOnce(false);
+                                    setScope(key);
+                                    setReviewed(undefined);
+                                }}
+                            >
+                                {labels[key]}
+                            </Button>
+                        ))}
+            </div>
             {temporary && (
                 <label>
                     临时背景
@@ -315,7 +310,7 @@ function ScopedMemoryPanel({
                     <small>仅随本次提问使用，不保存为记忆。发送前可清空。</small>
                 </label>
             )}
-            {canWrite && !temporary && (!editing || (liveEdit && liveEdit.status !== "unavailable")) && (
+            {!temporary && (!editing || (liveEdit && liveEdit.status !== "unavailable")) && (
                 <form
                     className="ask-space-stack"
                     onSubmit={(event) => {
@@ -454,7 +449,6 @@ function ScopedMemoryPanel({
             {list.error && (
                 <Button onClick={refresh}>{list.error}，重试</Button>
             )}
-            {!canWrite && data?.length === 0 && <small>暂无记忆</small>}
             {!!data?.length && (
                 <small>
                     {onExcludedChange && "本次不用只影响这次提问，可恢复。"}
@@ -519,7 +513,7 @@ function ScopedMemoryPanel({
                                     : "本次不用"}
                             </Button>
                         )}
-                        {canWrite && item.status !== "unavailable" && (
+                        {item.status !== "unavailable" && (
                             <Button
                                 disabled={busy}
                                 onClick={() => {
@@ -539,7 +533,7 @@ function ScopedMemoryPanel({
                                 纠正
                             </Button>
                         )}
-                        {canWrite && item.status !== "unavailable" && (
+                        {item.status !== "unavailable" && (
                             <Button
                                 disabled={busy}
                                 onClick={() =>

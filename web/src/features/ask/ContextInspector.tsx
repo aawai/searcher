@@ -1,4 +1,4 @@
-import { useAiAccess, useAiScope } from "./ai-access.tsx";
+import { useAiScope } from "./ai-access.tsx";
 import { type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
 import { ScanText, X } from "lucide-react";
 import type {
@@ -83,12 +83,11 @@ function PinnedLabel({ conversation, reference, epoch }: {
     epoch: number;
 }) {
     const sourceEpoch = useSourceEpoch(true);
-    const can = useAiAccess();
     const owner = useAiScope();
     const state = useSpaceResource<ConversationBackground>(
         "/api/ai/conversations/" + encodeURIComponent(conversation.id) + "/context",
         epoch,
-        JSON.stringify([owner, conversation.revision, conversation.branchRevision, sourceEpoch, can("chat", "send"), can("knowledge", "send")]),
+        JSON.stringify([owner, conversation.revision, conversation.branchRevision, sourceEpoch]),
     );
     const pin = state.data && state.data.revision === conversation.revision && !state.loading && !state.error
         ? state.data.references.find((r) => r.id === reference.id && r.type === reference.type && r.start === reference.start)
@@ -114,14 +113,13 @@ export function ContextInspector(props: Props) {
     const reviewed = useRef<Review | null>(null);
     const { request, conversation, referenceError, scopeError } = props;
     const { context = {} } = request;
-    const access = useAiAccess();
     const owner = useAiScope();
     const checked = useRef<ChatStreamRequest | null>(null);
     const fingerprint = open ? previewFingerprint(request) : "";
     const invalidate = useEffectEvent(() => props.onPreview(null));
     useEffect(() => {
         reviewed.current = null;
-    }, [owner, conversation?.id, request.spaceId, request.expectedBranchRevision, access]);
+    }, [owner, conversation?.id, request.spaceId, request.expectedBranchRevision]);
     useEffect(() => {
         if (!props.detached && checked.current && !matchesDraft(checked.current, request)) {
             checked.current = null;
@@ -373,7 +371,6 @@ function Inspector({
     scopeError,
     referenceError,
 }: Props & { reviewed: Reviewed; fingerprint: string }) {
-    const can = useAiAccess();
     const sourceEpoch = useSourceEpoch();
     const url = conversation
         ? "/api/ai/conversations/" +
@@ -387,8 +384,6 @@ function Inspector({
             conversation?.revision,
             conversation?.branchRevision,
             sourceEpoch,
-            can("chat", "send"),
-            can("knowledge", "send"),
         ]),
     );
     const saved = state.data;
@@ -432,7 +427,6 @@ function Inspector({
         ? (conversation.spaceId ?? null)
         : (request.spaceId ?? null);
     const blocked =
-        !can("chat", "write") ||
         state.loading ||
         !!state.error ||
         busy ||
@@ -619,10 +613,7 @@ function Inspector({
                                 >
                                     移除
                                 </Button>
-                                {!strict && conversation &&
-                                    can("chat", "write") &&
-                                    (r.type !== "source" ||
-                                        can("knowledge", "write")) && (
+                                {!strict && conversation && (
                                         <>
                                             <Button
                                                 variant="ghost"
@@ -720,7 +711,7 @@ function Inspector({
                             />
                         )}
                     </details>
-                    {!strict && can("chat", "send") && (
+                    {!strict && (
                         <details onToggle={(e) => setHistory(e.currentTarget.open)}>
                             <summary data-ask-action="history-references">引用对话或消息</summary>
                             {history && (
@@ -749,7 +740,7 @@ function Inspector({
                         </summary>
                         <Textarea
                             aria-label="本次补充背景"
-                            disabled={!can("chat", "send") && !context.background}
+                            disabled={false}
                             maxLength={20000}
                             rows={4}
                             value={context.background ?? ""}
@@ -886,7 +877,7 @@ function Inspector({
                                     spaceId={spaceId}
                                     excludedIds={context.excludeMemoryIds}
                                     background={context.background}
-                                    onBackgroundChange={can("chat", "send") ? (background) => change({ background }) : undefined}
+                                    onBackgroundChange={(background) => change({ background })}
                                     onExcludedChange={(excludeMemoryIds) =>
                                         change({ excludeMemoryIds })
                                     }

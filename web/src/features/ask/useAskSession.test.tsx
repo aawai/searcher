@@ -2,7 +2,6 @@ import { useState } from "react";
 import { latestChatReply, resolveConversationModelFallback } from "../../app/ask-model-fallback.ts";
 import { afterEach, expect, test, vi } from "vitest";
 import { withMounted } from "../../testing/react.ts";
-import * as access from "./ai-access.tsx";
 import { DraftStore, scopeKey } from "./draft-store.ts";
 import { deviceKey, ownerPrefix, epochKey } from "../../app/session-drafts.ts";
 import * as network from "../../lib/api.ts";
@@ -74,6 +73,8 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
     }) {
         const [selected, select] = useState("model");
         const [manual, setManual] = useState(false);
+        const [toolOverrides, setToolOverrides] = useState<object>();
+        const activeTools = toolOverrides ?? tools;
         const [cleared, setCleared] = useState(false);
         const [instruction, setInstruction] = useState<string | null>("private");
         const [data, setData] = useState<ConversationFullData | null>(
@@ -95,10 +96,19 @@ function fixture(existing = false, routeId?: string, queued = false, spaceId?: s
             accountId: owner,
             recipient: () => ({ model: models.find(m => m.id === selected), modelPinned: pinned || manual }),
             choice: {
-                value: { modelPk: pinned || manual ? selected : null }, tools, adopt,
+                value: { modelPk: pinned || manual ? selected : null, tools: toolOverrides },
+                tools: activeTools,
+                changeTools: (next: Record<string, boolean>, shown: Record<string, boolean> = activeTools as Record<string, boolean>) => {
+                    const updated: Record<string, boolean> = { ...toolOverrides };
+                    for (const key of ["documents", "apps", "webSearch", "images"] as const) {
+                        if (Boolean(next[key]) !== Boolean(shown[key])) updated[key] = Boolean(next[key]);
+                    }
+                    setToolOverrides(updated);
+                },
+                adopt,
                 change: ({ modelPk }: { modelPk: string }) => { setManual(true); select(modelPk); },
             },
-            tools, generation: { reasoningEffort: cleared ? undefined : effort }, models,
+            tools: activeTools, generation: { reasoningEffort: cleared ? undefined : effort }, models,
             clearReasoning: () => setCleared(true),
             runtime: runtime ?? { status: "ready", isCurrent, data: { defaults: { chat: "model", vision: "special", tools: "special",
                 reasoning: "special", nativeWebSearch: "special" }, tools: {} } },
@@ -401,26 +411,6 @@ test("在其他分支重试历史失败回答不能自动转发给另一服务�
         }));
     }));
 
-test("analysis rechecks changed rollout before submitting", async () => {
-    await withMounted(async ({ render, actFlush }) => {
-        const permission = vi.spyOn(access, "useAiAccess").mockReturnValue(() => true);
-        const f = fixture();
-        await render(<f.Editor />);
-        await actFlush(() => {
-            f.session.editor.update({ reading: "analyze" });
-        });
-        const pending = Promise.withResolvers<{ problems: string[]; previewId: string }>();
-        f.read.mockReturnValueOnce(pending.promise);
-        let sent!: Promise<boolean>;
-        await actFlush(() => { sent = f.session.delivery.send("question"); });
-        permission.mockReturnValue((name) => name !== "chat");
-        await render(<f.Editor />);
-        await actFlush(() => { pending.resolve({ problems: [], previewId: "review" }); });
-        expect(await sent).toBe(false);
-        expect(f.sendImmediate).not.toHaveBeenCalled();
-    });
-});
-
 function imageSubmission(conversationId: string | null = null) {
     const payload: Parameters<AskSession["imageSubmitted"]>[1] = {
         conversationId, historyEnabled: true, spaceId: null, modelPk: "image", configurationId: "v1",
@@ -477,7 +467,7 @@ test("首图提交中和丢回执退出创作后均不能派发聊天，原键�
         const { store } = f.session.studio;
         const send = f.session.delivery.send;
         await actFlush(async () => {
-            store.update({ draft, phase: "authorizing", editing: true });
+            store.update({ draft, phase: "submitting", editing: true });
             expect(await send("同帧发送")).toBe(false);
         });
         await actFlush(() => store.update({ pending, phase: "submitting" }));
@@ -1021,27 +1011,6 @@ test("moving an unavailable space draft preserves limits and revalidates referen
         expect(f.read).toHaveBeenCalledWith("/api/ai/context/references", expect.objectContaining({ body: expect.stringContaining('"spaceId":null') }));
     });
 });
-
-for (const feature of ["spaces", "knowledge", "chat"]) {
-    test("history cannot bypass restricted " + feature, async () => {
-        await withMounted(async ({ render, actFlush }) => {
-            vi.spyOn(access, "useAiAccess").mockReturnValue((name) => name !== feature);
-            const original = { ...answer, context: { ...answer.context!, references: [{
-                type: feature === "knowledge" ? "source" as const : "conversation" as const,
-                id: "restricted", title: "restricted", versionId: "version", revision: 1,
-            }] } };
-            const f = fixture(true, undefined, false, feature === "spaces" ? "space" : undefined, original);
-            await render(<f.Editor pinned />);
-            f.read.mockClear();
-            await actFlush(async () => {
-                for (const edit of [{ regenerateMessageId: "answer" }, { editMessageId: "answer" }])
-                    expect(await f.session.delivery.send("again", undefined, edit)).toBe(false);
-            });
-            expect(f.read).not.toHaveBeenCalled();
-            expect(f.sendImmediate).not.toHaveBeenCalled();
-            });
-    });
-}
 
 test("revocation during preview cancels submission without sending stale request", async () => {
     await withMounted(async ({ render, actFlush }) => {
@@ -1656,6 +1625,51 @@ test("明确材料暂停广泛检索，重答使用原材料而非工具返回�
         expect(f.session.delivery.build("恢复检索")).toMatchObject({ modelId: "space-model", tools: { documents: true } });
     }));
 
+test.each([{ regenerateMessageId: "answer" }, { editMessageId: "user" }])(
+    "严格草稿不影响普通历史请求的接收方与继承工具 %o", action =>
+        withMounted(async ({ render, actFlush }) => {
+            const f = fixture(true, undefined, false, undefined, makeAiMessage({ ...answer, context: undefined }));
+            await render(<f.Editor tools={{ documents: true }} />);
+            await actFlush(() => f.session.editor.update({ mode: "strict" }));
+            expect(f.session.delivery.build("草稿").tools).toEqual({});
+            await actFlush(async () => {
+                expect(await f.session.delivery.send("历史问题", undefined, action)).toBe(true);
+            });
+            expect(f.sendImmediate).toHaveBeenCalledWith("历史问题", undefined, expect.objectContaining({
+                request: expect.objectContaining({
+                    ...action, modelId: "special", tools: { documents: true }, inheritedTools: ["documents"],
+                }),
+            }));
+        }),
+);
+
+test("普通草稿开启工具时，严格历史重答仍不携带工具或继承标记", () =>
+    withMounted(async ({ render }) => {
+        const f = fixture(true);
+        await render(<f.Editor tools={{ apps: true }} />);
+        expect(f.session.delivery.build("草稿").inheritedTools).toEqual(["apps"]);
+        const replay = f.session.delivery.build("重答", undefined, { regenerateMessageId: "answer" });
+        expect(replay.tools).toEqual({});
+        expect(replay.inheritedTools).toBeUndefined();
+    }));
+
+test("关闭不兼容联网搜索不改写显式引用暂停的文档检索偏好", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const f = fixture();
+        await render(<f.Editor pinned />);
+        await actFlush(() => f.session.choice.changeTools({ documents: true, webSearch: true }, f.session.tools));
+        await actFlush(() => f.session.editor.update({
+            references: [{ type: "document", id: "selected", version: 1 }],
+        }));
+        expect(f.session.capabilityGap?.disableToolsLabel).toBe("关闭联网搜索");
+        await actFlush(() => f.session.capabilityGap?.disableIncompatibleTools?.());
+        expect(f.session.capabilityGap).toBeNull();
+        expect(f.session.delivery.build("仅用引用").tools).toEqual({ documents: false, webSearch: false });
+        await actFlush(() => f.session.editor.update({ references: [] }));
+        expect(f.session.delivery.build("恢复检索").tools).toEqual({ documents: true, webSearch: false });
+        expect(f.session.capabilityGap?.reason).toContain("调用工具");
+    }));
+
 test("仅有工具返回的文档不会冒充显式选材", () =>
     withMounted(async ({ render }) => {
         const previous = makeAiMessage({ ...answer, context: {
@@ -1984,13 +1998,11 @@ test.each(["prov-personal", null])("history with provider %s never defaults to a
     });
 });
 
-test("只读即时首发不写对话覆盖，检索只标记实际启用的继承项", () =>
+test("首发检索只标记实际启用的继承项", () =>
     withMounted(async ({ render }) => {
-        vi.spyOn(access, "useAiAccess").mockReturnValue((name, stage) => name !== "chat" || stage === "read");
         const f = fixture();
         await render(<f.Editor tools={{ documents: true, webSearch: false, apps: false }} />);
         const request = f.session.delivery.build("query");
-        expect(request.interaction).toBeUndefined();
         expect(request.inheritedTools).toEqual(["documents"]);
         expect(request.tools?.documents).toBe(true);
     }));
@@ -2084,12 +2096,13 @@ test("新建会话继承个人默认联网搜索但默认模型不支持时自�
             const [selected, setSelected] = useState("ds");
             const [overrides, setOverrides] = useState<Record<string, boolean> | undefined>();
             const [data, setData] = useState<ConversationFullData | null>(null);
-            const sidebar = useConversationHistory("owner");
+            const feedback = useAskFeedback("owner");
+            const sidebar = useConversationHistory("owner", () => feedback.channel.history(null));
             const mergedTools = { ...userToolDefaults, ...overrides };
             session = useAskSession({
                 loadHistory: sidebar.loadHistory, data, setData, routeId: undefined,
                 inputRef: { current: "" }, epoch: { current: 0 }, instruction: null,
-                retryOpen: vi.fn(), sendImmediate, feedback: useAskFeedback("owner"),
+                retryOpen: vi.fn(), sendImmediate, feedback,
                 host: { location: { search: "" } }, leaseOwner: { forget: vi.fn() },
                 ready: true, navigationPending: () => false, aiHandoff: null, historyEnabled: true, accountId: "owner",
                 recipient: () => ({
@@ -2186,11 +2199,12 @@ test("配置了有效原生联网专项模型时，继承默认联网搜索会�
         function Harness() {
             const [selected, setSelected] = useState("ds");
             const [data, setData] = useState<ConversationFullData | null>(null);
-            const sidebar = useConversationHistory("owner");
+            const feedback = useAskFeedback("owner");
+            const sidebar = useConversationHistory("owner", () => feedback.channel.history(null));
             session = useAskSession({
                 loadHistory: sidebar.loadHistory, data, setData, routeId: undefined,
                 inputRef: { current: "" }, epoch: { current: 0 }, instruction: null,
-                retryOpen: vi.fn(), sendImmediate: vi.fn(async () => true), feedback: useAskFeedback("owner"),
+                retryOpen: vi.fn(), sendImmediate: vi.fn(async () => true), feedback,
                 host: { location: { search: "" } }, leaseOwner: { forget: vi.fn() },
                 ready: true, navigationPending: () => false, aiHandoff: null, historyEnabled: true, accountId: "owner",
                 recipient: () => ({ model: models.find((m) => m.id === selected) ?? null, modelPinned: false }),
@@ -2263,11 +2277,12 @@ test("方案 A: 无工具且无原生联网模型在系统配置外置搜索时�
         const userToolDefaults = { documents: true, webSearch: true };
         function Harness() {
             const [data, setData] = useState<ConversationFullData | null>(null);
-            const sidebar = useConversationHistory("owner");
+            const feedback = useAskFeedback("owner");
+            const sidebar = useConversationHistory("owner", () => feedback.channel.history(null));
             session = useAskSession({
                 loadHistory: sidebar.loadHistory, data, setData, routeId: undefined,
                 inputRef: { current: "" }, epoch: { current: 0 }, instruction: null,
-                retryOpen: vi.fn(), sendImmediate, feedback: useAskFeedback("owner"),
+                retryOpen: vi.fn(), sendImmediate, feedback,
                 host: { location: { search: "" } }, leaseOwner: { forget: vi.fn() },
                 ready: true, navigationPending: () => false, aiHandoff: null, historyEnabled: true, accountId: "owner",
                 recipient: () => ({ model: plain, modelPinned: false }),
@@ -2332,11 +2347,12 @@ test("tentative 模型声明了能力但因待核实对话能力被阻断时，�
         let session!: AskSession;
         function Harness() {
             const [data, setData] = useState<ConversationFullData | null>(null);
-            const sidebar = useConversationHistory("owner");
+            const feedback = useAskFeedback("owner");
+            const sidebar = useConversationHistory("owner", () => feedback.channel.history(null));
             session = useAskSession({
                 loadHistory: sidebar.loadHistory, data, setData, routeId: undefined,
                 inputRef: { current: "" }, epoch: { current: 0 }, instruction: null,
-                retryOpen: vi.fn(), sendImmediate: vi.fn(async () => true), feedback: useAskFeedback("owner"),
+                retryOpen: vi.fn(), sendImmediate: vi.fn(async () => true), feedback,
                 host: { location: { search: "" } }, leaseOwner: { forget: vi.fn() },
                 ready: true, navigationPending: () => false, aiHandoff: null, historyEnabled: true, accountId: "owner",
                 recipient: () => ({ model: tentative, modelPinned: true }),
@@ -2406,11 +2422,12 @@ test("gemini_native 无外置搜索时选定显式文档引用不误关继承的
         const clearReasoning = vi.fn();
         function Harness() {
             const [data, setData] = useState<ConversationFullData | null>(null);
-            const sidebar = useConversationHistory("owner");
+            const feedback = useAskFeedback("owner");
+            const sidebar = useConversationHistory("owner", () => feedback.channel.history(null));
             session = useAskSession({
                 loadHistory: sidebar.loadHistory, data, setData, routeId: undefined,
                 inputRef, epoch, instruction: null,
-                retryOpen, sendImmediate, feedback: useAskFeedback("owner"),
+                retryOpen, sendImmediate, feedback,
                 host, leaseOwner,
                 ready: true, navigationPending: () => false, aiHandoff: null, historyEnabled: true, accountId: "owner",
                 recipient: () => ({ model: gemini, modelPinned: true }),
@@ -2509,11 +2526,12 @@ test("routeHistory 在自动模式下按历史目标模型重新适配继承工�
         const clearReasoning = vi.fn();
         function Harness() {
             const [data, setData] = useState<ConversationFullData | null>(conv);
-            const sidebar = useConversationHistory("owner");
+            const feedback = useAskFeedback("owner");
+            const sidebar = useConversationHistory("owner", () => feedback.channel.history(null));
             session = useAskSession({
                 loadHistory: sidebar.loadHistory, data, setData, routeId: "c1",
                 inputRef, epoch, instruction: null,
-                retryOpen, sendImmediate, feedback: useAskFeedback("owner", "c1"),
+                retryOpen, sendImmediate, feedback,
                 host, leaseOwner,
                 ready: true, navigationPending: () => false, aiHandoff: null, historyEnabled: true, accountId: "owner",
                 // Draft carries an explicit document ref (so turnScope disables broad search and picks plain).
@@ -2550,6 +2568,418 @@ test("routeHistory 在自动模式下按历史目标模型重新适配继承工�
                 modelId: "tool-model",
                 tools: { documents: true, webSearch: false },
                 inheritedTools: ["documents"],
+            }),
+        }));
+    }));
+
+test("自动模式降级 Gemini 原生联网冲突后重新收敛到普通默认模型，与后端路由一致", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const plain = {
+            id: "chat-def", modelId: "chat-default", displayName: "Chat Default",
+            providerId: "p-1", enabled: true, visibleToUsers: true, isDefault: true,
+            supportsStreaming: true, supportsText: true, supportsVision: false,
+            supportsTools: true, supportsReasoning: false, reasoningEfforts: [],
+            nativeWebSearchMode: "disabled" as const,
+            fields: {
+                chat: { value: true, source: "provider", version: "1", updatedAt: 1 },
+                tools: { value: true, source: "provider", version: "1", updatedAt: 1 },
+            },
+        };
+        const gemini = {
+            id: "gem-web", modelId: "gemini-2.5-pro", displayName: "Gemini Web",
+            providerId: "p-2", enabled: true, visibleToUsers: true, isDefault: false,
+            supportsStreaming: true, supportsText: true, supportsVision: true,
+            supportsTools: true, supportsReasoning: false, reasoningEfforts: [],
+            nativeWebSearchMode: "gemini_native" as const,
+            fields: {
+                chat: { value: true, source: "provider", version: "1", updatedAt: 1 },
+                tools: { value: true, source: "provider", version: "1", updatedAt: 1 },
+                nativeWebSearch: { value: "gemini_native", source: "provider", version: "1", updatedAt: 1 },
+            },
+        };
+        const models = [plain, gemini];
+        vi.spyOn(network, "api").mockResolvedValue([]);
+        vi.spyOn(spaces, "useSpaces").mockReturnValue({ spaces: [], epoch: 0 } as unknown as ReturnType<typeof spaces.useSpaces>);
+        vi.spyOn(chat, "useChatTasks").mockReturnValue({ tasks: [], active: null, running: null, activeConversationIds: new Set() } as unknown as chat.ChatTaskState);
+        const sendImmediate = vi.fn(async () => true);
+        let session!: AskSession;
+        const userToolDefaults = { documents: true, webSearch: true };
+        function Harness() {
+            const [selected, setSelected] = useState("chat-def");
+            const [data, setData] = useState<ConversationFullData | null>(null);
+            const feedback = useAskFeedback("owner");
+            const sidebar = useConversationHistory("owner", () => feedback.channel.history(null));
+            session = useAskSession({
+                loadHistory: sidebar.loadHistory, data, setData, routeId: undefined,
+                inputRef: { current: "" }, epoch: { current: 0 }, instruction: null,
+                retryOpen: vi.fn(), sendImmediate, feedback,
+                host: { location: { search: "" } }, leaseOwner: { forget: vi.fn() },
+                ready: true, aiHandoff: null, historyEnabled: true, accountId: "owner",
+                recipient: () => ({ model: models.find((m) => m.id === selected) ?? null, modelPinned: false }),
+                choice: { value: { modelPk: null }, tools: userToolDefaults, adopt: vi.fn(), change: vi.fn(), changeTools: vi.fn() },
+                tools: userToolDefaults,
+                userToolDefaults,
+                generation: {},
+                models,
+                clearReasoning: vi.fn(),
+                runtime: {
+                    status: "ready",
+                    isCurrent: () => true,
+                    data: {
+                        defaults: { chat: "chat-def", nativeWebSearch: "gem-web" },
+                        tools: { documents: true, webSearch: false },
+                        webSearch: { externalConfigured: false, externalProvider: null, preferNative: true },
+                    },
+                },
+                attachments: { current: 0 },
+                navigationPending: () => false,
+                requestDraftSwitch: (proceed: () => void) => proceed(),
+                onDraftSwitch: vi.fn(),
+                replaceDraft: vi.fn(),
+                closeDrawer: vi.fn(),
+                setHistoryEnabled: vi.fn(),
+                onDefault: (id: string | null) => { if (id) setSelected(id); },
+            } as unknown as Parameters<typeof useAskSession>[0]);
+            return null;
+        }
+        await render(<Harness />);
+        expect(session.model?.id).toBe("chat-def");
+        expect(session.tools).toEqual({ documents: true, webSearch: false });
+        expect(session.capabilityGap).toBeNull();
+        expect(session.guard).toBeNull();
+        await actFlush(async () => { expect(await session.delivery.send("查文档")).toBe(true); });
+        expect(sendImmediate).toHaveBeenCalledWith("查文档", undefined, expect.objectContaining({
+            request: expect.objectContaining({
+                automaticModel: true,
+                providerId: "p-1",
+                modelId: "chat-default",
+                tools: { documents: true, webSearch: false },
+                inheritedTools: ["documents"],
+            }),
+        }));
+    }));
+
+test("capabilityGap 在加载期不误报，自动模式 tentative/nativeProblem 合并为单横幅，且 saving 时禁用 switchToSuggested", () =>
+    withMounted(async ({ render }) => {
+        const plain = {
+            id: "plain", modelId: "plain-chat", displayName: "Plain",
+            providerId: "p-1", enabled: true, visibleToUsers: true, isDefault: true,
+            supportsStreaming: true, supportsText: true, supportsVision: false,
+            supportsTools: false, supportsReasoning: false, reasoningEfforts: [],
+            nativeWebSearchMode: "disabled" as const,
+            fields: { chat: { value: true, source: "provider", version: "1", updatedAt: 1 } },
+        };
+        const web = {
+            ...plain, id: "web", modelId: "web-chat", displayName: "Web", isDefault: false,
+            nativeWebSearchMode: "openai_responses" as const,
+            fields: {
+                chat: { value: true, source: "provider", version: "1", updatedAt: 1 },
+                nativeWebSearch: { value: "openai_responses", source: "provider", version: "1", updatedAt: 1 },
+            },
+        };
+        const tentative = {
+            ...plain, id: "tent", modelId: "tent-chat", displayName: "Tent", supportsTools: true,
+            capabilityStates: {
+                chat: { declared: true, effective: true, automatic: false, status: "expired", availability: "tentative" },
+                tools: { declared: true, effective: false, automatic: false, status: "unverified", availability: "unavailable" },
+            },
+        };
+        vi.spyOn(network, "api").mockResolvedValue([]);
+        vi.spyOn(spaces, "useSpaces").mockReturnValue({ spaces: [], epoch: 0 } as unknown as ReturnType<typeof spaces.useSpaces>);
+        vi.spyOn(chat, "useChatTasks").mockReturnValue({ tasks: [], active: null, running: null, activeConversationIds: new Set() } as unknown as chat.ChatTaskState);
+        let session!: AskSession;
+        function Harness({
+            runtimeStatus,
+            models,
+            selectedId,
+            pinned,
+            saving = false,
+            tools = { webSearch: true },
+            defaults = { chat: selectedId },
+        }: {
+            runtimeStatus: "loading" | "ready";
+            models: unknown[];
+            selectedId: string;
+            pinned: boolean;
+            saving?: boolean;
+            tools?: Record<string, boolean>;
+            defaults?: Record<string, string>;
+        }) {
+            const [data, setData] = useState<ConversationFullData | null>(null);
+            const feedback = useAskFeedback("owner");
+            const sidebar = useConversationHistory("owner", () => feedback.channel.history(null));
+            session = useAskSession({
+                loadHistory: sidebar.loadHistory, data, setData, routeId: undefined,
+                inputRef: { current: "" }, epoch: { current: 0 }, instruction: null,
+                retryOpen: vi.fn(), sendImmediate: vi.fn(async () => true), feedback,
+                host: { location: { search: "" } }, leaseOwner: { forget: vi.fn() },
+                ready: true, aiHandoff: null, historyEnabled: true, accountId: "owner",
+                recipient: () => ({ model: models.find((m: any) => m.id === selectedId) ?? null, modelPinned: pinned }),
+                choice: { value: { modelPk: pinned ? selectedId : null, tools }, tools, saving, adopt: vi.fn(), change: vi.fn(), changeTools: vi.fn() },
+                tools,
+                generation: {},
+                models,
+                clearReasoning: vi.fn(),
+                runtime: {
+                    status: runtimeStatus,
+                    isCurrent: () => true,
+                    data: runtimeStatus === "loading" ? null : { defaults, tools: { documents: true, webSearch: false } },
+                },
+                attachments: { current: 0 },
+                navigationPending: () => false,
+                requestDraftSwitch: (proceed: () => void) => proceed(),
+                onDraftSwitch: vi.fn(),
+                replaceDraft: vi.fn(),
+                closeDrawer: vi.fn(),
+                setHistoryEnabled: vi.fn(),
+                onDefault: vi.fn(),
+            } as unknown as Parameters<typeof useAskSession>[0]);
+            return null;
+        }
+        await render(<Harness runtimeStatus="loading" models={[plain, web]} selectedId="plain" pinned />);
+        expect(session.capabilityGap).toBeNull();
+
+        await render(<Harness runtimeStatus="ready" models={[plain, web]} selectedId="plain" pinned saving />);
+        expect(session.capabilityGap).not.toBeNull();
+        expect(session.capabilityGap?.switchToSuggested).toBeUndefined();
+
+        await render(<Harness runtimeStatus="ready" models={[tentative]} selectedId="tent" pinned={false} tools={{ apps: true }} defaults={{ chat: "tent" }} />);
+        expect(session.capabilityGap?.reason).toContain("尚未核实对话能力");
+        expect(session.guardIsCapabilityGap).toBe(true);
+
+        await render(<Harness runtimeStatus="ready" models={[plain]} selectedId="plain" pinned={false} tools={{ webSearch: true }} defaults={{ chat: "plain", nativeWebSearch: "plain" }} />);
+        expect(session.capabilityGap?.reason).toContain("默认模型的原生联网不可用");
+        expect(session.guardIsCapabilityGap).toBe(true);
+    }));
+
+test("gemini_native 显式工具冲突文案准确，且 incompatibility 区分关闭与调整", () =>
+    withMounted(async ({ render }) => {
+        const gemini = {
+            id: "gem", modelId: "gemini-2.5-pro", displayName: "Gemini",
+            providerId: "p-gem", enabled: true, visibleToUsers: true, isDefault: true,
+            supportsStreaming: true, supportsText: true, supportsVision: true,
+            supportsTools: true, supportsReasoning: true, reasoningEfforts: ["low"],
+            nativeWebSearchMode: "gemini_native" as const,
+            fields: {
+                chat: { value: true, source: "provider", version: "1", updatedAt: 1 },
+                tools: { value: true, source: "provider", version: "1", updatedAt: 1 },
+                nativeWebSearch: { value: "gemini_native", source: "provider", version: "1", updatedAt: 1 },
+            },
+        };
+        const plainNoEffort = {
+            ...gemini, id: "no-tools", supportsTools: false, nativeWebSearchMode: "disabled" as const,
+        };
+        vi.spyOn(network, "api").mockResolvedValue([]);
+        vi.spyOn(spaces, "useSpaces").mockReturnValue({ spaces: [], epoch: 0 } as unknown as ReturnType<typeof spaces.useSpaces>);
+        vi.spyOn(chat, "useChatTasks").mockReturnValue({ tasks: [], active: null, running: null, activeConversationIds: new Set() } as unknown as chat.ChatTaskState);
+        let session!: AskSession;
+        function Harness() {
+            const [data, setData] = useState<ConversationFullData | null>(null);
+            const feedback = useAskFeedback("owner");
+            const sidebar = useConversationHistory("owner", () => feedback.channel.history(null));
+            const tools = { documents: true, webSearch: true };
+            session = useAskSession({
+                loadHistory: sidebar.loadHistory, data, setData, routeId: undefined,
+                inputRef: { current: "" }, epoch: { current: 0 }, instruction: null,
+                retryOpen: vi.fn(), sendImmediate: vi.fn(async () => true), feedback,
+                host: { location: { search: "" } }, leaseOwner: { forget: vi.fn() },
+                ready: true, aiHandoff: null, historyEnabled: true, accountId: "owner",
+                recipient: () => ({ model: gemini, modelPinned: true }),
+                choice: { value: { modelPk: "gem", tools }, tools, adopt: vi.fn(), change: vi.fn(), changeTools: vi.fn() },
+                tools,
+                generation: { reasoningEffort: "high" },
+                models: [gemini, plainNoEffort],
+                clearReasoning: vi.fn(),
+                runtime: {
+                    status: "ready",
+                    isCurrent: () => true,
+                    data: {
+                        defaults: {},
+                        tools: { documents: true, webSearch: false },
+                        webSearch: { externalConfigured: false, externalProvider: null, preferNative: true },
+                    },
+                },
+                attachments: { current: 0 },
+                navigationPending: () => false,
+                requestDraftSwitch: (proceed: () => void) => proceed(),
+                onDraftSwitch: vi.fn(),
+                replaceDraft: vi.fn(),
+                closeDrawer: vi.fn(),
+                setHistoryEnabled: vi.fn(),
+                onDefault: vi.fn(),
+            } as unknown as Parameters<typeof useAskSession>[0]);
+            return null;
+        }
+        await render(<Harness />);
+        expect(session.capabilityGap?.reason).toContain("Gemini 原生联网不能与其他工具同时使用");
+        expect(session.incompatibility(plainNoEffort as never)).toBe("切换后关闭调用工具、联网搜索 · 切换后调整推理");
+    }));
+
+test("非锁定自动选模不私自替换为同服务商其他模型，覆盖普通发送、重答和编辑重发", () =>
+    withMounted(async ({ render, actFlush }) => {
+        const provModels = [
+            {
+                id: "plain", modelId: "plain", displayName: "Plain", providerId: "prov-1",
+                enabled: true, visibleToUsers: true, isDefault: true, supportsStreaming: true,
+                fields: { chat: { value: true, source: "provider", version: "1", updatedAt: 1 } },
+                supportsText: true, supportsVision: false, supportsTools: false, supportsReasoning: false,
+                reasoningEfforts: [], nativeWebSearchMode: "disabled" as const,
+            },
+            {
+                id: "tool-vis", modelId: "tool-vis", displayName: "ToolVis", providerId: "prov-1",
+                enabled: true, visibleToUsers: true, isDefault: false, supportsStreaming: true,
+                fields: { chat: { value: true, source: "provider", version: "1", updatedAt: 1 } },
+                supportsText: true, supportsVision: true, supportsTools: true, supportsReasoning: false,
+                reasoningEfforts: [], nativeWebSearchMode: "disabled" as const,
+            },
+        ];
+        const historyMsg = makeAiMessage({
+            id: "u1", role: "user", content: "旧问题",
+        });
+        const historyReply = makeAiMessage({
+            id: "a1", role: "assistant", parentMessageId: "u1", content: "旧回答",
+            context: { references: [], mode: "auto", reading: "full" } as unknown as ContextPreview,
+        });
+        vi.spyOn(network, "api").mockResolvedValue([]);
+        vi.spyOn(spaces, "useSpaces").mockReturnValue({ spaces: [], epoch: 0 } as unknown as ReturnType<typeof spaces.useSpaces>);
+        vi.spyOn(chat, "useChatTasks").mockReturnValue({ tasks: [], active: null, running: null, activeConversationIds: new Set() } as unknown as chat.ChatTaskState);
+
+        async function runCase(opts: {
+            existing?: boolean;
+            defaults?: Record<string, string>;
+            userToolDefaults?: Record<string, boolean>;
+            choiceTools?: Record<string, boolean>;
+            tools?: Record<string, boolean>;
+            vision?: boolean;
+        }) {
+            const onDefault = vi.fn();
+            const sendImmediate = vi.fn(async () => true);
+            let session!: AskSession;
+            function Harness() {
+                const [selectedId, setSelectedId] = useState("plain");
+                const [data, setData] = useState<ConversationFullData | null>(
+                    opts.existing
+                        ? {
+                              conversation: { id: "c-auto", activeLeafMessageId: "a1", historyEnabled: true, title: "auto", updatedAt: 1 },
+                              messages: [historyMsg, historyReply],
+                          } as ConversationFullData
+                        : null,
+                );
+                const feedback = useAskFeedback("owner");
+                const sidebar = useConversationHistory("owner", () => feedback.channel.history(null));
+                session = useAskSession({
+                    loadHistory: sidebar.loadHistory, data, setData, routeId: undefined,
+                    inputRef: { current: "" }, epoch: { current: 0 }, instruction: null,
+                    retryOpen: vi.fn(), sendImmediate, feedback,
+                    host: { location: { search: "" }, navigate: vi.fn() }, leaseOwner: { forget: vi.fn() },
+                    ready: true, aiHandoff: null, historyEnabled: true, accountId: "owner",
+                    recipient: () => ({
+                        model: provModels.find((m) => m.id === selectedId) ?? null,
+                        modelPinned: false,
+                        lockedProviderId: null,
+                    }),
+                    choice: {
+                        value: { tools: opts.choiceTools },
+                        tools: opts.choiceTools ?? opts.tools ?? {},
+                        adopt: vi.fn(), change: vi.fn(), changeTools: vi.fn(),
+                    },
+                    tools: opts.tools ?? opts.userToolDefaults ?? {},
+                    userToolDefaults: opts.userToolDefaults,
+                    generation: {},
+                    models: provModels,
+                    clearReasoning: vi.fn(),
+                    runtime: {
+                        status: "ready",
+                        isCurrent: () => true,
+                        data: { defaults: opts.defaults ?? {}, tools: { documents: true } },
+                    },
+                    attachments: { current: 0 },
+                    navigationPending: () => false,
+                    requestDraftSwitch: (proceed: () => void) => proceed(),
+                    onDraftSwitch: vi.fn(),
+                    replaceDraft: vi.fn(),
+                    closeDrawer: vi.fn(),
+                    setHistoryEnabled: vi.fn(),
+                    onDefault: (id: string | null) => {
+                        onDefault(id);
+                        if (id) setSelectedId(id);
+                    },
+                } as unknown as Parameters<typeof useAskSession>[0]);
+                return null;
+            }
+            await render(<Harness />);
+            if (opts.vision) await actFlush(() => session.setVision(true));
+            return { session, onDefault, sendImmediate };
+        }
+
+        // 1. 普通发送：继承工具降级后留在默认模型 plain，不切换为 tool-vis
+        const inherited = await runCase({ userToolDefaults: { documents: true }, tools: { documents: true } });
+        expect(inherited.onDefault).not.toHaveBeenCalled();
+        expect(inherited.session.model?.id).toBe("plain");
+        expect(inherited.session.turnTools.documents).toBe(false);
+        await actFlush(async () => { expect(await inherited.session.delivery.send("hi")).toBe(true); });
+        expect(inherited.sendImmediate).toHaveBeenCalledWith("hi", undefined, expect.objectContaining({
+            request: expect.objectContaining({
+                automaticModel: true, providerId: "prov-1", modelId: "plain",
+                tools: expect.objectContaining({ documents: false }),
+            }),
+        }));
+
+        // 2. 普通发送：显式工具保持 plain，提示能力缺口并推荐 tool-vis，不自动替换
+        const explicit = await runCase({ choiceTools: { documents: true }, tools: { documents: true } });
+        expect(explicit.onDefault).not.toHaveBeenCalled();
+        expect(explicit.session.model?.id).toBe("plain");
+        expect(explicit.session.guardIsCapabilityGap).toBe(true);
+        expect(explicit.session.capabilityGap?.suggestedModel?.id).toBe("tool-vis");
+        await actFlush(async () => { expect(await explicit.session.delivery.send("hi")).toBe(false); });
+        expect(explicit.sendImmediate).not.toHaveBeenCalled();
+
+        // 3. 历史重答与编辑重发（无 lockedProviderId）：继承工具降级到 plain
+        const historyInherited = await runCase({ existing: true, userToolDefaults: { documents: true }, tools: { documents: true } });
+        expect(historyInherited.onDefault).not.toHaveBeenCalled();
+        await actFlush(async () => {
+            expect(await historyInherited.session.delivery.send("重答", undefined, { regenerateMessageId: "a1" })).toBe(true);
+        });
+        expect(historyInherited.sendImmediate).toHaveBeenLastCalledWith("重答", undefined, expect.objectContaining({
+            request: expect.objectContaining({
+                automaticModel: true, providerId: "prov-1", modelId: "plain",
+                tools: expect.objectContaining({ documents: false }),
+            }),
+        }));
+        await actFlush(async () => {
+            expect(await historyInherited.session.delivery.send("编辑", undefined, { editMessageId: "u1" })).toBe(true);
+        });
+        expect(historyInherited.sendImmediate).toHaveBeenLastCalledWith("编辑", undefined, expect.objectContaining({
+            request: expect.objectContaining({
+                automaticModel: true, providerId: "prov-1", modelId: "plain",
+                tools: expect.objectContaining({ documents: false }),
+            }),
+        }));
+
+        // 4. 历史重答与编辑重发（无 lockedProviderId）：显式工具/视觉无专项默认时不自动换模并拦截发送
+        const historyExplicit = await runCase({ existing: true, choiceTools: { documents: true }, tools: { documents: true } });
+        expect(historyExplicit.onDefault).not.toHaveBeenCalled();
+        await actFlush(async () => {
+            expect(await historyExplicit.session.delivery.send("重答", undefined, { regenerateMessageId: "a1" })).toBe(false);
+            expect(await historyExplicit.session.delivery.send("编辑", imageInputs, { editMessageId: "u1" })).toBe(false);
+        });
+        expect(historyExplicit.sendImmediate).not.toHaveBeenCalled();
+
+        // 5. 若配置了专项默认 defaults.tools = "tool-vis"，则与后端一致路由到 tool-vis
+        const historyScoped = await runCase({
+            existing: true,
+            defaults: { tools: "tool-vis" },
+            choiceTools: { documents: true },
+            tools: { documents: true },
+        });
+        expect(historyScoped.onDefault).toHaveBeenCalledWith("tool-vis");
+        await actFlush(async () => {
+            expect(await historyScoped.session.delivery.send("重答", undefined, { regenerateMessageId: "a1" })).toBe(true);
+        });
+        expect(historyScoped.sendImmediate).toHaveBeenCalledWith("重答", undefined, expect.objectContaining({
+            request: expect.objectContaining({
+                automaticModel: true, providerId: "prov-1", modelId: "tool-vis",
+                tools: expect.objectContaining({ documents: true }),
             }),
         }));
     }));

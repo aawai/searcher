@@ -22,7 +22,6 @@ import {
     prepareReferenceImageForAi,
 } from "./images.ts";
 import type { AiProviderService } from "./provider-service.ts";
-import { requireStage } from "./rollout.ts";
 import type { AttemptUsage, TaskCompletion, TaskContext, TaskExecutor, TaskIdentity } from "./task-executor.ts";
 import type { AiTaskService } from "./task-service.ts";
 import { digest } from "./task-state.ts";
@@ -95,7 +94,6 @@ export class AiLogoService implements TaskExecutor {
     }
 
     async #resolve(userId: string, payload: unknown) {
-        requireStage(userId, "images", "send");
         const parsed = v.safeParse(logoPayload, payload);
         if (!parsed.success) throw new AiServiceError("请核对图标生成参数");
         const p = parsed.output;

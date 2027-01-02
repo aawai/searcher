@@ -77,7 +77,7 @@ test("logo picker isolates generation from reference editing and reviews a legac
             const prompts = Array.from(document.querySelectorAll("pre"), (node) => node.textContent);
             expect(prompts).toEqual([expect.stringContaining("Candidate 1 of 2"), expect.stringContaining("Candidate 2 of 2")]);
             await actFlush(() => mustQuery('[data-agent-confirm]').click());
-            expect(onError).toHaveBeenCalledWith("response lost");
+            expect(onError).toHaveBeenCalledWith("网络异常，请重试");
             await actFlush(() => session.executeGenerate(snapshot));
             expect(submitted).toEqual([expect.objectContaining({
                 requestKey: snapshot.requestKey, configurationId: "version-edit", modelId: "edit",
@@ -161,6 +161,43 @@ test("图标模型加载可重试，设置刷新保留草稿并撤销旧确认",
             await actFlush(() => session.promptGenerateConfirm());
             expect(session!.confirmSnapshot).toMatchObject({ modelId: "new", description: "山峰", count: 3 });
             expect(writes).not.toHaveBeenCalled();
+        } finally {
+            fetcher.mockRestore();
+        }
+    }));
+
+test("useLogoSession filters out shared providers awaiting usage approval", () =>
+    withMounted(async ({ render }) => {
+        let session!: LogoSession;
+        const ok = (data: unknown) => Response.json({ status: true, data });
+        const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+            switch (String(url)) {
+                case "/api/ai/model-defaults": return ok({
+                    models: [
+                        { ...model("pending-img", true, true), providerId: "p-pending" },
+                        { ...model("ok-img", true, true), providerId: "p-ok" },
+                    ],
+                    defaults: { imageGeneration: "pending-img" },
+                });
+                case "/api/ai/providers": return ok([
+                    { id: "p-pending", enabled: true, scope: "system", sharedUsagePending: true, name: "Pending" },
+                    { id: "p-ok", enabled: true, scope: "user", name: "Mine" },
+                ]);
+                case "/api/preferences": return ok({});
+                default: throw new Error(String(url));
+            }
+        });
+        function Probe() {
+            const value = useLogoSession({
+                sessionKey: "filter-pending", enabled: true, iconEpoch: 0, request: api, siteName: "Site",
+                onSelect: vi.fn(), onClose: vi.fn(), onError: vi.fn(),
+            });
+            useLayoutEffect(() => { session = value; });
+            return null;
+        }
+        try {
+            await render(<Probe />);
+            expect(session.models.map((item) => item.id)).toEqual(["ok-img"]);
         } finally {
             fetcher.mockRestore();
         }

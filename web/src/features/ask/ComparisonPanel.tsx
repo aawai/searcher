@@ -38,7 +38,6 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "../../components/ui/tabs.tsx";
 import "./comparison-panel.css";
 
-import { useAiAccess } from "./ai-access.tsx";
 
 interface Props {
     conversation: AiConversationDto;
@@ -249,16 +248,13 @@ function Comparison({
     const [view, setView] = useState<ComparisonView>();
     const [positions] = useState(() => new Map<string, number>());
     const [pair, setPair] = useState<string[]>([]);
-    const can = useAiAccess();
-    const canSend =
-        can("comparison", "send") &&
-        (!conversation.spaceId || can("spaces", "send"));
+    const canSend = true;
     const submissionSignal = useAiSubmission(canSend);
     const [requestedMode, setMode] = useState<ComparisonMode | "local">(
         "local",
     );
-    const mode = canSend ? requestedMode : "local";
-    const canUseSources = can("knowledge", "send");
+    const mode = requestedMode;
+    const canUseSources = true;
     const [actionError, setActionError] = useState("");
     const [loadError, setLoadError] = useState("");
     if (loadedKey !== snapshotKey) {

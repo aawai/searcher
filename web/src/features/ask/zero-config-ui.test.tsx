@@ -4,11 +4,6 @@ import { withMounted } from "../../testing/react.ts";
 import { setInputValue } from "./test-helpers.ts";
 import type { ProviderSavePayload } from "../ai-settings/ProviderDialog.tsx";
 
-const writable = vi.hoisted(() => vi.fn(() => true));
-vi.mock("./ai-access.tsx", () => ({
-    useAiPolicy: () => ({ can: writable, authorize: async () => writable(), state: "ready", refresh: async () => {} }),
-}));
-
 test("ProviderDialog quickConnect: 预设 + API Key 一次点击「连接并保存」，目录空时原地切手动填写", async () => {
     const { ProviderDialog } = await import("../ai-settings/ProviderDialog.tsx");
     const onSave = vi.fn(async (_payload: ProviderSavePayload) => "未获取到可用模型，可直接填写模型 ID");

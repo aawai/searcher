@@ -17,7 +17,6 @@ import {
     Star,
     Trash2,
 } from "lucide-react";
-import { useAiPolicy } from "../ask/ai-access.tsx";
 import type { AiModelDto, AiProviderDto } from "@shared/ai/types.ts";
 import { effectiveCapability } from "@shared/ai/capability.ts";
 import { resolveEffectiveCapability } from "@shared/ai/model-capabilities.ts";
@@ -102,8 +101,6 @@ export function ProviderModelsSection({
     onBatchToggleModels,
     onOpenModelConfig,
 }: ProviderModelsSectionProps) {
-    const { can, authorize } = useAiPolicy();
-    const canSetDefault = can("models", "write");
     const providerModels = sortProviderModels(models, provider.scope);
     const names = new Map<string, number>();
     const available = new Set<string>();
@@ -155,7 +152,7 @@ export function ProviderModelsSection({
         if (model.deprecated) metaParts.push("已弃用");
         if (model.manual) metaParts.push("手动添加");
         if (model.missing) metaParts.push("已停止派发，请在能力设置中转为手动模型后再启用");
-        if (manageable && canSetDefault && model.chatSuggestion) metaParts.push("能力建议待确认");
+        if (manageable && model.chatSuggestion) metaParts.push("能力建议待确认");
         if (model.alias && model.alias !== model.displayName) metaParts.push("别名：" + model.alias);
         const baseSummary = buildModelCapabilitySummary(model);
         if (baseSummary) metaParts.push(baseSummary);
@@ -209,7 +206,7 @@ export function ProviderModelsSection({
                                 {model.modelId}
                             </span>
                         )}
-                        {(!manageable || !canSetDefault) && isDefault && (
+                        {!manageable && isDefault && (
                             <Badge variant="secondary">默认对话</Badge>
                         )}
                     </div>
@@ -225,7 +222,7 @@ export function ProviderModelsSection({
 
                 <div className="ai-model-actions inline-flex items-center gap-2">
                     <span className="ai-model-status" data-model-status="">{status}</span>
-                    {manageable && canSetDefault && !model.missing && model.supportsText && model.supportsStreaming && (
+                    {manageable && !model.missing && model.supportsText && model.supportsStreaming && (
                         <Tooltip>
                             <TooltipTrigger
                                 render={
@@ -241,10 +238,8 @@ export function ProviderModelsSection({
                                         disabled={
                                             !eligibleDefault || controlsDisabled
                                         }
-                                        onClick={async () => {
-                                            if (!isDefault && await authorize("write")) {
-                                                onSetDefaultModel(model.id);
-                                            }
+                                        onClick={() => {
+                                            if (!isDefault) onSetDefaultModel(model.id);
                                         }}
                                     >
                                         <ChromeIcon
@@ -344,7 +339,7 @@ export function ProviderModelsSection({
                                 </Button>
                             }
                         />
-                        <TooltipContent>{manageable && canSetDefault ? "能力设置" : "查看模型能力"}</TooltipContent>
+                        <TooltipContent>{manageable ? "能力设置" : "查看模型能力"}</TooltipContent>
                     </Tooltip>
 
                     {manageable && (
@@ -456,16 +451,14 @@ export function ProviderModelsSection({
                                     />
                                 </DropdownMenuTrigger>
                                 <DropdownMenuContent>
-                                    {canSetDefault && !provider.manualOnly && (
+                                    {!provider.manualOnly && (
                                         <DropdownMenuItem data-ai-action="check-models" onClick={() => onEditProvider(provider, "review")}>
                                             检查模型更新
                                         </DropdownMenuItem>
                                     )}
-                                    {canSetDefault && (
-                                        <DropdownMenuItem onClick={() => onEditProvider(provider, "manual")}>
-                                            按 ID 添加
-                                        </DropdownMenuItem>
-                                    )}
+                                    <DropdownMenuItem onClick={() => onEditProvider(provider, "manual")}>
+                                        按 ID 添加
+                                    </DropdownMenuItem>
                                     <DropdownMenuItem
                                         data-ai-action="edit-provider"
                                         onClick={() => onEditProvider(provider)}
@@ -587,7 +580,7 @@ export function ProviderModelsSection({
 
                     {providerModels.length === 0 ? (
                         <SettingsRow title="暂无模型">
-                            {manageable && canSetDefault && (
+                            {manageable && (
                                 <Button
                                     type="button"
                                     variant="outline"

@@ -1,4 +1,3 @@
-import { requireStage } from "./rollout.ts";
 import * as v from "valibot";
 import type { Routes } from "@internal/hono/routes.ts";
 import {
@@ -41,16 +40,14 @@ export function registerCapabilityRoutes(
             }),
         ),
         (c, data) =>
-            aiResponse(c, () => {
-                if (data.spaceId)
-                    requireStage(c.get("user").id, "spaces", "write");
-                return service.providers.setPurposeDefault(
+            aiResponse(c, () =>
+                service.providers.setPurposeDefault(
                     c.get("user").id,
                     data.purpose,
                     data.modelPk,
                     data.spaceId,
-                );
-            }),
+                ),
+            ),
     );
     routes.post(
         "/api/ai/capability-checks",

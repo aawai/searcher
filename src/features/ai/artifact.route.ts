@@ -1,4 +1,3 @@
-import { requireStage } from "./rollout.ts";
 import type { ArtifactMark, ArtifactUndo, ArtifactWrite } from "../../shared/ai/artifacts.ts";
 import type { Routes } from "../../internal/hono/routes.ts";
 import { jsonFields, param, validator } from "../../internal/validator/hono.ts";
@@ -87,12 +86,7 @@ export function registerArtifactRoutes(
                 kind: v.picklist(["artifact", "decision"]),
             }),
         ),
-        (c, data) =>
-            aiResponse(c, () => {
-                if (data.spaceId)
-                    requireStage(c.get("user").id, "spaces", "write");
-                return artifacts.mark(c.get("user").id, data);
-            }),
+        (c, data) => aiResponse(c, () => artifacts.mark(c.get("user").id, data)),
     );
     routes.delete<{ id: string; expectedVersion: number }>(
         "/api/ai/artifacts/:id",

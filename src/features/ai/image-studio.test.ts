@@ -616,12 +616,6 @@ test("全失败请求只在本人原范围恢复一张草稿，不派发", () =>
         await expect(recover(owner, payload)).rejects.toMatchObject({ statusCode: 404 });
         await expect(recover(owner, { ...originalScope, spaceId: "elsewhere" })).rejects.toMatchObject({ statusCode: 404 });
         await expect(recover(owner, { ...originalScope, expectedActiveLeafMessageId: "other" })).rejects.toMatchObject({ statusCode: 404 });
-        vi.stubEnv("AI_ROLLOUT", "*=send,images=read");
-        try {
-            await expect(recover()).rejects.toMatchObject({ statusCode: 404 });
-        } finally {
-            vi.unstubAllEnvs();
-        }
         now = task.expiresAt!;
         await expect(recover()).rejects.toMatchObject({ statusCode: 404 });
         expect(upstream).toHaveBeenCalledTimes(2);
@@ -1001,29 +995,205 @@ test("reference uploads gate the actual space before staging and recheck before 
         const originalWrite = service.aiBlobs.write.bind(service.aiBlobs);
         const stage = vi.spyOn(service.aiBlobs, "write");
         try {
-            vi.stubEnv("AI_ROLLOUT", "images=send,spaces=read");
-            expect(await upload({ spaceId })).toBe(403);
-            expect(await upload({ conversationId, spaceId })).toBe(403);
-            expect(await upload({ conversationId })).toBe(403);
-            expect(await upload({ conversationId, spaceId: undefined })).toBe(403);
-            vi.stubEnv("AI_ROLLOUT", "images=read,spaces=send");
-            expect(await upload({})).toBe(403);
-            expect(stage).not.toHaveBeenCalled();
-            vi.stubEnv("AI_ROLLOUT", "*=send");
+            const other = await new AiSpaceService(store).create(SECOND_USER.id, { name: "Other" });
+            expect(await upload({ spaceId: other.id })).toBe(404);
+            expect(await upload({ conversationId })).toBe(409);
             expect(await upload({}, SECOND_USER.id)).toBe(401);
             expect(await upload({}, null)).toBe(401);
             expect(stage).not.toHaveBeenCalled();
             stage.mockImplementationOnce(async (...args) => {
-                vi.stubEnv("AI_ROLLOUT", "images=send,spaces=read");
+                await store.nativeTransaction(db =>
+                    db.prepare("UPDATE ai_spaces SET deleted_at=1 WHERE id=?").run(spaceId),
+                );
                 return originalWrite(...args);
             });
-            expect(await upload({ spaceId })).toBe(403);
+            expect(await upload({ spaceId })).toBe(404);
+            expect(stage).toHaveBeenCalledOnce();
             await store.nativeTransaction((db) => {
                 expect(db.prepare("SELECT count(*) AS n FROM ai_conversations").get()?.n).toBe(1);
                 expect(db.prepare("SELECT count(*) AS n FROM ai_asset_holds").get()?.n).toBe(0);
             });
         } finally {
-            vi.unstubAllEnvs();
+            stage.mockRestore();
+        }
+    }));
+
+test("参考图上传完整校验模型归属、可见性、启用状态、编辑能力、配置版本与共享审批，并在失败时零落盘零空对话", () =>
+    withAiTestStore(async (store) => {
+        const service = new AiService({
+            store,
+            aiBlobs: new AiBlobStore(":memory:"),
+            encryptionKey: TEST_KEY,
+            fetchFn: createOpenAIMockFetch({ models: ["draw"] }),
+        });
+        const app = new Hono<AppEnv>();
+        app.use("*", responseMiddleware);
+        const routes = new Routes<AppEnv>();
+        registerImageStudioRoutes(routes, {
+            store, origin: "http://localhost:8000", auth: {} as AppDeps["auth"],
+        }, service);
+        routes.mount(app, [async (c, next) => {
+            c.set("user", TEST_USER);
+            await next();
+        }]);
+
+        const bytes = await png("green");
+        const upload = async (payload: Partial<ImageRequest>) => {
+            const form = new FormData();
+            form.set("payload", JSON.stringify({
+                conversationId: null,
+                spaceId: null,
+                expectedBranchRevision: 0,
+                expectedRevision: 0,
+                historyEnabled: true,
+                expectedActiveLeafMessageId: null,
+                prompt: "edit",
+                edit: true,
+                sourceId: "upload",
+                size: "1024x1024",
+                count: 1,
+                ...payload,
+            }));
+            form.set("confirmed", "true");
+            form.set("file", new File([bytes], "ref.png", { type: "image/png" }));
+            return (await app.request("/api/ai/images/references", {
+                method: "POST",
+                body: form,
+                headers: { "X-Expected-User-Id": owner },
+            })).status;
+        };
+
+        const assertClean = async () => {
+            await store.nativeTransaction((db) => {
+                expect(db.prepare("SELECT count(*) AS n FROM ai_conversations").get()?.n).toBe(0);
+                expect(db.prepare("SELECT count(*) AS n FROM ai_blobs").get()?.n).toBe(0);
+                expect(db.prepare("SELECT count(*) AS n FROM ai_asset_holds").get()?.n).toBe(0);
+            });
+        };
+
+        // 1. 他人私有模型
+        const otherProvider = await createTestProvider(service, SECOND_USER.id, { scope: "user" });
+        const [otherModel] = await service.refreshProviderModels(SECOND_USER.id, otherProvider.id, false);
+        await service.updateModel(SECOND_USER.id, otherModel.id, {
+            supportsText: false, supportsTools: false, supportsVision: false,
+            supportsImageGeneration: true, supportsImageEditing: true,
+        }, false);
+        const [otherTarget] = await imageTargets(service, SECOND_USER.id, null, true);
+
+        // 2. 当前用户个人模型（可编辑）与不可编辑模型
+        const ownProvider = await createTestProvider(service, owner, { scope: "user" });
+        const [ownModel] = await service.refreshProviderModels(owner, ownProvider.id, false);
+        await service.updateModel(owner, ownModel.id, {
+            supportsText: false, supportsTools: false, supportsVision: false,
+            supportsImageGeneration: true, supportsImageEditing: true,
+        }, false);
+        const [ownTarget] = await imageTargets(service, owner, null, true);
+
+        // 3. 共享服务商模型（待审批）
+        const sharedProvider = await createTestProvider(service, ADMIN_USER.id, { scope: "system" });
+        const [sharedModel] = await service.refreshProviderModels(ADMIN_USER.id, sharedProvider.id, true);
+        await service.updateModel(ADMIN_USER.id, sharedModel.id, {
+            supportsText: false, supportsTools: false, supportsVision: false,
+            supportsImageGeneration: true, supportsImageEditing: true,
+            visibleToUsers: true,
+        }, true);
+        const [sharedAdminTarget] = await imageTargets(service, ADMIN_USER.id, null, true);
+        await store.nativeTransaction((db) => {
+            db.prepare("UPDATE ai_models SET visible_to_users=0 WHERE id=?").run(sharedModel.id);
+            db.prepare("UPDATE ai_providers SET shared_usage_pending=1 WHERE id=?").run(sharedProvider.id);
+        });
+
+        const originalWrite = service.aiBlobs.write.bind(service.aiBlobs);
+        const writtenRefs: string[] = [];
+        const stage = vi.spyOn(service.aiBlobs, "write").mockImplementation(async (...args) => {
+            const ref = await originalWrite(...args);
+            writtenRefs.push(ref);
+            return ref;
+        });
+
+        try {
+            // 不存在模型 -> 404
+            expect(await upload({ modelPk: "nonexistent", configurationId: ownTarget.configurationId })).toBe(404);
+            // 他人私有模型 -> 404
+            expect(await upload({ modelPk: otherModel.id, configurationId: otherTarget.configurationId })).toBe(404);
+            // 待审批共享服务商上的隐藏模型 -> 404（不泄露 403）
+            expect(await upload({ modelPk: sharedModel.id, configurationId: sharedAdminTarget.configurationId })).toBe(404);
+            // 开放可见但共享审批待确认 -> 403
+            await store.nativeTransaction((db) => {
+                db.prepare("UPDATE ai_models SET visible_to_users=1 WHERE id=?").run(sharedModel.id);
+            });
+            expect(await upload({ modelPk: sharedModel.id, configurationId: sharedAdminTarget.configurationId })).toBe(403);
+            // 禁用服务商 / 禁用模型 -> 404
+            await store.nativeTransaction((db) => {
+                db.prepare("UPDATE ai_providers SET enabled=0 WHERE id=?").run(ownProvider.id);
+            });
+            expect(await upload({ modelPk: ownModel.id, configurationId: ownTarget.configurationId })).toBe(404);
+            await store.nativeTransaction((db) => {
+                db.prepare("UPDATE ai_providers SET enabled=1 WHERE id=?").run(ownProvider.id);
+                db.prepare("UPDATE ai_models SET enabled=0 WHERE id=?").run(ownModel.id);
+            });
+            expect(await upload({ modelPk: ownModel.id, configurationId: ownTarget.configurationId })).toBe(404);
+            await store.nativeTransaction((db) => {
+                db.prepare("UPDATE ai_models SET enabled=1 WHERE id=?").run(ownModel.id);
+            });
+            // 配置版本变化 -> 409
+            expect(await upload({ modelPk: ownModel.id, configurationId: "stale-config-id" })).toBe(409);
+            // 缺少图片编辑能力 -> 400
+            await service.updateModel(owner, ownModel.id, { supportsImageEditing: false }, false);
+            const [genOnlyTarget] = await imageTargets(service, owner, null, false);
+            expect(await upload({ modelPk: ownModel.id, configurationId: genOnlyTarget.configurationId })).toBe(400);
+            await service.updateModel(owner, ownModel.id, { supportsImageEditing: true }, false);
+            const [freshOwnTarget] = await imageTargets(service, owner, null, true);
+
+            // 以上前置拦截均未触发文件暂存
+            expect(stage).not.toHaveBeenCalled();
+            await assertClean();
+
+            // TOCTOU 1: 写入期间隐藏模型 -> 404，暂存文件被清理
+            stage.mockImplementationOnce(async (...args) => {
+                const ref = await originalWrite(...args);
+                writtenRefs.push(ref);
+                await store.nativeTransaction((db) => {
+                    db.prepare("UPDATE ai_models SET visible_to_users=0 WHERE id=?").run(ownModel.id);
+                });
+                return ref;
+            });
+            expect(await upload({ modelPk: ownModel.id, configurationId: freshOwnTarget.configurationId })).toBe(404);
+            await store.nativeTransaction((db) => {
+                db.prepare("UPDATE ai_models SET visible_to_users=1 WHERE id=?").run(ownModel.id);
+            });
+
+            // TOCTOU 2: 写入期间配置变更 -> 409，暂存文件被清理
+            stage.mockImplementationOnce(async (...args) => {
+                const ref = await originalWrite(...args);
+                writtenRefs.push(ref);
+                await store.nativeTransaction((db) => {
+                    db.prepare("UPDATE ai_models SET metadata_json='{}' WHERE id=?").run(ownModel.id);
+                });
+                return ref;
+            });
+            expect(await upload({ modelPk: ownModel.id, configurationId: freshOwnTarget.configurationId })).toBe(409);
+
+            // TOCTOU 3: 写入期间共享服务商变为待审批 -> 403，暂存文件被清理
+            await store.nativeTransaction((db) => {
+                db.prepare("UPDATE ai_providers SET shared_usage_pending=0 WHERE id=?").run(sharedProvider.id);
+            });
+            stage.mockImplementationOnce(async (...args) => {
+                const ref = await originalWrite(...args);
+                writtenRefs.push(ref);
+                await store.nativeTransaction((db) => {
+                    db.prepare("UPDATE ai_providers SET shared_usage_pending=1 WHERE id=?").run(sharedProvider.id);
+                });
+                return ref;
+            });
+            expect(await upload({ modelPk: sharedModel.id, configurationId: sharedAdminTarget.configurationId })).toBe(403);
+
+            expect(stage).toHaveBeenCalledTimes(3);
+            await assertClean();
+            for (const ref of writtenRefs) {
+                expect(await service.aiBlobs.readBytes(ref)).toBeNull();
+            }
+        } finally {
             stage.mockRestore();
         }
     }));
@@ -1085,3 +1255,93 @@ test("finishImageTurn 在回执冲突时标记 uncertain，跨分支失败生图
         expect(view.messages.find((m) => m.id === "t-conflict")?.unloaded).toBe(true);
     });
 });
+
+test("shared_usage_pending 共享图片模型从 imageTargets 过滤且参考图上传直接 403 不留孤儿记录", () =>
+    withAiTestStore(async (store) => {
+        const service = new AiService({
+            store,
+            aiBlobs: new AiBlobStore(":memory:"),
+            encryptionKey: TEST_KEY,
+            fetchFn: createOpenAIMockFetch({ models: ["draw"] }),
+        });
+        try {
+            const adminProvider = await service.createProvider(
+                owner,
+                {
+                    name: "PendingImages",
+                    baseUrl: "https://images.example/v1",
+                    apiKey: "img-key",
+                    scope: "system",
+                    protocol: "openai-compatible",
+                },
+                true,
+            );
+            const [initialImgModel] = await service.listModels(owner, adminProvider.id, true);
+            const imgModel = await service.updateModel(
+                owner,
+                initialImgModel.id,
+                { visibleToUsers: true, supportsImageGeneration: true, supportsImageEditing: true, imageProtocol: "openai" },
+                true,
+            );
+            await store.nativeTransaction((db) =>
+                db.prepare("UPDATE ai_providers SET shared_usage_pending=1 WHERE id=?").run(adminProvider.id),
+            );
+            expect(
+                (await imageTargets(service, owner, null, true)).some((t) => t.modelPk === imgModel.id),
+            ).toBe(false);
+            expect(
+                (await imageTargets(service, owner, null, false)).some((t) => t.modelPk === imgModel.id),
+            ).toBe(false);
+
+            const app = new Hono<AppEnv>();
+            app.use("*", responseMiddleware);
+            const routes = new Routes<AppEnv>();
+            registerImageStudioRoutes(routes, {
+                store, origin: "http://localhost:8000", auth: {} as AppDeps["auth"],
+            }, service);
+            routes.mount(app, [async (c, next) => {
+                c.set("user", TEST_USER);
+                await next();
+            }]);
+            const bytes = await png("red");
+            const form = new FormData();
+            form.set(
+                "payload",
+                JSON.stringify({
+                    conversationId: null,
+                    spaceId: null,
+                    expectedBranchRevision: 0,
+                    expectedRevision: 0,
+                    historyEnabled: true,
+                    expectedActiveLeafMessageId: null,
+                    prompt: "paint",
+                    size: "1024x1024",
+                    count: 1,
+                    modelPk: imgModel.id,
+                    configurationId: imgModel.configurationId,
+                    edit: true,
+                    sourceId: "upload",
+                }),
+            );
+            form.set("confirmed", "true");
+            form.set("file", new File([bytes], "image.png", { type: "image/png" }));
+            const stage = vi.spyOn(service.aiBlobs, "write");
+            try {
+                const res = await app.request("/api/ai/images/references", {
+                    method: "POST",
+                    body: form,
+                    headers: { "X-Expected-User-Id": owner },
+                });
+                expect(res.status).toBe(403);
+                expect(stage).not.toHaveBeenCalled();
+                await store.nativeTransaction((db) => {
+                    expect(db.prepare("SELECT count(*) AS n FROM ai_conversations").get()?.n).toBe(0);
+                    expect(db.prepare("SELECT count(*) AS n FROM ai_asset_holds").get()?.n).toBe(0);
+                });
+            } finally {
+                stage.mockRestore();
+            }
+        } finally {
+            await service.tasks.shutdown();
+        }
+    }));

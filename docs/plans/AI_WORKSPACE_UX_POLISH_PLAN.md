@@ -1,15 +1,15 @@
 # AI 工作台交互与视觉精修方案
 
-> **状态：评审修订稿，待确认，未实施。** 本文以会话改造后的实图和源码为基线，不替代[会话体验与生图流改造方案](AI_SESSION_UX_REFACTOR_PLAN.md)，也不是验收报告。
+> **状态：三轮审核后的实施方案，未实施。** 本文以会话改造后的实图和源码为基线，不替代[会话体验与生图流改造方案](AI_SESSION_UX_REFACTOR_PLAN.md)，也不是验收报告。
 >
-> **实施前需显式确认的调整**：
+> **方案调整（计划保真硬门禁）**：
 > 1. **单输入区，独立草稿。** 聊天、生图、改图共用底部位置。模式切换和 Escape 只暂存，不丢文字、附件、引用、焦点或阅读位置；刷新不承诺恢复本地文件。图片模型管理移入选择浮层，无可用模型时仍有直接入口。
 > 2. **每个可取消批次只有一个停止入口。** 取消作用于整批，保留逐张结果、明确失败后单张重试、已停止后重新编辑、结果未知时仅核实。
 > 3. **纠正上一稿“受限任务均可停”的范围。** 现有脱敏停止只适用于符合条件的聊天任务。图片读取权限失效后不展示虚假停止键，不借用聊天权限；如需新增受限图片取消能力，须另行确认后端授权契约。本稿不扩权。
 > 4. **目标分支预览不是纯前端改版。** 保持现有接口形状，调整服务端只读预演及客户端发送时复核；浏览不写库，正式发送不放宽校验。
-> 5. **视觉基准服从现有组件和主题特例。** 28–32px 是桌面常用控件的目标尺度，不覆盖已有 26px 紧凑控件；通用浮层时长不覆盖 Retro 的步进动效。不缩减触控热区、对比度或减动效要求。
+> 5. **视觉与字体基准服从现有组件和主题特例。** 正文字号维持现网 `14px`（`--font-body-size: 0.875rem`），`Retro` 主题显式豁免并维持全站 `12px` 整数倍像素栅格；`28–32px` 是桌面常用控件的目标尺度，不覆盖已有 `26px` 紧凑控件，同时清理桌面细指针硬编码 `44px` 膨胀并补齐粗指针 `44px` 热区；通用浮层时长不覆盖 `Retro` 的步进动效。不缩减触控热区、对比度或减动效要求。
 >
-> 保留全部 20 个 UX 条目及现有产品能力。以上调整未确认前不修改产品行为。原承诺与本轮 8 项审核意见分别列于 §8。
+> 保留全部 20 个 UX 条目及现有产品能力。用户已确认正文默认 `14px`。本次调整实施分工和技术选型，不降低验收标准。原承诺、审核意见及调整见 §8，审核结论不代替用户确认。
 
 ## 1. 目标与优先级
 
@@ -18,14 +18,16 @@
 | 阶段 | 交付范围 | 进入下一阶段前的判断 |
 | --- | --- | --- |
 | M0 前置 | §1.1～1.3：改前实图、四组布局稿、关键交互契约 | 样本与环境可复现，布局和权限边界已确认，首次产品改动前已取证 |
-| M1 基础 | UX-01～03：尺度、交互、反馈 | 同一操作在不同入口有一致的名称、状态和键盘行为 |
+| M1 基础 | UX-01～03：公共尺度、窗内布局、交互与反馈 | 在主会话验证不同入口的名称、状态和键盘行为一致；各面板随所属阶段验收 |
 | M2 P1 | UX-04～08：输入、参考图、批次、图片恢复 | 留着原问题画横竖两张图，能看懂哪张在生成、停止会影响谁；丢回执不重复计费 |
 | M3 P1 | UX-09～11：比较阅读、分支、发送范围 | 可核对非活动分支；浏览零写库、零被动外发，发送不误拦、不误发 |
 | M4 P2 | UX-12～14、UX-17：研究、模型与服务商设置、恢复和冲突 | 先读结论和证据；矮窗可完成设置，冲突时不丢输入 |
 | M5 P3 | UX-15～16：图库、侧栏与长文 | 窄屏能浏览、定位、复制与返回，阅读位置稳定 |
 | M6 必须 | UX-18～20：真实材料、交互走查、验收证据 | 逐项核销五条路径和九项否决条件，全部有证据后才评价是否精良 |
 
-阶段按表执行，UX 编号保持稳定。优先级只决定顺序，不决定是否交付。M0 固定 UX-18 的输入和改前证据；M1～M5 随阶段执行受影响的验收，M6 在同一版本复核跨阶段路径。
+阶段按表执行，UX 编号保持稳定。优先级只决定顺序，不决定是否交付。M0 固定 UX-18 的输入和改前证据；M1～M5 随阶段执行受影响的验收，M6 在同一版本复核跨阶段路径。建议优先完成并对照实图收口最高体感收益的主链路 **M1 → M2 → M3**，再推进 M4 → M5 → M6；M0 夹具建设保持与当前阶段相称，避免拖慢核心精修落地。
+
+**实施与验收分开约定**：用户可观察的行为、权限与计费边界、状态隔离、可访问性、量化指标和验收证据是硬要求。下文的文件、Hook、CSS 属性和组件组合是基于当前源码的建议落点；等效实现须通过同一组验收。
 
 ### 1.1 改前证据
 
@@ -46,14 +48,14 @@
 
 ### 1.2 不可退让的边界
 
-- **业务与权限**：沿用现有 API 路径、请求与响应结构、数据存储和窗口路由，不新增任务中心、UI 框架、数据库迁移或真实付费调用。资源归属取当前会话用户；不存在和未授权统一 404。个人与共享额度、权限阶段、密钥接收方、用途批准、脱敏和租约不变。撤权后不以缓存补回内容。
+- **业务与权限**：沿用现有 API 路径、请求与响应结构、数据存储和窗口路由，不新增任务中心、UI 框架或真实付费调用（注：本分支另行移除了部署 rollout 并新增 `0077_confirm_shared_usage.sql` 迁移）。资源归属取当前会话用户；不存在和未授权统一 404。个人与共享额度、密钥接收方、共享新增付费用途批准、脱敏和租约不变。撤权后不以缓存补回内容。
 - **提交与恢复**：保留 `requestKey` 幂等、配置与分支修订校验、临时会话清理、备份不重放和受限聊天脱敏停止。正式历史聊天按现有权限条件切走续跑；临时、首页内联、编辑器等路径不扩大后台派发。显式停止不是关闭面板，也不是单纯断开本地流。
 - **风险高于简洁**：`unknown`、`uncertainOutcome`、图片 `uncertain`、尝试结果未知或回执冲突，均不能被普通失败样式覆盖。不提供重发捷径。保留严格引文缺口、跨服务商转发、全文分析预检、共享授权与不可逆操作确认或撤销。
-- **实现范围**：优先复用 `web/src/components/ui/`、`web/src/components/searcher/`、现有主题和 Escape 层栈。除 UX-10～11 的服务端预演与对应测试外，精修限于受影响的 AI 界面和交互。公共问题遵循[公共 UI 方案](SHARED_UI_POLISH_AND_INTERACTION_RELIABILITY_PLAN.md)，服务商流程遵循[服务商接入与用量方案](AI_PROVIDER_AND_USAGE_PLAN.md)。下文未注明目录的会话组件位于 `web/src/features/ask/`。
+- **实现范围**：优先复用 `web/src/components/ui/`、`web/src/components/searcher/`、现有主题和 Escape 层栈。除 UX-10～11 的服务端只读预演及对应测试外，精修限于受影响的 AI 界面和交互。视觉、可用性与守卫规则遵循[视觉语言](../design/VISUAL_LANGUAGE.md)、[验收清单](../design/UI_CHECKLIST.md)与 `pnpm run check:ui`（含禁止特征 CSS 内 `color-mix(... var(--accent) ...)` 及 [glass-contrast.test.ts](../../web/src/design-system/glass-contrast.test.ts) 的主题保护）。下文未注明目录的会话组件位于 `web/src/features/ask/`（`useAiSubmission` 位于 `web/src/lib/use-ai-submission.ts`，服务商设置样式位于 `web/src/app/ai-settings.css`，任务路由位于 `src/features/ai/task.route.ts`）。
 
 ### 1.3 M0 · 四组关键布局稿
 
-以下为宽窄两种窗内布局的结构基准，不是实测截图。方括号表示操作，横线表示固定区与滚动区的分界。按 **AI 窗口实际可用空间** 切换布局，不以浏览器宽度替代。保留现有主题、底部悬浮输入区与控件；只用一个强调色主动作，不给每组内容加一层卡片。
+以下为宽窄两种窗内布局的结构基准，不是实测截图。方括号表示操作，横线表示固定区与滚动区的分界。按 **AI 窗口实际可用空间** 切换布局，不以浏览器宽度替代。M1 在主会话验证窗口缩放、最大化与侧栏开合时的重排。仅依赖宽度时优先用 `inline-size` 容器查询；需要同时查询宽高且宿主高度有界时可用 `container-type: size`。无定高宿主不得塌缩，窗口浮层内的弹窗须按自身可用空间验证。保留现有主题、底部悬浮输入区与控件；只用一个强调色主动作，不给每组内容加一层卡片。
 
 #### L1 · 创作默认态（UX-04～06）
 
@@ -104,9 +106,9 @@
 #### L4 · 发送范围核对态（UX-11）
 
 ```text
-桌面 · 本次发送                           窄屏 · 本次发送
-本次发送             已核对      [关闭]   本次发送   已核对    [关闭]
-甲 · 服务商 A     严格引文 · 联网关闭     甲 · 服务商 A
+桌面 · 发送范围                           窄屏 · 发送范围
+发送范围             已核对      [关闭]   发送范围   已核对    [关闭]
+本次发送：甲 · 服务商 A  严格引文 · 联网关闭   本次发送：甲 · 服务商 A
 海岸调查 v3  等 2 份       [查看全部]     严格引文 · 联网关闭
 额外历史：无                              海岸调查 v3 等 2 份 [查看全部]
 ──────────────────────────────────────   额外历史：无
@@ -114,11 +116,21 @@
                                          [添加内容]  [高级控制 ▸]
 ```
 
-接收方、联网、资料版本与状态先于设置项；固定标题，清单与设置共用一个滚动主体。冲突时在原摘要位置标出变化及「重新核对」，输入区同步阻止误发；这里不增加第二个发送键。核对中、未核对、资料失效都不能显示「已核对」。
+弹窗标题沿用「发送范围」，首区固定呈现「本次发送」摘要；接收方、联网、资料版本与状态先于设置项，清单与设置共用一个滚动主体。冲突时在原摘要位置标出变化及「重新核对」，输入区同步阻止误发；这里不增加第二个发送键。核对中、未核对、资料失效都不能显示「已核对」。
 
 **M0 放行条件**：用 UX-18 固定样本在原版本记录四组对应入口及差异；旧版没有的状态记为「原版不可达」并保留触发证据，不伪造改前图。确认宽窄窗层级、固定区、滚动区、焦点归还和异常出口后再动产品代码。
 
 ## 2. M1 · 一套操作规则，四种视觉风格
+
+M1 只处理公共规则与主会话共用部分。下文列出的面板问题随所属阶段整改，每阶段均须验证相关字号、热区、主题、高对比、键盘、动效与异常反馈，不留到 M6 才处理。
+
+| 阶段 | UX-01～03 的具体落位 |
+| --- | --- |
+| M1 | 主会话窗内重排、首行防遮挡、公共焦点与反馈行为，验证桌面和触控尺度 |
+| M2 | 创作、参考图、批次与图片恢复，包括全屏 Escape 顺序、参数滚动和触控热区 |
+| M3 | 比较与发送范围，包括浮层宽度、正文滚动和核对状态 |
+| M4 | 研究、模型、服务商、草稿恢复与存文档冲突，包括矮窗页脚、时间格式和主动作 |
+| M5 | 图库、侧栏、空间、历史搜索与长文，包括滚动恢复、时间格式和溢出提示 |
 
 ### UX-01 · 统一阅读与控件尺度
 
@@ -126,24 +138,30 @@
 
 | 对象 | 设计基准 | 约束 |
 | --- | --- | --- |
-| 回答正文、表单、辅助信息、面板标题 | 15–16 / 14 / 12–13 / 16–18px | 标题适度加粗；关键风险不缩成脚注；尊重字体缩放和原生输入防自动放大策略 |
+| 回答正文、表单、辅助信息、面板标题 | 14 / 14 / 12–13 / 16–18px | 维持现网 `--font-body-size: 0.875rem`（14px）；**Retro 显式豁免并维持 12px 整数倍像素栅格**，清理 `context-inspector.css`、`spaces.css`、`sources.css`、`draft-actions.css` 中绕过 Token 的硬编码字号；标题适度加粗，关键风险不缩成脚注，尊重字体缩放与原生输入防自动放大策略 |
 | 组内、组间 | 6–8 / 16–24px | 用现有间距变量；窄窗先换行或收纳低频项，不缩小字号挤进一行 |
-| 桌面操作 | 常用 28–32px | 默认复用 `--control-height`，紧凑项用 `--control-compact-height`，不改全站控件高度 |
-| 粗指针 | 独立键至少 44×44 CSS px；横向密排键至少高 44px | 视觉与热区分离；不重叠、不被滚动边缘裁切；原生输入和紧贴竖排行按公共分级规则 |
+| 桌面操作 | 常用 28–32px | 默认复用 `--control-height`，紧凑项用 `--control-compact-height`（26px），不改全站控件高度；清理 `comparison-panel.css`、`context-inspector.css`、`save-to-note-dialog.css`、`history-search.css`、`sources.css` 中无条件的桌面 `min-height: 44px` 膨胀；因 `web/src/components/ui/button.tsx` 默认变体为 `outline`，为 `ProviderDialog`、`ProviderModelReview`、`SaveToNoteDialog`、`ReasoningConfigDialog` 主操作显式补齐 `variant="default"` |
+| 粗指针 | 独立键至少 44×44 CSS px；横向密排键至少高 44px | 视觉与热区分离；修复 `image-studio.css`、`research.css`、`ask-session.css`、`draft-actions.css`、`spaces.css`、`history-search.css` 在 `@media (pointer: coarse)` 下仅设 `40px`（`var(--row-min-height)`）且缺少 `::after` 44px 扩热区的问题，严守 `check:ui`（不直接将 `--touch-hit-size` 赋给 `min-height/height`） |
 | 文字、可操作图标与焦点 | 正文及辅助文字至少 4.5:1；图标和必要状态边界至少 3:1 | 键盘焦点另有连续 2px、至少 3:1 的轮廓；高对比度按现有更高标准，不能只靠颜色区分 |
 
-Standard 用中性纸面和留白，Pebble 用轻柔表面和短刻记、避免层层圆角，Vivid 保留清晰结构线、减少次级硬影，Retro 保留像素字族、方形图标与步进反馈。四者共用操作顺序、焦点和状态语义，不另写四份业务布局。
+Standard 用中性纸面和留白，Pebble 用轻柔表面和短刻记、避免层层圆角，Vivid 保留清晰结构线、减少次级硬影，Retro 保留像素字族、方形图标与步进反馈（生图输入聚焦边修正为中性 `--retro-ink-border`，不用信号红）。四者共用操作顺序、焦点和状态语义，不另写四份业务布局。
+
+四主题及高对比逐面板验证（`ask-session`、`comparison-panel`、`context-inspector`、`research`、`spaces`、`sources`、`history-search`、`save-to-note-dialog`、`ai-settings`、`image-studio`、`image-gallery`）。优先继承公共 Token 和组件样式，仅在实测不达标或需保留主题特征时局部覆写；不以专属选择器数量验收。遵循 `check:ui` 的 `accent-raw-mix` 禁令及 `glass-contrast.test.ts` 对 Pebble 的保护断言，并修复 `comparison-panel.css` / `context-inspector.css` 在 `.window-frame__overlays` 内与 `primitives.css` 特异性持平的脆弱宽度覆盖。
+
+**跨面板验收要求（随所属阶段落实）**：
+- **`DialogContent scrollable` 滚动主体**：`.dialog-panel[data-scrollable]` 为 `overflow: hidden`，所有滚动子容器（`ResearchPanel` `.research-stack`、`ImageGallery` `.image-gallery` / `.image-studio-panel`、`ReasoningConfigDialog` 主体）须保证矮窗中可滚至最后一项，常驻操作区不遮挡内容。纵向 Flex 布局可用 `min-height: 0; overflow: auto; flex: 1`。
+- **防遮挡与本地化时间**：修正桌面主对话右上浮动搜索/更多按钮悬浮遮压首行正文；统一时间格式化传入明确 locale（覆盖 `ResearchPanel`、`draft-notice`、`CapabilityChecks`、`CatalogEvidence`、`HistorySearch`、`SpaceHome`）。
 
 ### UX-02 · 动效、键盘和滚动
 
 | 交互 | 一般时长 | 可见反馈 |
 | --- | --- | --- |
-| 悬停 / 按下 | 100–120 / 80ms | 前景或键面变化，不移动命中区域 |
-| 菜单与浮层 | 140–160ms | 轻微位移与淡入；遵循主题已有覆盖，如 Retro 90ms 步进 |
-| 输入模式切换 / 图片到达 | 160–200 / 180ms | 先稳定容器与阅读锚点，再原位切换内容，不等动画结束才可操作 |
-| 侧栏开合 | 180–220ms | 可反向中断，打开后当前会话可见且可聚焦 |
+| 悬停 / 按下 | 100–120 / 75–80ms（Retro 按下 60ms） | 前景或键面变化，不移动命中区域 |
+| 菜单与浮层 | `--motion-fast`（Standard/Vivid 110ms、Pebble 120/160ms、Retro 90ms `steps(2, end)`） | 轻微位移与淡入；以 `tokens.css` / `primitives.css` 主题覆写为准 |
+| 输入模式切换 / 图片到达 | `--motion-base`（180ms，Pebble 160ms） | 先稳定容器与阅读锚点，再原位切换内容，不等动画结束才可操作 |
+| 侧栏开合 / 弹窗 | `--motion-panel`（220ms，Pebble 200ms；Retro 90ms 步进） | 可反向中断，打开后当前会话可见且可聚焦 |
 
-不增加装饰循环。`prefers-reduced-motion: reduce` 去掉非必要位移、流光和循环，保留文字、静态图形和焦点。Tab 按视觉阅读顺序走；Escape 先关最上层选择器，再关参数浮层或退出创作，最终回原触发点或原编辑位置，不越层关 AI 窗口。输入法组合期间不把选词回车当成提交。工具条不遮住聚焦字段或正文末行。
+不增加装饰循环。`prefers-reduced-motion: reduce` 去掉非必要位移、流光和循环，保留文字、静态图形和焦点。Tab 按视觉阅读顺序走；Escape 先关最上层选择器，再关参数浮层或退出创作，最终回原触发点或原编辑位置，不越层关 AI 窗口——**创作模式 Escape 层级须高于 `WindowFrame` 全屏层（如设为 `"window-overlay"` 或提升优先级），防止先开创作区再全屏后按 `Escape` 先退全屏而非退创作区**。输入法组合期间不把选词回车当成提交。工具条不遮住聚焦字段或正文末行。
 
 ### UX-03 · 让反馈跟着操作走
 
@@ -174,51 +192,53 @@ Standard 用中性纸面和留白，Pebble 用轻柔表面和短刻记、避免�
 | 切会话、新建、关闭窗口或退出账户 | 按 `leave-loss.ts` 提示将丢失的本地内容；取消离开则原样保留 | 即使暂存也计入未发稿。确认离开后隔离旧状态，不把旧文件、上传绑定或迟到回执交给新作用域 |
 | 刷新后恢复 | 仅展示确实恢复的内容，重新读取有权访问的任务 | 本地文件无法恢复时明确要求重选，禁止静默改为文生图、自动补交或宣称文件已恢复 |
 
-**状态归属**：[AskPage](../../web/src/app/AskPage.tsx)、`SearcherThread.tsx` 和 `SearcherComposer.tsx` 切换可见编辑面；保留 `AskComposerTools.tsx` 中 `SessionImages` 与 `ImageInteractionProvider` 的命令链。以账户、发起窗口、会话或新草稿身份隔离状态。聊天稿沿用 `useConversationDraft.ts`；创作稿由跨模式存活的 `ImageStudio.tsx` / `useAskSession.ts` 持有，不能让条件卸载的 `ImageForm` 独占文件、上传绑定和未决请求键。隐藏面不接收焦点、快捷键、粘贴、拖放或提交。
+**状态归属**：[AskPage](../../web/src/app/AskPage.tsx)、`SearcherThread.tsx` 和 `SearcherComposer.tsx` 切换可见编辑面；保留 `AskComposerTools.tsx` 中 `SessionImages` 与 `ImageMessage.tsx` 定义（由 `ImageStudio.tsx` 转出并在 `AskPage.tsx` 挂载）的 `ImageInteractionProvider` 命令链，以及 `AskNoModelsWorkspace.tsx` 纯图片入口。以账户、发起窗口、会话或新草稿身份隔离状态。聊天稿沿用 `useConversationDraft.ts`（切换时显式捕获并恢复聊天 `textarea` 的 `selectionStart / selectionEnd`）。**全部创作稿状态（描述、编辑标志、原图与本地 `File` / ObjectURL、`uploaded` 绑定、未决提交身份与 `requestKey`、已提交建议 ID `Set`、展开/暂存态）须有唯一、稳定的状态来源**。可由 `useAskSession.ts` 管理或由其调用独立的创作稿 Hook。状态持有者须位于 `AskNoModelsWorkspace` / `ConversationWorkspace` 与 `ThreadPrimitive.Empty` 分叉之上，不受新对话拿到 `conversation.id` 时 `ImageStudio` `key` 重挂载影响，严禁由 `ImageStudio.tsx` 或条件卸载的 `ImageForm` 独占。`leave-loss.ts` 必须计入已暂存创作稿；存在暂存稿时 `noTextEditor` 不得因目录刷新翻转而丢稿；在主线暂存创作稿后进入 `sideThread` 不得提交或覆盖主线稿。隐藏面不接收焦点、快捷键、粘贴、拖放或提交。
 
 文件与本地预览只驻留当前窗口内存，不写入持久草稿、URL 或日志。更换、丢弃或销毁时释放对象 URL；权限、历史/临时属性、空间或目标变化后重验绑定，禁止沿用失效授权。保留首轮未启动时回到发起窗口的例外（UX-08）。覆盖空会话、已有会话、纯图片、仅编辑、无模型及旁支禁用路径。
 
 ### UX-05 · 默认首屏可生成
 
-- **顶行**：创作模式、可辨认的「模型 · 服务商」与来源、退出。模型占剩余宽度，长名可展开核对；管理入口放在选择浮层的独立操作区，不伪装为模型选项。没有目标时直接提供管理入口或说明权限限制。
+- **顶行**：创作模式、可辨认的「模型 · 服务商」与来源、退出。模型占剩余宽度，长名可展开核对；**管理入口放在选择浮层的独立操作区，不伪装为模型选项——严禁将按钮塞入 `web/src/components/ui/select.tsx`（`SelectContent` 为 `role="listbox"` 且键盘拦截 `Enter / Space / Tab`），应复用 `web/src/components/searcher/ModelSelector.tsx` 已验证的 `DropdownMenu`（`DropdownMenuRadioGroup` + `Separator` + `MenuItem`）或 `Popover` 组合**。没有目标时直接提供管理入口或说明权限限制。
 - **中间**：图片描述，必要时显示参考图、真实上传进度状态及校验问题。底部不再并排出现聊天框。切换后用户在读历史就保持原锚点，原在底部才继续跟随；用户主动发送可定位新结果。
-- **底行**：比例图形加文字、张数、更多参数、唯一主键「生成 N 张 / 编辑 N 张」。自动与指定尺寸互斥；单规格可选 1–4 张，多规格总计不超过 4 张，保留逐项提示词与修改总描述影响提示。更多参数放多比例组合和能力允许的自定义像素，沿用[现有尺寸映射与限制](../../src/shared/ai/image-studio.ts)，相同比例映射结果容易混淆时说明实际请求尺寸。
-- **窗口策略**：以 AI 窗口内容区而非浏览器 `dvh` 决定空间。宽窗一行工具，窄窗分行，短窗优先收缩描述区和折叠次要说明。参数超高仅滚动参数主体，提交区留在可见范围；键盘弹出后聚焦字段和提交键可达。默认态不需要滚动参数区找模型、比例、张数或提交键。
+- **底行**：`ImageSizes.tsx` 承载比例图形加文字、张数、更多参数、唯一主键「生成 N 张 / 编辑 N 张」。自动与指定尺寸互斥；单规格可选 1–4 张，多规格总计不超过 4 张，保留逐项提示词与修改总描述影响提示。更多参数放多比例组合和能力允许的自定义像素，沿用[现有尺寸映射与限制](../../src/shared/ai/image-studio.ts)，相同比例映射结果容易混淆时说明实际请求尺寸。
+- **窗口策略**：按 §1.3 的 AI 窗口实际可用宽高而非浏览器 `dvh` 决定空间（清理 `image-studio.css` 的 `55dvh / 22dvh / 75dvh` 上限，将 `ask-workspace.css` 的 `@media (max-width: 520px)` 迁至 `@container` 并同步更新 `ask-composer-responsive.test.ts`）。宽窗一行工具，窄窗分行，短窗优先收缩描述区和折叠次要说明。参数超高仅滚动参数主体，提交区留在可见范围；键盘弹出后聚焦字段和提交键可达。默认态不需要滚动参数区找模型、比例、张数或提交键。
 
 验收：在 320px、390px、640×375 和桌面窗口中，打开已有建议，直接看见可用主键；修改参数、退出、再打开、切换最大化后仍能操作。检查按钮实际边界、可见遮挡与首次命中，不以 DOM 存在替代。
 
 ### UX-06 · 参考图与建议确认不混用权限
 
-**输入归属**：聊天态由 `SearcherComposer.tsx` 接收附件；创作态的文件选择、粘贴图片文件、拖入图片共用同一校验与改图入口，一次事件只交给一个编辑面。普通文本粘贴仍输入描述，不抓取剪贴板 URL。一次只接收一张参考图，多张要求选一张；不支持的格式、超过 8 MB、失效引用、无权限或无编辑模型都原位说明，保留描述及原有效选择，不回退为文生图。
+**输入归属**：聊天态由 `SearcherComposer.tsx` 接收附件；创作态的文件选择、`onPaste` 粘贴图片文件、`onDrop` 拖入图片共用同一校验（含客户端 MIME、多文件、0 字节与 8 MB 校验）与改图入口，一次事件只交给一个编辑面。普通文本粘贴仍输入描述，不抓取剪贴板 URL。一次只接收一张参考图，多张要求选一张；不支持的格式、超过 8 MB、失效引用、无权限或无编辑模型都原位说明，保留描述及原有效选择，不回退为文生图。
 
-**确认边界**：显示所选原图、版本、更换和移除入口、整图编辑影响与本地文件保存提示。选图只本地预览，用户确认且重新授权后才上传。上传失败保留文件；绑定成功后仅在原文件与作用域仍一致时复用。聊天附件、引用、背景和历史不隐式进入图片请求。
+**确认边界**：显示所选原图、版本、更换和移除入口、整图编辑影响与本地文件保存提示。选图只本地预览，用户确认且重新授权后才上传。上传失败保留文件；绑定成功后仅在原文件与作用域（账户、会话、空间、修订）仍一致时复用，并明确区分「正在上传参考图」与「正在提交生成任务」。聊天附件、引用、背景和历史不隐式进入图片请求。
 
-保留建议卡的「确认生成 / 修改参数 / 拒绝」。默认或唯一可用、能力匹配且允许发送时才一键确认；缺图、多模型无默认、目标失效或规格不支持时先选择。沿用 `image-submission.ts`、`useAiSubmission`、权限刷新与修订校验。
+保留建议卡的「确认生成 / 修改参数 / 拒绝」。默认或唯一可用、能力匹配且允许发送时才一键确认；缺图、多模型无默认、目标失效或规格不支持时先选择。沿用 `image-submission.ts`、`web/src/lib/use-ai-submission.ts`、权限刷新与修订校验；修复 `image-submission.ts` 以规范化载荷指纹作为 `keys` Map 键的问题（丢回执期间修改参数不得静默换发新 `requestKey`），并避免 `ImageStudio.tsx` 的 `scopeChanged` 阻断服务端修订推进后的同键幂等核对。
 
 **每次提交都要能辨认原意图**：
 
 1. 首次明确提交时锁定当前稿版本。原图绑定完成后，按该意图保留规范化请求、`requestKey` 和已知 `taskId`；普通创作与建议确认遵循同一规则。双击合并，切模式、收起重开或从建议转到参数页不重置未决身份。
-2. **仅提交回执丢失**：先核实已有任务。能确定原意图且原请求完整时，用户明确继续原提交才可用同一键、同一载荷核对幂等结果，不换键、不重复上传、不自动重发。已有任务只读其状态；任务明确为 `unknown`、尝试未知或回执冲突时绝不再提交，转 UX-08。
+2. **仅提交回执丢失**：先核实已有任务。能确定原意图且原请求完整时，用户明确继续原提交才可用同一键、同一载荷核对幂等结果，不换键、不重复上传、不自动重发。已有任务只读其状态；若同键核对返回 `status: "unknown"`、尝试未知或回执冲突，绝不按普通提交关闭卡片或再提交，转 UX-08。
 3. **无法证明原意图或绑定有效**：刷新、键过期、请求键冲突或授权变化均不得静默换键重试。不能核实时明确可能已计费，保留核实入口，不把「查不到」等同于「未派发」。只有用户明确发起独立的新操作才分配新键；不能以改参数绕过未决任务的重试限制。
+4. **服务端契约边界（诚实声明）**：在 §1.2 不改 API 契约前提下，`POST /api/ai/images/references` 不支持 `requestKey` 且新对话上传会立即建空对话与 blob，故参考图上传自身丢回执无法做服务端去重（前端仅复用已收到的绑定）；`GET /api/ai/tasks` 快照亦不含 `requestKey`，新文生图提交丢回执无法单靠列表反查任务 ID，仅依赖用户明确触发的同键同载幂等核对，严禁自动重试。
 
 验收分别跑普通生图、带本地文件改图、建议一键确认及原样重开。记录上传、任务提交、任务 ID、上游实际调用与每张计费尝试，区分幂等核对和新派发；核对模型、原图标识、逐项描述与无关字段缺席。单张丢回执后重开不得产生第二次上游调用；多张每个位置最多派发一次。
 
 ### UX-07 · 分清批次进度和单图结果
 
-[执行器](../../src/features/ai/image-executor.ts)先创建全部占位，再逐张 `reserve → dispatch → settle`；初始及逐张检查点包含 `saved / failed / count`。[快照](../../src/features/ai/task-state.ts)按调用序号返回尝试，`image-pending` 本身不代表请求已发出。由 `useChatTasks.ts` 接收现有快照，`AnswerActions.tsx` 的批次容器统一投影，`ImageMessage.tsx` 只承担单图显示与操作，不让每格另开订阅。
+[执行器](../../src/features/ai/image-executor.ts)先创建全部占位，再逐张 `reserve → dispatch → settle`；初始及逐张检查点包含 `saved / failed / count`。[快照](../../src/features/ai/task-state.ts)按 SQL `ordinal` 顺序返回尝试（`TaskSnapshot / TaskDelta` 与 `task.route.ts` 已下发 `generation / seq / progress / attempts`，**无需改 API 响应结构**），`image-pending` 本身不代表请求已发出。由 `useChatTasks.ts` 接收现有快照，`AnswerActions.tsx` 的批次容器统一投影，`ImageMessage.tsx` 只承担单图显示与操作，不让每格另开订阅。
 
-- 同一 `taskId` 用最新有效的 `generation / seq`，按 `position` 对齐消息和结果。只在串行批次、检查点和唯一 `dispatching` 尝试对应同一未决格时显示「正在生成第 N 张，共 M 张」。`prepared` 不是已派发，回执结算不等于图片已保存。缺帧、重连或冲突时刷新快照，期间只报已确认的数量及「正在同步」，不猜序号、百分比或剩余时间。
-- **每个可取消批次一条进度、一个停止键、一个播报来源**。批次行固定在输入区上沿，替代同任务通用停止键，纯图片路径复用。格内无取消按钮、无重复 `role="status"`。点击「停止本批生成」后显示「正在停止」，不重复发请求；收到终态再按证据区分停止、失败、成功和未知。
+- 同一 `taskId` 用最新有效的 `generation / seq`，按 `position` 对齐消息和结果。只在串行批次、检查点和唯一 `dispatching` 尝试对应同一未决格时显示「正在生成第 N 张，共 M 张」。`prepared` 不是已派发，回执结算不等于图片已保存。缺帧、重连（`EventSource` `onerror` 清空本地旧快照）或冲突时刷新快照，期间仅从已获授权的 `message.parts` 读取已确认数量并报「正在同步」，不猜序号、百分比或剩余时间。
+- **拆分流式状态**：将 `AskPage.tsx` 的聊天 `isStreaming` 与图片/研究活跃任务解耦（不再把 `!!session.liveTask` 混入聊天流），杜绝生图期间 `SearcherThread.tsx` 误播「正在生成回答」及 `SearcherComposer.tsx` 弹出重复停止键。
+- **每个可取消批次一条进度、一个停止键、一个播报来源**。批次行固定在输入区上沿公共容器内，由 `useChatTasks` 直接投影当前会话**全部**活跃图片任务（不因单一 `active / running` 槽位遮蔽排队任务），替代同任务通用停止键，常规模式、创作模式与 `noTextEditor` 纯图片路径共用（避免 `queued` 未建占位时无处可停）。格内无取消按钮、无重复 `role="status"`。点击「停止本批生成」后显示「正在停止」，通过 `cancellingIds` 并发锁防重复发请求；收到终态再按证据区分停止、失败、成功和未知。
 - 1 张用宽预览，2–4 张按容器排布。等待阶段同排等高，在中性舞台内用轮廓表达横、竖或自动，深色有静态可辨边界；仅正在派发的格有轻微流光。到图后原比例完整显示，混合状态不撑乱同排，终态按实际构图排布。提前预留空间，旧消息阅读锚点不被解码、删除单图或晚到事件推走。
 
-**停止入口由授权决定**。沿用[任务服务](../../src/features/ai/task-service.ts)的 `control`、`recent`、`cancel` 和 `useChatTasks.ts`，不是收到 404 就能降级为脱敏控制。
+**停止入口由授权决定**。沿用[任务服务](../../src/features/ai/task-service.ts)的 `control`、`recent`、`cancel` 和 `useChatTasks.ts`（**修复 `useChatTasks.ts` 的 `activeIds` 未保存 `kind` 的缺陷**，防止图片 SSE `onerror` 删快照后重连 404 误调聊天 `/control`），不是收到 404 就能降级为脱敏控制。
 
 | 当前证据 | 唯一入口与行为 |
 | --- | --- |
 | 有权读取的图片任务已排队或正在运行 | 按 `taskId` 取消整批。没有消息时用就近状态区；消息到达时复用同一控制，不能出现两个按钮或空窗 |
-| 服务端返回本人可见的聊天 `TaskControl` | 仅 `RestrictedGenerations` 显示脱敏停止条，不放回原文和接收方；不推断其属于某一图片批次 |
+| 服务端返回本人可见的聊天 `TaskControl` | 仅 `RestrictedGenerations` 显示脱敏停止条（补齐防双击锁与失败后刷新入口），不放回原文和接收方；不推断其属于某一图片批次 |
 | 图片读取权限失效或资源不可见 | 清除已失效内容和操作，按统一 404 处理；不显示脱敏停止、不声称任务已停止、不借聊天控制接口取消 |
-| 取消请求失败或回执未到 | 先按原任务核实；确认仍可取消才恢复入口。收到 `cancel_requested` 不当作终态，未知时不提供重发 |
+| 取消请求失败或回执未到 | 就近在批次行展示错误并先按原任务核实；确认仍可取消才恢复入口。收到 `cancel_requested` 不当作终态，未知时不提供重发 |
 
 ### UX-08 · 每种结果只有安全的下一步
 
@@ -227,12 +247,12 @@ Standard 用中性纸面和留白，Pebble 用轻柔表面和短刻记、避免�
 | 排队、准备、等待下一张 | 静态尺寸标识，有权取消时按 UX-07 提供批次入口；未派发的格不显示生成中 |
 | 正在生成 | 批次行显示真实序号；格子只标识当前项，不重复播报 |
 | 已完成 / 部分完成 | 保留每张成功图，可预览、编辑、下载、设为壁纸；已删除项不复活，不重排编号 |
-| 明确失败 | 原位原因。任务已结算、未过期且有权限时，「重试该张」只预填这一张的描述、规格、原图与模型，用户确认后才新发 |
-| 已停止 | 仅在能证明取消的情况下显示中性停止态，可重新编辑未完成项，不把此前失败改成已停止 |
+| 明确失败 | 原位原因。任务已结算、未过期且有权限时，「重试该张」只预填这一张的描述、规格、原图与模型（超出 `recent()` 50 条上限时保留按需 `GET /api/ai/tasks/:id` 核验并补齐 `expectedUserId`），用户确认后才新发 |
+| 已停止 | **仅在同时满足 `task.status === "cancelled" && !uncertainOutcome(task) && !part.uncertain` 时显示中性停止态**（因 `dispatching` 中取消后服务端仍落 `cancelled` 但尝试为 `unknown`），可重新编辑未完成项；需结合 7 天快照内 `task.progress.failed` 区分此前已明确失败的槽位，不得把此前失败或未知改成已停止 |
 | 结果未知、回执冲突 | 明示「结果未知，可能已计费」，仅核实状态，不出现重试、重新生成或自动补发；成功图仍可查看 |
 | 快照已过期、无权限、状态不一致 | 不推断为可重试。按授权刷新或说明无法核实，不暴露已撤权内容 |
 
-首轮未启动且空会话被回收时，沿用一次性交接恢复**发起窗口**的历史/临时属性、空间、图片参数和原因，不覆盖切换后的账户或新草稿。没有消息占位时由就近状态区承接，不能因删除逐格停止而留下无处可停的排队任务。
+统一 `ImageMessage.tsx` 与 `GenerationStatus.tsx` 的「核实状态」入口（核实结果回写 `useChatTasks`、`seq` 未变也给明确反馈，消除顶条与格内双重 `unknown` 告警）。首轮未启动且空会话被回收时，沿用一次性交接恢复**发起窗口**的历史/临时属性、空间、图片参数和原因，不覆盖切换后的账户或新草稿；已有对话中 `progress === null` 的启动前失败亦须就近呈现原因与草稿恢复入口。没有消息占位时由就近状态区承接，不能因删除逐格停止而留下无处可停的排队任务。
 
 验收：用可控的逐张响应跑「第一张未返回 → 第一张成功而第二张等待/派发 → 第二张失败或取消」，另测全败、只删第一张、首轮未启动、刷新重连、回执冲突。分别验证排队无占位、受限聊天仍可停、图片撤权无控制、他人任务统一 404。逐步核对上游请求、取消目标、按钮及播报来源数量与成功图留存；撤权后不显示缓存内容。
 
@@ -243,39 +263,40 @@ Standard 用中性纸面和留白，Pebble 用轻柔表面和短刻记、避免�
 `ComparisonPanel.tsx` 与 `comparison-panel.css` 在同一窗口内切换阶段，不叠新弹窗。已有候选默认阅读；没有候选时说明原因并在允许时提供发起入口。
 
 - **发起**：问题与附加资料、模式、接收模型、会被转发的回答、确认动作。并行回答不转发已有回答；交叉审阅与综合回答在提交键旁显示实际接收方、转发内容和范围，保留 `allowForwarding` 与 `data-agent-confirm`。变更问题、候选、资料或接收方后废弃过期确认，不静默放宽范围。
-- **阅读**：顶部仅保留问题定位、模式与必要状态。两栏各有稳定的模型名、服务商和「沿此回答继续」；完整 ID、用量、时长和历史调用放详情。回答缺席、部分完成、授权异常或结果未知不能折叠成正常完成。首屏有正文，不必滑到末尾才能选择。
-- **窄窗及多回答**：宽度够时并排，超过两条可切换比较对象；窄屏用单栏回答切换，保留每条阅读位置。当前阅读、选定继续和勾选转发是不同状态，分别给出文字或语义标识。只读用户仍可阅读获准内容。
+- **阅读**：顶部仅保留问题定位、模式与必要状态。两栏各有从 `models` 解析的友好模型名、服务商和「沿此回答继续」；完整 ID、用量、时长和历史调用放详情。回答缺席、部分完成、授权异常或结果未知不能折叠成正常完成。首屏有正文，不必滑到末尾才能选择。
+- **窄窗及多回答**：宽度够时并排（按面板容器宽度切换，不按视口宽度），超过两条可切换比较对象；窄屏用单栏回答切换，保留每条阅读位置。向 `ComparisonPanel` 传入本地阅读叶 `view.leaf`，在会话/输入区显式呈现 `view.reviewing` 状态，使当前阅读、选定继续和勾选转发三者可辨；选择回答关闭面板后回焦至聊天输入 `textarea`（而非工具键）。只读用户仍可阅读获准内容。
+- **已有缺陷顺带根治**：从 `ComparisonPanel.tsx` 的 `snapshotKey` 中剔除 `props.sources`（避免打开即随资料拉取重挂载并发起重复请求）；修复刷新时已勾选候选消失导致提交键永久禁用的死锁。
 
 ### UX-10 · 浏览不外发，继续不立即写分支
 
 **只读 Markdown**：复用 [AssistantMarkdownCore](../../web/src/features/ask/AssistantMarkdownCore.tsx) 的标题、表格、代码、引用与来源排版，保留 HTML 清洗，完整回答和选区均可复制，宽内容只在块内滚动。比较视图使用独立的资源策略，不改变普通回答已有能力：
 
-- 图片节点只呈现替代文本，缺失时显示「图片未加载」。渲染前阻止创建带 `src` / `srcset` 的图片节点；远程图、引用式图片、站内受保护资源和内嵌预览均不得自动请求。不能靠 CSS 隐藏、懒加载或 HTML 清洗代替资源控制。
-- 安全链接仅在用户主动点击或键盘激活后打开，不预取。代码示例按文本显示，不自动运行或加载其资源。
+- 图片节点只呈现替代文本，缺失时显示「图片未加载」。通过专用 rehype 插件在渲染前剥离/改写 `img / picture / source`（去掉 `src / srcset`），阻止远程图、引用式图片、带链图片与站内受保护资源自动请求；**同时禁用 `SvgCodeBlock` 的自动 `blob:` URL / `<img src>` 预览（`svg / xml` 与裸代码块按纯文本代码显示）**。不能靠 CSS 隐藏、懒加载或 HTML 清洗代替资源控制。
+- 安全链接仅在用户主动点击或键盘激活后打开，不预取；清洗后无 `href` 的 `<a>` 渲染为普通文本或禁用态。代码示例按文本显示，不自动运行或加载其资源。
 - 用受控地址记录打开、滚动、切换、选择、复制、关闭全过程。除应用自身正常快照读取外，模型内容触发的外部或受保护资源请求为零；主动打开链接单独验证。
 
-**只读选择**：「沿此回答继续」只切本地阅读叶、标明已选并返回输入区，不调用模型、不写库。浏览、取消和换候选不改变 `activeLeafMessageId`、`branchRevision`、`updatedAt`、`summaryJson`，不干扰运行中任务。未获写权限时仍可读获准内容，不能切换服务端分支。只有明确发送才进入 UX-11 的 Switch-on-Send。
+**只读选择**：「沿此回答继续」只切本地阅读叶、标明已选并返回输入区，不调用模型、不写库。浏览、取消和换候选不改变 `activeLeafMessageId`、`branchRevision`、`updatedAt`、`summaryJson`，不干扰运行中任务。服务端分支切换继续沿用会话归属与分支修订校验（已随 rollout 移除不再保留 `chat:write` 阶段门禁）。只有明确发送才进入 UX-11 的 Switch-on-Send。
 
 ### UX-11 · 发送范围分三级，预览前置
 
 | 输入区状态 | 用户无需打开设置就能判断什么 |
 | --- | --- |
 | 普通提问 | 现有模型选择器和联网状态即可，不加常驻清单，也不为摘要逐键请求预览 |
-| 带资料、引用、严格引文、固定背景或特殊历史范围 | 可点摘要列明资料名、版本、数量和范围；可移除项能直接移除，长列表折叠后仍能核对全部 |
+| 带资料、引用、严格引文、固定背景或特殊历史范围 | 可点摘要列明资料名、版本、数量和范围（补齐 `sources`、消息/会话引用、背景与严格模式，不限于 `@note`）；可移除项能直接移除，长列表折叠后仍能核对全部 |
 | 版本、授权、接收方变化或条件冲突 | 在发送处说明变化，给出「重新核对」或移除动作，未解决前禁止误发；不把风险塞进高级项 |
 
-`ContextInspector.tsx` 打开后依次为：① **本次发送**，模型与服务商、回答模式、联网、资料及版本、会附带的额外历史、核对状态和完整清单入口；② **添加内容**，文档、空间资料与版本、历史消息和背景；③ **高级控制**，读取策略、阶段摘要、记忆和排除规则。未请求联网时不铺开无关长说明；用户尝试启用或策略冲突时给出原因。严格引文的排除范围、依据不足和核验失败始终明确。
+`ContextInspector.tsx` 标题保持「发送范围」，打开后依次为：① **本次发送**，模型与服务商、回答模式、联网、资料及版本、会附带的额外历史、核对状态和完整清单入口；② **添加内容**，文档、空间资料与版本、历史消息和背景；③ **高级控制**，读取策略、阶段摘要、记忆和排除规则。未请求联网时不铺开无关长说明；用户尝试启用或策略冲突时给出原因。严格引文的排除范围、依据不足和核验失败始终明确。
 
-区分「已选择」和「已核对」：本地摘要不是实际发送清单，核对中或过期绝不显示已确认。沿用 `ContextManifest` 展示服务端 `ContextPreview`。**同一活动分支的普通聊天不新增强制预检**；全文分批分析必须匹配有效 `previewId`。问题、附件、资料版本、分支、空间策略或接收方变化后废弃旧结果；迟到的预览不能覆盖新选择。
+区分「已选择」和「已核对」：本地摘要不是实际发送清单，核对中、过期或 `preview.problems.length > 0` 绝不显示已确认（修复 `ContextInspector.tsx` 存在问题时仍置 `data-ask-preview="ready"`）。在非活动分支上，`ContextSummary` 须明确提示切换后将清空原阶段摘要，与模拟预演口径一致。沿用 `ContextManifest` 展示服务端 `ContextPreview`。**同一活动分支的普通聊天不新增强制预检**；全文分批分析必须匹配有效 `previewId`。问题、附件、资料版本、分支、空间策略或接收方变化后废弃旧结果；迟到的预览不能覆盖新选择。
 
 #### 非活动主线回答：先只读预演，再切换复核
 
 当前 [chat-plan.ts](../../src/features/ai/chat-plan.ts) 的 `generationPath` 对预览和发送均要求主线续写位置等于活动叶；[切换分支](../../src/features/ai/conversation-service.ts)会将 `branchRevision` 加一并清空 `summaryJson`。`previewId` 包含分支修订、父消息和摘要等信息，**不能直接比较原活动分支的 `previewId` 与切换后的 `previewId`**，也不能为消除误报而从正式校验中删掉这些字段。
 
 1. **确定目标**。`useConversationView.ts` 保持本地阅读叶；`ContextInspector.tsx` 和 `useAskDelivery.ts` 按这条路径解析接收方。复用 `POST /api/ai/context/preview`：`parentMessageId` 是目标，`expectedActiveLeafMessageId`、`expectedBranchRevision`、`expectedRevision` 仍是实际已读状态，不由客户端伪造将来的修订。
-2. **只读预演**。仅服务端预览路径允许对不同的合法主线目标预演。先按真实状态校验会话归属、可见性、修订和目标可用性；保留旁支、编辑、重新生成、生成中目标、资料授权及严格引文的原限制。随后在内存中按同一次合法切换的结果计算：活动叶取目标，分支修订为当前值加一，阶段摘要为空，其余背景和固定引用按真实规则保留。用目标祖先链、实际路由和同一套材料解析、预算及预览算法生成**预期发送范围**。不执行 PATCH、不更新排序、不清库中摘要、不创建任务、不外发。
-3. **点击发送**。锁定本次账户、草稿版本、目标、问题、附件、资料、策略和接收方，保留与请求匹配的预演结果供本次比较，不能因即将切分支而直接丢弃。未打开核对面板时在这次发送内先完成目标预演；有冲突、权限不足或活跃任务则不切换。仅在允许时用真实预期修订执行一次 `view.accept()`，以响应中的活动叶和修订更新正式请求。
-4. **切换后复核**。按服务端返回的实际状态重新预检。比较的是**预演的切换后状态**与**实际切换后状态**，不是两个不同分支的原始标识。目标与修订须符合预期，再比对两次按切换后口径生成的 `previewId` 及发送清单，涵盖接收方和配置、资料版本、历史与摘要、附件、工具、授权和调用范围；不能只比较展示名称。若仅发生预期的修订递增和摘要清空，不多弹一次确认。通过后只携带**本次实际预检返回的最新 `previewId`** 发送，正式派发仍执行原分支、权限及预览校验。
+2. **只读预演**。仅服务端预览路径允许对不同的合法主线目标预演。先按真实状态校验会话归属、可见性、修订和目标可用性；保留旁支、编辑、重新生成、生成中目标、资料授权及严格引文的原限制。随后在内存中按同一次合法切换的结果计算：活动叶取目标，分支修订为当前值加一，**并强制 `summary = null`**（不能仅靠 `includeSummary = false`，否则库内无效 `summary_json` 会产生 `summary?.text === ""` 而切换后为 `undefined`，导致 `previewId` 哈希必不匹配），同时保留 `background.references`；对单轮引用当前会话自身（`{ type: "conversation", id: branch.id }`）做拒绝或同口径规范化，避免切换前后哈希分叉。用目标祖先链、实际路由和同一套材料解析、预算及预览算法生成**预期发送范围**。不执行 PATCH、不更新排序、不清库中摘要、不创建任务、不外发。
+3. **点击发送**。锁定本次账户、草稿版本、目标、问题、附件、资料、策略和接收方，保留与请求匹配的完整 `ContextPreview` 预演结果（不因 `switching` 提前丢弃）。若未打开核对面板或现有预演已过期，在 `view.accept()` **之前**先完成一次新鲜目标预演，避免过期范围导致无谓写库；有冲突、权限不足或活跃任务则不切换（活跃任务拦截留在客户端与预演层，**不在后端 `PATCH activeLeafMessageId` 封禁，保留 [branch.test.ts](../../src/features/ai/branch.test.ts) 并发切换契约**）。仅在允许时用真实预期修订执行一次 `view.accept()`，以响应中的活动叶和修订更新正式请求。
+4. **切换后复核**。按服务端返回的实际状态重新预检。须先消除两处已确认的客户端竞态：① **修复 `useAskDelivery.ts`**，避免 `view.accept()` 导致的预期 `branchRevision` 递增触发 `scope.current++` 而被 `authorized()` 静默中止，并将 `previewFingerprint` 扩展涵盖 `parentMessageId`、`expectedActiveLeafMessageId`、`expectedRevision`、`providerId`、`modelId`、`configurationId`、`tools`、`spaceId`、`sideThreadId` 及生成参数；② **修复 SSE 空间重载竞态**，`PATCH activeLeafMessageId` 广播 `publishAiChange("conversation")` 后，禁止 `SpaceNavigator` / `useSpaceResource` 立即把已加载的 `space / policy` 清为 `undefined` / `loading: true`（采用 stale-while-revalidate 或收窄失效条件），防止空间对话切分支后被「正在读取空间…」误拦。比较的是**预演的切换后状态**与**实际切换后状态**：目标与修订须符合预期，断言 `proposed.problems.length === 0`，再比对两次按切换后口径生成的 `previewId` 及发送清单（含未入哈希的服务商显示名），涵盖接收方和配置、资料版本、历史与摘要、附件、工具、授权和调用范围。若仅发生预期的修订递增和摘要清空，不多弹一次确认。通过后只携带**本次实际预检返回的最新 `previewId`** 发送，正式派发仍执行原分支、权限及预览校验。
 5. **任何一步发生变化**。遇到 409、资料或授权变化、范围不符及无法核实，停止派发，刷新有权读取的状态，保留草稿并就近说明差异。切换已成功而复核失败时如实显示当前分支，不自动回滚、不重复 PATCH、不向旧接收方发送。换账户、离开或切换候选后，旧响应不得继续原操作。
 
 | 必验场景 | 可判定的通过条件 |
@@ -290,38 +311,38 @@ Standard 用中性纸面和留白，Pebble 用轻柔表面和短刻记、避免�
 
 ### UX-12 · 深度研究按阅读顺序组织
 
-`ResearchPanel.tsx`、`SearcherThread.tsx`、`MessageEvidence.tsx`：进行中仅展示真实阶段、已获证据与可用操作。暂停仍计时，关闭详情不等于停止，保留暂停、恢复、范围核对和停止确认。新研究才按有效渠道与空间策略给出联网默认值，不覆盖手动选择或扩大旧研究重启范围。
+`ResearchPanel.tsx`、`research.css`、`SearcherThread.tsx`、`SearcherAssistantMessage.tsx`、`GenerationStatus.tsx`、`MessageEvidence.tsx`：进行中仅展示真实阶段、已获证据与可用操作，**长对话上翻时研究进度与暂停/停止入口仍须保持可达**；暂停/取消 `finally` 不清空 `snapshot` 避免闪烁，从 `restart` 切入后提供回到空白新研究的路径。暂停仍计时，关闭详情不等于停止，保留暂停、恢复、范围核对和停止确认。新研究才按有效渠道与空间策略给出联网默认值，不覆盖手动选择或扩大旧研究重启范围。
 
-完成后按**主题 → 结论摘要 → 证据与缺口 → 完整报告 → 用量详情**排列。依据已有分析或报告摘录，不为摘要再调用模型；没有结论时明确未完成。首屏可打开报告，接收方、联网与资料授权摘要仍可见。逐次回执折叠，时间按界面语言和本地时区显示。部分报告保留争议、缺口和保存入口，不冒充完整结果或套用聊天重试。验证已保存报告在任务正文清理后仍可读，后续提问不默认重发报告全文。
+修复 `.research-stack` 在 `DialogContent scrollable` 下的滚动裁切。完成后按**主题 → 结论摘要 → 证据与缺口 → 完整报告 → 用量详情**排列，**直接渲染后端已返回的 `r.report`**。依据已有分析或报告摘录，不为摘要再调用模型；`r.evidence.length === 0` 时显式说明尚无结论而非跳过区块。首屏可打开报告，接收方、联网与资料授权摘要仍可见。逐次回执折叠，时间按中文 locale 和本地时区显示。部分报告保留争议、缺口和保存入口，不冒充完整结果或套用聊天重试。验证已保存报告在任务正文清理后仍可读，后续提问不默认重发报告全文。
 
 ### UX-13 · 模型列表与能力设置
 
-在 `web/src/features/ai-settings/` 的 `ProviderModelsSection.tsx` 与 `ReasoningConfigDialog.tsx` 中，以服务商分组、模型为行，标题、可用状态与常用动作对齐。重名时露出必要身份，完整 ID 可核对；保留默认、可见性、失效、手动配置和冲突状态。能力设置先展示常用能力，协议、推理档位等高级参数按需展开；禁用项说明原因，错误可定位。矮窗用紧凑标题、单一滚动主体和常驻页脚，最后一项能滚到页脚上方。
+在 `web/src/features/ai-settings/` 的 `ProviderModelsSection.tsx` 与 `ReasoningConfigDialog.tsx`（样式位于 `web/src/app/ai-settings.css` 与 `ask-session.css`）中，以服务商分组、模型为行，标题、可用状态与常用动作对齐。仅重名时露出必要身份，完整 ID 可核对（收窄默认对话药丸占位、提升桌面未激活星标可见度）；保留默认、可见性、失效、手动配置和冲突状态。能力设置先展示常用能力，协议、推理档位、原生联网与 `CapabilityChecks` 验证明细默认折叠按需展开；禁用项说明原因，错误可定位。为 `ReasoningConfigDialog` 补齐 `scrollable`、固定 `<DialogFooter>` 与 `variant="default"` 主按钮，确保矮窗最后一项能滚到页脚上方；收紧 `.ask-model-settings` 在 320px / 375px 下的多层嵌套留白。
 
 ### UX-14 · 服务商连接与核对
 
-[连接设置](../../web/src/features/ai-settings/ProviderDialog.tsx)与[模型核对](../../web/src/features/ai-settings/ProviderModelReview.tsx)分清两个阶段：连接时确认地址、协议、凭据与范围；核对时确认选择、用途、能力建议和变化。每阶段只有一个视觉主动作；返回、取消、手动按 ID 添加、筛选和批量采纳仍可用。已有快捷连接在允许直接保存时不强加第二次确认，需核对时不跳过核对。
+[连接设置](../../web/src/features/ai-settings/ProviderDialog.tsx)与[模型核对](../../web/src/features/ai-settings/ProviderModelReview.tsx)分清两个阶段：连接时确认地址、协议、凭据与范围；核对时确认选择、用途、能力建议和变化。每阶段补齐唯一 `variant="default"` 视觉主动作（**核对页将 `{valid && <Button>}` 改为常驻禁用态主按钮并标明缺项，不得隐藏提交键**）；返回、取消、手动按 ID 添加、筛选和批量采纳仍可用。已有快捷连接在允许直接保存时不强加第二次确认，需核对时不跳过核对。
 
-密钥接收地址可完整换行，HTTP 明文风险、个人或共享、未验证的建议、下架影响及付费用途批准紧邻相关操作。更换地址或协议不复用失效授权。核对与保存冲突时保留可恢复选择，按新目录重新确认；配置联网协议不自动开启联网。用长地址、长 ID、无目录、只读、声明冲突和保存中切换验证，不在截图或日志中留下真实密钥。
+密钥接收地址可完整换行，**将 HTTP 明文风险从表单末尾小字 hint 提升为邻近操作的显式警示**；个人或共享、未验证的建议、下架影响及付费用途批准紧邻相关操作。将 `ai-settings.css` 的 `@media (max-width: 639px)` 迁至容器查询，在 640×375 矮窗与 320px 窄窗压缩顶部摘要与页脚高度（`<DialogFooter>` 加分隔线），保证 `.ai-provider-fields` 有可用滚动高度。更换地址或协议不复用失效授权。核对与保存冲突时保留可恢复选择，按新目录重新确认；配置联网协议不自动开启联网。用长地址、长 ID、无目录、只读、声明冲突和保存中切换验证，不在截图或日志中留下真实密钥。
 
 ### UX-17 · 恢复、冲突与错误就近处理
 
-`draft-notice.tsx`、`GenerationStatus.tsx`、`useAskSession.ts`、`ImageStudio.tsx`、`SaveToNoteDialog.tsx` 按 UX-03 分配反馈。找回问题时追加而非覆盖已有草稿；明确只恢复了文字，附件与引用仍需核对。若确实仍离线，在同一位置说明「文字已找回，联网后再发送」，不制造已发送的错觉。清除草稿仍可撤销，不覆盖撤销前新输入。
+`draft-notice.tsx`、`GenerationStatus.tsx`、`useAskSession.ts`、`ImageStudio.tsx`、`SaveToNoteDialog.tsx` 按 UX-03 分配反馈。找回问题时追加而非覆盖已有草稿；明确只恢复了文字，附件与引用仍需核对；**`recoverQuestion` 须清理已解决的底部全局 `error` 并将找回提示与离线态合并在输入框 / `DraftNotice` 附近**（如「文字已找回，联网后再发送」），消除顶条、黄条、红条三处并存。清除草稿仍可撤销，不覆盖撤销前新输入。
 
-图片启动失败回到创作区显示原因与可执行动作。写入文档冲突时将「加载新版并比较」放在冲突说明旁，保留本地编辑和差异，不自动覆盖。全局条仅承接没有局部归属的连接或权限问题；当前作用域之外的迟到成功、失败和导航都不能改写当前页面。
+图片首轮启动失败改为将原因与可执行动作回填到创作区而非底部全局条。写入文档冲突时将「加载新版并比较」移至冲突说明旁，为 `SaveToNoteDialog` 补齐 `variant="default"` 主按钮，保留本地编辑和差异，不自动覆盖。为 `AskPage` 全局条补齐账户 / 会话 / 操作作用域标识，避免迟到成功、失败或已解决错误串页残留。
 
 ## 6. M5 · 图库、侧栏与长文阅读
 
 ### UX-15 · 图库与图片详情
 
-`ImageGallery.tsx`、`ImageSave.tsx`、`image-studio.css`：按本地自然日归并，标题与图墙同层，靠字重和组距区分日期；吸顶时背景遮住下方滚过的图片，不出现厚重黑条。统一间距与预留比例，保留搜索、跨页同日合并、键盘加载更多和返回时的筛选与位置。网格用 `grid`，小参考图用 `thumb`，不为列表预取原图。
+`ImageGallery.tsx`、`ImageSave.tsx`、`image-gallery.css`、`image-studio.css`：修复 `DialogContent scrollable` 下的滚动裁切，固定搜索顶栏；按本地自然日归并，标题与图墙同层，靠字重和组距区分日期；修正吸顶 `top: -20px` 偏移与内嵌选图底色错配，吸顶时背景遮住下方滚过的图片，不出现厚重黑条。统一间距与预留比例（**移除 `auto` 尺寸加载后改 `aspect-ratio` 触发的 CLS 过渡动画，补齐 `onError` 失败占位与重试**），保留搜索、跨页同日合并、键盘加载更多，并在进出详情时保持图墙挂载或恢复滚动位置与焦点。网格用 `grid`，小参考图与 `pick` 选择器均用 `thumb`，不为列表预取原图。
 
-详情以图片为主体，编辑、下载、设为壁纸共用紧凑工具栏，其余另存、版本比较、回原对话及删除按频率分组。鼠标、键盘和触屏均能发现操作。保留原图下载、壁纸大小限制与同步校验、原图版本和删除保护；验证浅图、暗图、横竖混排、加载失败、长提示词及相同日期跨页。
+详情以图片为主体，编辑、下载（将裸 `<a>` 统一为与邻近操作一致的按钮样式）、设为壁纸共用紧凑工具栏，其余另存、版本比较、回原对话及删除按频率分组；长提示词（最长 4000 字）限高可展开，防止挤飞工具栏。320px 下版本对比改为竖排；将 `48dvh` / `@media (max-width: 36rem)` 迁至容器尺寸并补齐 Vivid / Pebble / 高对比适配。鼠标、键盘和触屏均能发现操作。保留原图下载、壁纸大小限制与同步校验、原图版本和删除保护；验证浅图、暗图、横竖混排、加载失败、长提示词及相同日期跨页。
 
 ### UX-16 · 侧栏与长文阅读
 
-- `ConversationSidebar.tsx`、`HistorySearch.tsx`、`SpaceNavigator.tsx`、`SpaceHome.tsx`：统一空间和日期分组节奏，选中、键盘焦点和生成中分别可辨。仅重名时补充本地日期时间或已有可见摘要；不展示 UUID，不取未授权正文。保留筛选、自然展开、深链定位、跨批方向键和回到当前项。
-- `AssistantMarkdownCore.tsx`、`SearcherAssistantMessage.tsx`：调节段间距、列表、引用和标题层次，沿用现有局部滚动与溢出提示。确有剩余内容时提示方向，滚到边缘后消退。长代码可切换自动换行，复制仍为原文；宽表可键盘和触摸横移。验证连续流式更新、选择复制、超长链接、回到底部和窗口缩放，页面本身不横滚。
+- `ConversationSidebar.tsx`、`HistorySearch.tsx`、`SpaceNavigator.tsx`、`SpaceHome.tsx`：统一空间与日期分组节奏，补齐 `SpaceNavigator` 子项激活指示、间距与四风格 / 高对比覆写，窄屏抽屉打开时将当前项滚入可视区，筛选浮层 `ask-history-filters` 按容器约束宽高。选中、键盘焦点和生成中分别可辨。因 `AiConversationDto` 与 `SpaceConversation` 均无摘要文本，**主侧栏与空间列表仅重名时补充本地日期时间（独立于 `.ask-sidebar__item-text` 右侧 `mask-image` 渐隐容器外，防止长标题裁切），仅 `HistorySearch` 搜索结果复用已有 `snippet`**；不展示 UUID，不取未授权正文。保留筛选、自然展开、深链定位、跨批方向键和回到当前项。
+- `AssistantMarkdownCore.tsx`、`SearcherAssistantMessage.tsx`：调节段间距、列表与引用垂直节奏和标题层次，放宽 `ask-answer.css` 对所有表格单元格的强制 `white-space: nowrap` 使短双列表自然折行。**修复 `web/src/lib/horizontal-overflow-fade.ts` 只观察外框不监听子元素宽度变化的缺陷**（流式输出 / 异步高亮后须刷新方向提示），并在 `primitives.css` 的 `[data-contrast="more"]` 与 `forced-colors: active` 下提供非渐变替代方向提示而非 `display: none`。长代码（含 SVG 代码视图）新增自动换行开关，复制仍为 `rawCode` 原文；宽表可键盘和触摸横移。验证连续流式更新、选择复制、超长链接、回到底部和窗口缩放，页面本身不横滚。
 
 ## 7. M6 · 如何判断是否达到精良
 
@@ -385,11 +406,12 @@ Standard 用中性纸面和留白，Pebble 用轻柔表面和短刻记、避免�
 
 | 影响面 | 优先验证的现有测试入口（按改动选取，并覆盖直接调用方） |
 | --- | --- |
-| 输入与图片 | `SearcherComposer.test.tsx`、`ImageStudio.test.tsx`、`ImageSave.test.tsx`、`useAskSession.test.tsx`、`useChatTasks.test.ts`、`useAskStream.test.ts`、`draft-store.test.tsx`、`leave-loss.test.ts`；后端 `image-studio.test.ts`、`image-gallery.test.ts`、`chat-task.test.ts` |
+| 输入与图片 | `SearcherComposer.test.tsx`、`ImageStudio.test.tsx`、`ImageSave.test.tsx`、`AnswerActions.test.tsx`、`GenerationStatus.test.tsx`、`AskNoModelsWorkspace.test.tsx`、`ask-composer-responsive.test.ts`、`useAskSession.test.tsx`、`useChatTasks.test.ts`、`useAskStream.test.ts`、`draft-store.test.tsx`、`leave-loss.test.ts`；后端 `image-studio.test.ts`、`image-gallery.test.ts`、`chat-task.test.ts`、`task-service.test.ts`、`task.route.test.ts`、`task-attempt-receipt.test.ts`、`images.test.ts` |
 | 阅读与发送 | `ComparisonPanel.test.tsx`、`ContextInspector.test.tsx`、`ResearchPanel.test.tsx`、`AssistantMarkdown.test.tsx`、`useConversationView.test.tsx`、`useAskSession.test.tsx`、`useAskStream.test.ts`；后端 `branch.test.ts`、`comparison-task.test.ts`、`research-flow.test.ts`、`chat-context.test.ts` |
-| 设置与导航 | `web/src/features/ai-settings/ProviderDialog.test.tsx`、`web/src/features/ai-settings/ReasoningConfigDialog.test.tsx`、`ConversationSidebar.test.tsx`、`HistorySearch.test.tsx`、`SpaceNavigator.test.tsx`、`SaveToNoteDialog.test.tsx` |
+| 视觉与主题 | `web/src/design-system/glass-contrast.test.ts` |
+| 设置、图库与导航 | `web/src/app/AiSettings.test.tsx`、`web/src/features/ai-settings/ProviderDialog.test.tsx`、`web/src/features/ai-settings/ReasoningConfigDialog.test.tsx`、`ImageGallery.test.tsx`、`ConversationSidebar.test.tsx`、`HistorySearch.test.tsx`、`SpaceNavigator.test.tsx`、`SaveToNoteDialog.test.tsx` |
 
-组件测试位于各实现旁，后端测试位于 `src/features/ai/`。阶段内使用 `pnpm exec vitest run <受影响测试文件>`。实施收口分别记录 `pnpm run lint`、`pnpm run typecheck`、`pnpm run check:arch`、`pnpm run check:ui`、`pnpm run check:agents`、`pnpm run check:e2e`、`pnpm run test`、`pnpm run build` 的结果。构建后再核验实际浏览器界面，首次本地使用 `--timeout 5000`，直接执行 Vitest 项目时用等效的 Playwright 环境配置：
+组件测试位于各实现旁，后端测试位于 `src/features/ai/`。阶段内使用 `pnpm exec vitest run <受影响测试文件>`。实施收口分别记录 `pnpm run lint`、`pnpm run typecheck`（仅校验 `web/tsconfig.json`，后端 `src/features/ai/` 须依赖 `pnpm run lint`、`pnpm run build:server` 与后端单测）、`pnpm run check:arch`、`pnpm run check:ui`、`pnpm run check:agents`、`pnpm run check:e2e`、`pnpm run test`、`pnpm run build` 的结果。**直接运行 `vitest --project e2e` 前须先执行 `pnpm run build`**（否则会跑旧 `web/dist/`），首次本地使用 `--timeout 5000`：
 
 ```sh
 NODE_ENV=test E2E_TIMEOUT_MS=5000 E2E_CASES_PER_WORKER=1 \
@@ -400,20 +422,20 @@ pnpm exec vitest run --project e2e --maxWorkers=3 \
   web/e2e/ask-accessibility-retry.test.ts
 ```
 
-改前采集将 `after` 换成 `before`，使用同一套夹具和环境。现有 `shot()` 标签不是全矩阵：M0 先补齐能在原版运行的采集路径，独立保留基线；改后按相同用户目标适配定位，不能覆盖原图。短超时失败的路径用正常超时单独复核，分批通过不能写成一次通过。新增交互必须补齐对应场景，现有 E2E 绿灯不能替代 UX-18～19 的实测。
+改前采集将 `after` 换成 `before`，使用同一套夹具和环境并隔离目录（避免 `shot()` 直接覆写原基线）。**M0 须先补齐现有 E2E 基线缺口**：`ai-conversation.test.ts` 仅测独立 `/ask` 而未覆盖桌面 `WindowFrame`，`ai-window.test.ts` 缺少 `shot()` 落盘，现有外观矩阵漏了主会话/范围/生图的高对比态且将 `reducedMotion` 与窄屏写死绑定（须解耦）；任何新增 `web/e2e/*.test.ts` 须注册进 `scripts/e2e/suites.ts` 并符合 `copy-decoupling.ts` 中文定位器守卫。短超时失败的路径用正常超时单独复核，分批通过不能写成一次通过。新增交互必须补齐对应场景，现有 E2E 绿灯不能替代 UX-18～19 的实测。
 
 **收口格式**：每个 UX 编号一行；UX-19 下另列 A～E、V1～V9 的逐项证据。各行记录「条目｜状态 `Done / Partial / Todo`｜改动定位｜实测证据（命令、环境、实图或交互记录）」。未实测、部分通过和已知问题置顶；任一项不是 `Done` 都不宣布该里程碑完成。指标突破立即提请决策，不事后改标准。全部通过后仍须对照同场景前后实图和真实操作，判断是否更容易读、操作、核对与恢复；不凭测试数量直接认定“精良”。
 
 ## 8. 承诺溯源对照表
 
-状态表示**承诺是否进入计划**，不是实现进度。`调整` 的原因和待确认项见本文开头，无 `移出` 项。
+状态表示**承诺是否进入计划**，不是实现进度或用户确认记录。调整原因见本文开头和 §8.4，无 `移出` 项。
 
 ### 8.1 原方案承诺
 
 | 原承诺 | 计划落位 | 状态 |
 | --- | --- | --- |
 | 保持窗口式工作台、底部输入、轻量消息操作和四主题辨识度，不重做成另一款产品 | §1、UX-01 | 保留 |
-| 统一正文、表单、元信息、标题、间距，视觉尺寸与真实热区分离 | UX-01、UX-18 | 保留 |
+| 统一正文、表单、元信息、标题、间距，视觉尺寸与真实热区分离 | UX-01、UX-18；正文字号维持现网 `14px`，Retro 显式豁免维持 `12px` 整数倍像素栅格（已确认） | 调整 |
 | 桌面控件 28–32px 与六类动效建议 | UX-01～02，保留公共紧凑控件与主题时序特例 | 调整 |
 | 键盘、逐层 Escape、回焦、动效可中断、减动效静态可辨 | UX-02、UX-18 | 保留 |
 | 加载不清屏、保存局部锁定、失败保输入、部分成果保留、恢复清过期错误 | UX-03、UX-08、UX-17 | 保留 |
@@ -439,7 +461,7 @@ pnpm exec vitest run --project e2e --maxWorkers=3 \
 | 320px、390px、640×375、桌面窗口与全屏，四主题、浅深、高对比、键鼠与触摸实测 | UX-18～19 | 保留 |
 | 用真实长文、不同构图图片、长名称及混合异常做前后对照，不以纯色夹具或绿灯代替品质判断 | UX-18～20 | 保留 |
 
-### 8.2 本轮审核意见
+### 8.2 二轮审核意见
 
 | 原承诺 | 计划落位 | 状态 |
 | --- | --- | --- |
@@ -451,3 +473,23 @@ pnpm exec vitest run --project e2e --maxWorkers=3 \
 | P2-3 基线、基础、两组 P1、P2、P3、总验收分阶段执行 | §1 M0～M6，保持 UX-01～20 编号和范围 | 保留 |
 | P2-4 真实样本固定且可复用，改前改后同条件 | M0、UX-18、UX-20；四组样本、授权与配对证据 | 保留 |
 | P2-5 体验硬门禁不被平均分抵消 | UX-19 V1～V9、UX-20 逐项核销 | 保留 |
+
+### 8.3 三轮源码级审核修正
+
+| 审核发现 | 计划落位 | 状态 |
+| --- | --- | --- |
+| UX-11 断路器与并发/哈希缺口：`useAskDelivery` `scope.current++`、SSE 切分支触发 `useSpaceResource` 闪烁、无效 `summary_json` 导致 `previewId` 哈希失配 | UX-10～11（模拟预演强制 `summary = null`、规范化自身会话引用、保留并发切换契约、扩展 `previewFingerprint`） | 保留 |
+| UX-04 创作稿在 3 处重挂载边界下易丢稿，以及 Escape 与全屏层竞态 | UX-02、UX-04（创作稿由稳定的会话级状态持有、计入 `leave-loss.ts`、稳定 `noTextEditor`、提升 Escape 层级） | 保留 |
+| UX-05 `ui/select` 为 `role="listbox"` 不能承载管理按钮；布局依赖浏览器而非窗口尺寸 | §1.3、UX-05（复用 `DropdownMenu`/`Popover`、按实际窗内空间重排、同步更新 `ask-composer-responsive.test.ts`） | 保留 |
+| UX-06 指纹键导致改参绕过幂等、`scopeChanged` 封死同键核对；上传/列表 API 缺 `requestKey` | UX-06（修复 `keys` 与 `scopeChanged`，诚实声明无 `requestKey` 契约边界，禁止自动重试） | 保留 |
+| UX-07/08 `isStreaming` 混入图片任务、`cancelled` 掩盖 `unknown`、`activeIds` 缺 `kind` 误调 `/control`、取消缺并发锁 | UX-07～08（拆分流态、全量活跃批次行、强制 `!uncertainOutcome && !part.uncertain`、补齐 `cancellingIds` 与统一核实） | 保留 |
+| M1/M4/M5 视觉与交互硬伤：桌面 `44px` 膨胀、粗指针 `40px` 欠热区、主按钮缺 `variant="default"`、`DialogContent scrollable` 裁切、各面板四风格与高对比需实测、`SvgCodeBlock` 自动预览、`r.report` 未渲染、`horizontal-overflow-fade` 动态漏刷、侧栏无摘要字段与多处未传 locale | UX-01、UX-09～10、UX-12～17（全部显式落位；侧栏重名仅以时间区分，`HistorySearch` 用 `snippet`） | 保留 |
+| 文档断链、符号归属、UX-20 测试表漏项与桌面 `WindowFrame` E2E 取证空白 | §1.2、UX-04～06、UX-18、UX-20（清除 2 处失效链接、补齐路径与 11 个测试入口、补齐 `typecheck` 说明与 M0 E2E 基线要求） | 调整 |
+
+### 8.4 实施分工与技术选型调整
+
+| 原承诺 | 计划落位 | 状态 |
+| --- | --- | --- |
+| 默认正文 `14px`，Retro 保留像素栅格 | UX-01；与文档连续编辑、AI 预览和回答共用正文 Token，不另设 Pebble 字号 | 保留 |
+| M1 集中处理跨面板整改 | §2 分工表；M1 验证公共规则与主会话，M2～M5 各自完成面板整改，M6 复核全部路径 | 调整 |
+| 固定采用 `size` 容器、指定 Hook 集中持有状态、逐面板新增主题覆写 | §1.3、UX-01、UX-04～05；改按窗内重排、重挂载不丢稿和四主题实测结果验收 | 调整 |

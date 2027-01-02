@@ -1,4 +1,3 @@
-import { useAiPolicy } from "../ask/ai-access.tsx";
 import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { useRef, useState } from "react";
 import type { AiModelDto } from "@shared/ai/types.ts";
@@ -55,17 +54,15 @@ export function CapabilityChecks({
     onBusy: (busy: boolean) => void;
     onRefresh: () => Promise<void>;
 }) {
-    const { can, authorize } = useAiPolicy();
     const unavailable = model.missing ? "请先恢复模型，再验证用途。"
         : !model.providerEnabled ? "请先启用服务商。"
         : !model.enabled ? "请先启用模型。"
         : !model.visibleToUsers ? "请先设为用户可见。"
         : !model.configurationId ? "缺少配置版本，请刷新模型后再验证。" : null;
-    const canCheck = allowed && can("models", "send");
-    const canCheckImages = can("images", "send");
+    const canCheck = allowed;
     function permitted(purpose: ModelPurpose) {
         const state = model.capabilityStates?.[purpose];
-        if (!canCheck || unavailable || !state || (!requiresChat(purpose) && !canCheckImages)) return false;
+        if (!canCheck || unavailable || !state) return false;
         if (state.canProbe !== undefined) return state.canProbe;
         const hasTransport = !requiresChat(purpose) || purpose === "chat" || model.capabilityStates?.chat.effective;
         return hasTransport && state.declared && (state.effective || state.status === "failed");
@@ -90,8 +87,6 @@ export function CapabilityChecks({
             for (const purpose of pending) {
                 if (stop.current || signal.aborted || !latest.current(purpose)) break;
                 setRunning(purpose);
-                const extra = requiresChat(purpose) ? undefined : "images";
-                if (!(await authorize("send", extra)) || stop.current || signal.aborted || !latest.current(purpose)) break;
                 const task = await api<TaskSnapshot>("/api/ai/capability-checks", {
                     ...json("POST", {
                         purpose,
@@ -134,9 +129,6 @@ export function CapabilityChecks({
             )}
             {canCheck && unavailable && <p>{unavailable}</p>}
             {!model.capabilityStates && <p>暂无验证记录。</p>}
-            {canCheck && !unavailable && !canCheckImages && (
-                <p>当前权限不允许验证生成或编辑图片。</p>
-            )}
             {canCheck && !unavailable && !model.capabilityStates?.chat.effective &&
                 purposes.some(p => p !== "chat" && requiresChat(p) && model.capabilityStates?.[p].declared && !permitted(p)) && (
                     <p>验证视觉、推理、工具或联网前，请先配置可用的流式对话。</p>

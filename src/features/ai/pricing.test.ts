@@ -195,9 +195,6 @@ it("restricts pricing editing to admin + system models, validates evidence, pres
         expect(next.effective?.currency).toBe("CNY");
         expect(next.effective?.version).not.toBe(old.version);
         expect(estimatePrice(old, { inputTokens: 100, cacheReadTokens: 0, outputTokens: 0 })?.picos).toBe("30000000");
-        vi.stubEnv("AI_ROLLOUT", "models=read");
-        try { expect((await patch(sharedPath, next.revision, null)).status).toBe(403); }
-        finally { vi.unstubAllEnvs(); }
         const cleared = await expectOk<ModelPrice>(await patch(sharedPath, next.revision, null));
         expect(cleared.effective).toBeNull();
     }));

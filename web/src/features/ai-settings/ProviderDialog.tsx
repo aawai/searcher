@@ -15,7 +15,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { SecretInput } from "../../components/searcher/SecretInput.tsx";
 import { FormField, FormFields, StatusBanner } from "../../components/searcher/semantic.tsx";
 import { api, ApiError, json } from "../../lib/api.ts";
-import { useAiPolicy } from "../ask/ai-access.tsx";
 import { ProviderModelReview } from "./ProviderModelReview.tsx";
 
 export interface ProviderSavePayload extends ProviderSelection {
@@ -112,8 +111,6 @@ function ProviderForm({ editingProvider, expectedUserId, action, quickConnect = 
     const editing = refreshed ?? editingProvider;
     const isQuick = quickConnect && !editing && !action;
     const defaultPreset = isQuick ? presets[0] : presets.find((p) => p.value === "custom")!;
-    const { can, authorize, state, refresh } = useAiPolicy();
-    const writable = can("models", "write");
     const [preset, setPreset] = useState(defaultPreset.value);
     const [protocol, setProtocol] = useState<ProtocolChoice>(editing?.protocol ?? "auto");
     const [authMode, setAuthMode] = useState<AuthMode>(editing?.authMode ?? "key");
@@ -182,7 +179,6 @@ function ProviderForm({ editingProvider, expectedUserId, action, quickConnect = 
     const busy = working || loading || authorizing;
     const shared = scope === "system";
     const pending = isAdmin && shared && editing?.sharedUsagePending;
-    const approvalBlocked = pending && approve && !writable;
     const destination = savedRoot ? editing.baseUrl : providerApiRoot(connection.baseUrl, resolved);
     const recipient = connection.baseUrl && !validAddress
         ? "请填写 HTTP 或 HTTPS 地址，不含登录凭据、查询参数或片段。"
@@ -217,7 +213,7 @@ function ProviderForm({ editingProvider, expectedUserId, action, quickConnect = 
     }
 
     async function fetchPreview() {
-        if (!valid || busy || request.current || saving.current || (action && !writable)) return;
+        if (!valid || busy || request.current || saving.current) return;
         const controller = new AbortController();
         request.current = controller;
         setLoading(true);
@@ -241,7 +237,7 @@ function ProviderForm({ editingProvider, expectedUserId, action, quickConnect = 
             });
             if (controller.signal.aborted) return;
             if (result.models.length) setReview(result);
-            else setError(writable ? "目录中没有模型，请检查地址或按 ID 添加。" : "目录中没有模型，请检查地址。");
+            else setError("目录中没有模型，请检查地址或按 ID 添加。");
         } catch (e) {
             if (controller.signal.aborted) return;
             if (reviewingSaved && e instanceof ApiError && e.code === 409) setRevisionConflict(true);
@@ -252,16 +248,11 @@ function ProviderForm({ editingProvider, expectedUserId, action, quickConnect = 
     }
 
     async function save(selection: ProviderSelection & { selected?: string[]; requestKey?: string }) {
-        if (!valid || busy || conflicted || approvalBlocked || saving.current || (!writable && (action || review === "manual"))) return;
+        if (!valid || busy || conflicted || saving.current) return;
         saving.current = true;
         setAuthorizing(true);
         setError("");
         try {
-            if ((action || selection.changes || selection.manualModels || selection.generationDefault || selection.editingDefault ||
-                (pending && approve)) && !(await authorize("write"))) {
-                setError("当前不能保存能力更改，请核对配置权限后重试。");
-                return;
-            }
             if (!active.current) return;
             const message = await onSave({
                 ...connection, editingId: editing?.id ?? null,
@@ -302,7 +293,7 @@ function ProviderForm({ editingProvider, expectedUserId, action, quickConnect = 
         {error && (
             <StatusBanner ref={errorNotice} data-ai-conflict={conflicted || revisionConflict ? "provider" : undefined} tone="error" className="flex flex-wrap items-center justify-between gap-2">
                 <span className="min-w-0 flex-1">{error}</span>
-                {suggestManualFallback && writable && (
+                {suggestManualFallback && (
                     <Button type="button" variant="outline" size="sm" data-ai-action="manual-models" disabled={busy || !valid} onClick={() => {
                         setError("");
                         setReview("manual");
@@ -310,17 +301,13 @@ function ProviderForm({ editingProvider, expectedUserId, action, quickConnect = 
                 )}
             </StatusBanner>
         )}
-        {state === "failed" && <StatusBanner tone="error">
-            模型权限获取失败，暂时只能查看。
-            <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>重试获取权限</Button>
-        </StatusBanner>}
     </>;
     if (review) return (
         <ProviderModelReview
             existing={!!action} protocol={reviewProtocol} modelsInUse={models} providerId={editing?.id}
             defaults={defaults?.imageDefaults && (review === "manual" || review.imageDefaults === defaults.imageDefaults) ? defaults : null}
             preview={review === "manual" ? null : review}
-            writable={writable} working={busy} onSave={save} shared={shared} conflicted={conflicted} previousSelection={previousSelection}
+            working={busy} onSave={save} shared={shared} conflicted={conflicted} previousSelection={previousSelection}
             onBack={() => { setReview(null); setError(""); setConflicted(false); }}
             onClose={onClose} error={notice} warning={warning}
         >
@@ -334,14 +321,13 @@ function ProviderForm({ editingProvider, expectedUserId, action, quickConnect = 
                 {summary}
                 {refreshed && <p>已更新连接，请核对地址、协议与使用范围后再获取目录。</p>}
                 <p>只读取目录，不调用模型。核对后仅应用勾选项，保留手动设置。</p>
-                {!writable && <p>当前仅可查看，无法应用识别结果。</p>}
                 {notice}
             </div>
             <DialogFooter bordered>
                 {warning}
                 <Button type="button" variant="outline" disabled={working || authorizing} onClick={loading ? stopPreview : onClose}>{loading ? "取消获取" : "取消"}</Button>
                 <Button ref={fetchButton} variant="default" data-ai-action="fetch-models" aria-live="polite" type="button" aria-describedby={http ? "ai-http-risk" : undefined}
-                    disabled={busy || !writable || !valid} onClick={() => void fetchPreview()}>{loading ? "获取中…" : revisionConflict ? "刷新连接" : "获取模型"}</Button>
+                    disabled={busy || !valid} onClick={() => void fetchPreview()}>{loading ? "获取中…" : revisionConflict ? "刷新连接" : "获取模型"}</Button>
             </DialogFooter>
         </>
     );
@@ -473,7 +459,7 @@ function ProviderForm({ editingProvider, expectedUserId, action, quickConnect = 
                                 ))}</SelectContent>
                             </Select>
                         </FormField>
-                        {isQuick && writable && (
+                        {isQuick && (
                             <div className="flex flex-wrap gap-2">
                                 {!mustReview && <Button data-ai-action="fetch-models" type="button" variant="outline" size="sm" disabled={busy || !valid} onClick={() => void fetchPreview()}>
                                     预览并筛选模型
@@ -488,9 +474,8 @@ function ProviderForm({ editingProvider, expectedUserId, action, quickConnect = 
                 {mustReview && <p>目录已变更，请重新获取并核对模型。</p>}
                 {pending && (
                     <label className="flex items-start gap-2">
-                        <Checkbox data-ai-action="approve-shared-usage" checked={approve} disabled={busy || (!writable && !approve)} onCheckedChange={setApprove} />
+                        <Checkbox data-ai-action="approve-shared-usage" aria-label="同意开放新的付费用途" checked={approve} disabled={busy} onCheckedChange={setApprove} />
                         同意开放新的付费用途（包括图片生成和编辑）；不勾选则保持原范围
-                        {!writable && (approve ? "。权限已变更，请取消勾选后再保存连接。" : "。当前部署未开放模型配置权限")}
                     </label>
                 )}
                 {notice}
@@ -500,7 +485,7 @@ function ProviderForm({ editingProvider, expectedUserId, action, quickConnect = 
                 <Button type="button" variant="outline" disabled={working || authorizing} onClick={loading ? stopPreview : onClose}>
                     {loading ? "取消获取" : "取消"}
                 </Button>
-                {!isQuick && !editing && writable && (
+                {!isQuick && !editing && (
                     <Button data-ai-action="manual-models" ref={manualButton} type="button" variant="outline" disabled={busy || !valid} onClick={(event) => {
                         if (event.currentTarget.closest("form")?.reportValidity()) {
                             setError("");
@@ -508,7 +493,7 @@ function ProviderForm({ editingProvider, expectedUserId, action, quickConnect = 
                         }
                     }}>按 ID 添加</Button>
                 )}
-                <Button ref={fetchButton} variant="default" aria-live="polite" type="submit" disabled={busy || !valid || approvalBlocked}
+                <Button ref={fetchButton} variant="default" aria-live="polite" type="submit" disabled={busy || !valid}
                     aria-describedby={http ? "ai-http-risk" : undefined} data-ai-action={editing || (isQuick && !mustReview) ? "save-provider" : "fetch-models"}>
                     {loading ? "获取中…" : working || authorizing ? "保存中…" : editing ? "保存" : isQuick && !mustReview ? "连接并保存" : "获取模型"}
                 </Button>

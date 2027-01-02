@@ -39,7 +39,6 @@ type ReviewProps = {
     modelsInUse?: AiModelDto[];
     providerId?: string;
     defaults?: (PurposeDefaults & { imageDefaults?: string }) | null;
-    writable: boolean;
     working: boolean;
     children: ReactNode;
     error: ReactNode;
@@ -49,7 +48,7 @@ type ReviewProps = {
 };
 
 export function ProviderModelReview({
-    preview, writable, working, children, error, warning, onSave, onBack, onClose,
+    preview, working, children, error, warning, onSave, onBack, onClose,
     existing, shared, conflicted, previousSelection, protocol, modelsInUse, providerId, defaults,
 }: ReviewProps) {
     const diff = existing && !!preview;
@@ -239,14 +238,13 @@ export function ProviderModelReview({
     useEffect(() => setReplace(false), [defaults?.imageGeneration, defaults?.imageEditing, defaults?.imageDefaults, generation, editing]);
     const previous = [generation && defaults?.imageGeneration, editing && defaults?.imageEditing].filter((id) => id !== undefined);
     const replacement = previous.length > 0;
-    const suspended = !writable && (existing || !preview || edits.size > 0 || !!generation || !!editing);
-    const blocked = conflicted ? "请返回重新获取目录" : suspended ? "需要模型配置权限"
+    const blocked = conflicted ? "请返回重新获取目录"
         : manual.error ? "请修正模型 ID 或用途" : conflicts.length ? "请移除已有模型 ID"
         : !models.length ? "请填写模型 ID" : !preview && missing ? `请为 ${missing} 个模型选择用途`
         : diff && !selected.size && !changed && !pendingChat && !ignored.length ? "识别结果无变化，无需应用。"
         : diff && !selected.size ? "请先选择要应用的模型" : (generation || editing) && defaults === null ? "请重新核对默认模型"
         : replacement && !replace ? "请确认替换默认模型" : impacts.length && !confirmed ? "请确认更新影响" : "";
-    const allowDefaults = writable && (!existing || diff);
+    const allowDefaults = !existing || diff;
     function submit() {
         if (blocked || working) return;
         const selection: ProviderSelection & { selected?: string[] } = {};
@@ -255,7 +253,7 @@ export function ProviderModelReview({
         if (generation || editing) selection.expectedImageDefaults = defaults?.imageDefaults;
         if (preview) {
             selection.previewId = preview.previewId;
-            if (writable && edits.size) {
+            if (edits.size) {
                 for (const change of edits.values()) {
                     if (!diff || selected.has(change.id)) (selection.changes ??= []).push(change);
                 }
@@ -271,8 +269,8 @@ export function ProviderModelReview({
                 };
             });
         }
-        if (writable && generation) selection.generationDefault = generation;
-        if (writable && editing) selection.editingDefault = editing;
+        if (generation) selection.generationDefault = generation;
+        if (editing) selection.editingDefault = editing;
         requestKey.current ??= preview?.previewId ?? createRandomId();
         void onSave({ ...selection, requestKey: requestKey.current });
     }
@@ -284,7 +282,7 @@ export function ProviderModelReview({
                 {!preview && (
                     <FormField label="模型 ID" labelFor="ai-manual-ids" messageId="ai-manual-hint" hint="每行一个 ID 或用逗号分隔。也可粘贴表格：ID、别名、用途三列用制表符分隔，用途填对话、生成、编辑。不请求目录，手动添加的模型未经验证。">
                         <Textarea ref={manualFocus} id="ai-manual-ids" aria-describedby={manual.error || conflicts.length ? "ai-manual-hint ai-manual-error" : "ai-manual-hint"}
-                            aria-invalid={!!manual.error || !!conflicts.length} rows={3} value={raw} disabled={locked || !writable} onInput={(event) => {
+                            aria-invalid={!!manual.error || !!conflicts.length} rows={3} value={raw} disabled={locked} onInput={(event) => {
                             const text = event.currentTarget.value;
                             setReplace(false);
                             const parsed = parseManualModels(text, protocol);
@@ -309,8 +307,6 @@ export function ProviderModelReview({
                         }} />
                     </FormField>
                 )}
-                {suspended ? <p>配置权限已变更，未提交的选择已保留，暂时无法保存。</p>
-                    : !writable && <p>当前仅可查看模型配置，只能采纳已确定的用途。</p>}
                 {preview && !preview.complete && <p>主目录或扩展资料不完整，未获取到的主目录项不会因此停用。</p>}
                 {conflicts.length > 0 && <StatusBanner id="ai-manual-error" tone="error"><p className="break-all">以下 ID 已存在，请移除或在原模型中修改：{conflicts.join("、")}</p></StatusBanner>}
                 {defaults === null && <p>默认偏好已变化或未加载，暂不能设置默认模型。请刷新页面后重新核对。</p>}
@@ -358,19 +354,19 @@ export function ProviderModelReview({
                     </div>
                 )}
                 {preview && !matches && <p>没有匹配的模型</p>}
-                {writable && diff && differences.length > 0 && (
+                {diff && differences.length > 0 && (
                     <label className="flex items-center gap-2">
                         <Checkbox disabled={locked} checked={differences.every((m) => selected.has(m.id))}
                             onCheckedChange={(checked) => selectRows(differences, checked)} />
                         选择当前列表中的 {differences.length} 项差异
                     </label>
                 )}
-                {writable && visibleChat.length > 1 && (
+                {visibleChat.length > 1 && (
                     <Button type="button" variant="outline" disabled={locked} onClick={() => acceptVisibleSuggestions(visibleChat, "acceptChatSuggestions")}>
                         确认当前列表中的 {visibleChat.length} 项对话能力建议
                     </Button>
                 )}
-                {writable && visibleGeneration.length > 1 && (
+                {visibleGeneration.length > 1 && (
                     <Button type="button" variant="outline" disabled={locked} onClick={() => acceptVisibleSuggestions(visibleGeneration, "imageGeneration")}>
                         确认当前列表中的 {visibleGeneration.length} 项生成建议
                     </Button>
@@ -385,13 +381,13 @@ export function ProviderModelReview({
                                 {preview && editable(model) && row.chat && row.chatSuggestion && (
                                     <label className="flex min-w-0 items-start gap-2 text-sm">
                                         <Checkbox data-model-choice="suggestions" aria-label={`${row.id} 确认对话能力建议`} checked={!!row.acceptChatSuggestions}
-                                            disabled={!writable || locked} onCheckedChange={(checked) => update(model, { acceptChatSuggestions: checked })} />
+                                            disabled={locked} onCheckedChange={(checked) => update(model, { acceptChatSuggestions: checked })} />
                                         <span>确认未验证的对话能力建议：{describeChatSuggestion(row.chatSuggestion)}{row.chatSuggestion.nativeWebSearch && "（不会默认开启联网）"}</span>
                                     </label>
                                 )}
                                 {diff && !model.locked && !model.manual && (model.changed || selected.has(row.id) || edits.has(row.id)) && (
                                     <label className="flex items-center gap-2">
-                                        <Checkbox data-model-choice="apply" aria-label={row.id + " 应用差异"} checked={selected.has(row.id)} disabled={!writable || locked}
+                                        <Checkbox data-model-choice="apply" aria-label={row.id + " 应用差异"} checked={selected.has(row.id)} disabled={locked}
                                             onCheckedChange={(checked) => selectRows([model], checked)} />
                                         {model.missing ? "应用下架" : model.previous ? "应用差异" : model.changed ? "添加新模型" : "应用配置"}
                                     </label>
@@ -422,7 +418,7 @@ export function ProviderModelReview({
                                     {editable(model) && row.suggestedImageGeneration && !model.imageGeneration && (row.imageGeneration ? " · 已确认生成" : " · 生成建议未验证，需确认")}
                                 </p>
                                 {!preview && <Input aria-label={row.id + " 别名"} placeholder="别名（可选，调用仍使用原始 ID）" maxLength={100}
-                                    value={row.alias ?? ""} disabled={locked || !writable} onInput={(e) => update(model, { alias: e.currentTarget.value })} />}
+                                    value={row.alias ?? ""} disabled={locked} onInput={(e) => update(model, { alias: e.currentTarget.value })} />}
                                 {preview && !(diff && model.changed) && (
                                     <details className="min-w-0 break-all text-sm">
                                         <summary className="cursor-pointer">识别依据、限制与价格</summary>
@@ -437,7 +433,7 @@ export function ProviderModelReview({
                                     {purposes.map(({ value, label }) => (images || value === "chat") && (
                                         <label key={value} className="flex items-center gap-2">
                                             <Checkbox data-model-choice={value} aria-label={`${row.id} ${label}`} checked={row[value]}
-                                                disabled={locked || !writable || !editable(model) || (value === "chat" && !!preview && (!!denial || (!row.streaming && !row.chat)))}
+                                                disabled={locked || !editable(model) || (value === "chat" && !!preview && (!!denial || (!row.streaming && !row.chat)))}
                                                 onCheckedChange={(checked) => update(model, { [value]: checked })} />
                                             {label}
                                             {preview && !row[value] && <span className="text-sm text-[var(--muted)]">
@@ -448,7 +444,7 @@ export function ProviderModelReview({
                                         </label>
                                     ))}
                                 </div>
-                                {writable && editable(model) && protocol === "openai-compatible" && (row.imageGeneration || row.imageEditing) && (
+                                {editable(model) && protocol === "openai-compatible" && (row.imageGeneration || row.imageEditing) && (
                                     <RadioGroup variant="segmented" aria-label={`${row.id} 图片协议`} value={row.imageProtocol}
                                         disabled={locked} onValueChange={(value) => {
                                             if (value === "openai" || value === "gemini") update(model, { imageProtocol: value });
@@ -481,7 +477,7 @@ export function ProviderModelReview({
                 )}
                 {replacement && (
                     <label className="flex min-w-0 items-start gap-2 break-all">
-                        <Checkbox aria-label="确认替换默认模型" disabled={locked || !writable} checked={replace} onCheckedChange={setReplace} />
+                        <Checkbox aria-label="确认替换默认模型" disabled={locked} checked={replace} onCheckedChange={setReplace} />
                         确认替换已有默认模型：{previous.map((id) => modelsInUse?.find((m) => m.id === id)?.displayName ?? "原模型不可用").join("、")}
                     </label>
                 )}
@@ -489,7 +485,7 @@ export function ProviderModelReview({
                     <strong>选中项的影响</strong>
                     <ul className="grid gap-1 break-all text-sm">{impacts.map((impact) => <li key={impact}>{impact}</li>)}</ul>
                     <label className="flex items-center gap-2">
-                        <Checkbox aria-label="确认更新影响" checked={confirmed} disabled={locked || !writable} onCheckedChange={setConfirmed} />
+                        <Checkbox aria-label="确认更新影响" checked={confirmed} disabled={locked} onCheckedChange={setConfirmed} />
                         确认更新影响
                     </label>
                 </div>}

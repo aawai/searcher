@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { AiService } from "./service.ts";
 import { dispatchAttempt, settleAttempt } from "./task-attempt.ts";
 import type { TaskRow } from "./task-state.ts";
@@ -66,8 +66,6 @@ test("共享数量只统计可用流式文本和已审批图片模型，手动�
         const service = new AiService({ store, encryptionKey: TEST_KEY, fetchFn: createOpenAIMockFetch({ models: ["gpt-4o"] }) });
         try {
             const shared = await createTestProvider(service, ADMIN_USER.id, { scope: "system" });
-            vi.stubEnv("AI_ROLLOUT", undefined);
-            vi.stubEnv("NODE_ENV", "production");
             await store.nativeTransaction(db => {
                 const count = () => usageReport(db, user).sharedSummary?.availableModelsCount;
                 db.prepare("update ai_providers set shared_usage_pending=1 where id=?").run(shared.id);
@@ -81,7 +79,6 @@ test("共享数量只统计可用流式文本和已审批图片模型，手动�
                 expect(count()).toBe(0);
             });
         } finally {
-            vi.unstubAllEnvs();
             await service.tasks.shutdown();
         }
     }));

@@ -10,33 +10,17 @@ const row: AiConversationDto = {
     systemInstruction: null, createdAt: 1, updatedAt: 2,
 };
 afterEach(() => vi.restoreAllMocks());
-function fixture(initial?: AiConversationDto, writable = true) {
+function fixture(initial?: AiConversationDto) {
     let choice!: ReturnType<typeof useConversationInteraction>;
     let replace!: (conversation: AiConversationDto) => void;
     function Editor({ allow = true }: { allow?: boolean }) {
         const [data, setData] = useState<ConversationFullData | null>(initial ? { conversation: initial, messages: [] } : null);
-        choice = useConversationInteraction(data?.conversation, setData, { webSearch: allow }, writable, "owner");
+        choice = useConversationInteraction(data?.conversation, setData, { webSearch: allow }, "owner");
         replace = (conversation) => setData({ conversation, messages: [] });
         return null;
     }
     return { Editor, get choice() { return choice; }, replace: (next: AiConversationDto) => replace(next) };
 }
-
-test("只读打开旧记录时保留缺省模型语义，显式自动与内存选择不跨会话", () =>
-    withMounted(async ({ render, actFlush }) => {
-        const f = fixture(undefined, false);
-        await render(<f.Editor />);
-        await actFlush(() => f.replace(row));
-        expect(f.choice.value.modelPk).toBeUndefined();
-        await actFlush(() => f.choice.changeTools({ webSearch: false }));
-        expect(f.choice.value.modelPk).toBeUndefined();
-        await actFlush(() => f.choice.change({ modelPk: null }));
-        expect(f.choice.value.modelPk).toBeNull();
-        await actFlush(() => f.replace({ ...row, id: "b" }));
-        expect(f.choice.value.modelPk).toBeUndefined();
-        await actFlush(() => f.replace({ ...row, interaction: { modelPk: null } }));
-        expect(f.choice.value.modelPk).toBeNull();
-    }));
 
 test("新草稿仅记录改变的开关；命名后的临时对话继续使用，切换后清除", () =>
     withMounted(async ({ render, actFlush }) => {

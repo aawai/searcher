@@ -3,7 +3,6 @@ import { assertEquals, assertNotEquals } from "@std/assert";
 import { createElement, useState } from "react";
 import { useConversationInteraction } from "./useConversationInteraction.ts";
 import { AccountContext } from "../../app/confirmed-account.tsx";
-import { aiStage } from "@shared/ai/rollout.ts";
 import { withMounted } from "../../testing/react.ts";
 import { okEnvelopeResponse, requestPath, withMockFetch } from "../../testing/helpers.ts";
 import { conversationEdit, useConversationHistory } from "./useConversationHistory.ts";
@@ -829,7 +828,7 @@ for (const existing of [false, true]) {
         const requests: string[] = [];
         const preview = Promise.withResolvers<Response>();
         await withMockFetch(async (input, init) => {
-            if (requestPath(input) === "/api/ai/rollout") return okEnvelopeResponse(aiStage(existing ? "send" : "write"));
+            if (requestPath(input) === "/api/ai/rollout") return okEnvelopeResponse({});
             if (init?.method !== "POST") return okEnvelopeResponse([]);
             requests.push(requestPath(input));
             if (requestPath(input) === "/api/ai/context/preview") return preview.promise;
@@ -881,7 +880,7 @@ for (const existing of [false, true]) {
     });
 }
 
-for (const mode of ["临时", "请求禁用历史", "inline", "editor", "只读"] as const) {
+for (const mode of ["临时", "请求禁用历史", "inline", "editor"] as const) {
     test(mode + "在响应头返回前停止会立即中止连接", async () => {
         const gate = Promise.withResolvers<Response>();
         let signal: AbortSignal | null | undefined;
@@ -894,14 +893,10 @@ for (const mode of ["临时", "请求禁用历史", "inline", "editor", "只读"
                 stream = useAskStream({
                     ...streamOptions(),
                     newConvHistoryEnabled: mode !== "临时",
-                    canDetach: mode !== "只读",
                 });
                 return null;
             }
-            const tree = createElement(Harness);
-            await ctx.render(mode === "只读"
-                ? createElement(AccountContext.Provider, { value: { owner: "u1" } }, tree)
-                : tree);
+            await ctx.render(createElement(Harness));
             let sent!: Promise<boolean>;
             await ctx.actFlush(() => {
                 sent = stream.sendChatRequest("早停", undefined,
@@ -1076,7 +1071,6 @@ function streamOptions(): UseAskStreamOptions {
         setConversation: () => {},
         setError: () => {},
         newConvHistoryEnabled: true,
-        canDetach: true,
         newConvSystemInstruction: null,
         toolsConfig: {
             documents: false,
@@ -1086,60 +1080,6 @@ function streamOptions(): UseAskStreamOptions {
         generationConfig: {},
     };
 }
-
-test("只读即时对话命名后继续使用手选模型和关闭联网的覆盖，不写入个人或会话偏好", async () => {
-    const requests: { modelId: string; tools: { webSearch: boolean }; interaction?: unknown; conversationId?: string }[] = [];
-    const writes: string[] = [];
-    await withMockFetch(async (input, init) => {
-        const path = requestPath(input);
-        if (path === "/api/ai/rollout") return okEnvelopeResponse(aiStage("read"));
-        if (path !== "/api/ai/chat/stream") {
-            if (init?.method && init.method !== "GET") writes.push(path);
-            return okEnvelopeResponse([]);
-        }
-        requests.push(JSON.parse(String(init?.body)));
-        const meta = { conversationId: "c-1", userMessageId: "u" + requests.length, assistantMessageId: "a" + requests.length };
-        return new Response("event: meta\ndata: " + JSON.stringify(meta) + "\n\nevent: done\ndata: {}\n\n");
-    }, () => withMounted(async (ctx) => {
-        const options = streamOptions();
-        const manual = { ...options.models[0]!, id: "m2", modelId: "manual", isDefault: false, supportsTools: true };
-        const models = [...options.models, manual];
-        const signalEpoch = { current: 0 };
-        const context = {};
-        const isCurrent = () => true;
-        let choice!: ReturnType<typeof useConversationInteraction>;
-        let delivery!: AskDelivery;
-        function Harness() {
-            const [data, setData] = useState<ConversationFullData | null>(null);
-            choice = useConversationInteraction(data?.conversation, setData, { webSearch: true }, false, "u1");
-            const model = models.find(m => m.id === choice.value.modelPk) ?? models[0]!;
-            const stream = useAskStream({ ...options, models, selectedModelId: model.id, conversation: data,
-                setConversation: setData, generationEpochRef: signalEpoch });
-            const tasks = useChatTasks({ accountId: "u1", conversationId: null, epoch: 0,
-                onSettled: () => {}, onLease: () => {} });
-            delivery = useAskDelivery({
-                accountId: "u1", conversation: data?.conversation ?? null, messages: data?.messages ?? [], model,
-                spaceId: null, historyEnabled: true, systemInstruction: null, onAdopt: choice.adopt,
-                tools: choice.tools, generation: {}, context, isCurrent, guard: null, historyGuard: null,
-                view: { side: undefined, leaf: null, locatingLeaf: false, retryLeaf: undefined, navigationCurrent: () => true, accept: async () => undefined, refresh: async () => {}, follow: () => {} },
-                tasks, signalEpoch, onError: () => {},
-                sendImmediate: stream.sendChatRequest, capture: () => () => {},
-                expectsAttachments: () => false, restricted: () => null, draftIdentity: "draft", getDraftVersion: () => null, resourceEpoch: 0,
-            });
-            return null;
-        }
-        await ctx.render(createElement(AccountContext.Provider, { value: { owner: "u1" } }, createElement(Harness)));
-        await ctx.actFlush(() => choice.change({ modelPk: manual.id }));
-        await ctx.actFlush(() => choice.changeTools({ webSearch: false }));
-        for (const text of ["first", "second"]) {
-            await ctx.actFlush(async () => { assertEquals(await delivery.send(text), true); });
-        }
-        assertEquals(requests.map(r => [r.conversationId, r.modelId, r.tools.webSearch, r.interaction]), [
-            [undefined, "manual", false, undefined], ["c-1", "manual", false, undefined],
-        ]);
-        assertEquals(writes, []);
-    }));
-});
 
 test("late stream history cannot replace a newer answer or resurrect a deleted conversation", async () => {
     const first = Promise.withResolvers<Response>();

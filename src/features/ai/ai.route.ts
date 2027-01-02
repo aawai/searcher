@@ -1,5 +1,4 @@
 import { protocolChoices } from "@shared/ai/provider-protocol.ts";
-import { rollout, requireStage } from "./rollout.ts";
 import { ChatStreamFields, interactionSchema, revision } from "./chat-request.ts";
 import { readAiAssetMeta } from "./asset-service.ts";
 import { STATUS_CODE } from "@std/http/status";
@@ -178,7 +177,6 @@ export function registerAiRoutes(
     service: AiService,
 ): void {
     const idParam = validator({ id: param(IdParamSchema) });
-    routes.get("/api/ai/rollout", (c) => c.success(rollout(c.get("user").id)));
 
     // 1. GET /api/ai/providers - 获取 Provider 列表
     routes.get("/api/ai/providers", async (c) => {
@@ -384,26 +382,8 @@ export function registerAiRoutes(
                 systemInstruction: v.optional(v.nullable(v.string())),
             }),
         }),
-        (c, data) => {
-            const { id, ...body } = data;
-            return aiResponse(c, () => {
-                const userId = c.get("user").id;
-                if (body.spaceId !== undefined)
-                    requireStage(userId, "spaces", "write");
-                if (
-                    [
-                        body.activeLeafMessageId,
-                        body.pinned,
-                        body.interaction,
-                        body.archived,
-                        body.favorite,
-                        body.closed,
-                    ].some((v) => v !== undefined)
-                )
-                    requireStage(userId, "chat", "write");
-                return service.updateConversation(userId, id, body);
-            });
-        },
+        (c, { id, ...body }) =>
+            aiResponse(c, () => service.updateConversation(c.get("user").id, id, body)),
     );
 
     // 11. DELETE /api/ai/conversations/:id - 逻辑删除对话

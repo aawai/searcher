@@ -1,5 +1,5 @@
-import { Button } from "../../components/ui/button.tsx";
-import { useAiPolicy, useAiScope } from "../ask/ai-access.tsx";
+import { useAiSubmission } from "../../lib/use-ai-submission.ts";
+import { useAiScope } from "../ask/ai-access.tsx";
 import { useEffect, useState } from "react";
 import {
     pickDefaultAiModel,
@@ -37,33 +37,6 @@ export const purposeNames: Record<ModelPurpose, string> = {
     imageEditing: "编辑图片",
 };
 
-export function ModelAccessNotice({ space = false }: { space?: boolean }) {
-    const { state, can, refresh, reason } = useAiPolicy();
-    if (state === "loading") return <StatusBanner>正在获取模型权限…</StatusBanner>;
-    if (state === "failed") {
-        return (
-            <StatusBanner tone="error">
-                模型权限获取失败，暂时只能查看。
-                <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
-                    重试
-                </Button>
-            </StatusBanner>
-        );
-    }
-    if (can("models", "write")) {
-        return space && !can("spaces", "write")
-            ? <StatusBanner>当前空间仅允许查看，不能修改默认模型。</StatusBanner>
-            : null;
-    }
-    const reasons = {
-        account: "当前账户仅允许查看模型配置，请联系管理员开通权限。",
-        deployment: "当前部署仅允许查看模型配置。",
-        invalid: "部署权限配置无效，暂时只能查看。请联系管理员检查配置。",
-        production: "生产环境尚未开放模型配置，当前仅允许查看。",
-    };
-    return <StatusBanner>{reasons[reason ?? "deployment"]}</StatusBanner>;
-}
-
 type ReviewedPolicy = PurposePolicy & { imageDefaults?: string };
 interface PurposeSettingsProps {
     spaceId?: string;
@@ -75,9 +48,7 @@ export function PurposeDefaultsSettings(props: PurposeSettingsProps) {
     return <DefaultSelectors key={`${scope}:${props.spaceId ?? ""}`} {...props} />;
 }
 function DefaultSelectors({ spaceId, revision, onDefaults }: PurposeSettingsProps) {
-    const { can, authorize } = useAiPolicy();
-    const writable =
-        can("models", "write") && (!spaceId || can("spaces", "write"));
+    const submissionSignal = useAiSubmission(spaceId);
     const [policy, setPolicy] = useState<PurposePolicy>();
     const [error, setError] = useState("");
     const [saving, setSaving] = useState(false);
@@ -105,24 +76,28 @@ function DefaultSelectors({ spaceId, revision, onDefaults }: PurposeSettingsProp
         };
     }, [spaceId, revision, onDefaults]);
     async function save(purpose: ModelPurpose, modelPk: string) {
-        if (!writable || saving || (policy?.defaults[purpose] ?? "inherit") === modelPk) return;
+        if (saving || (policy?.defaults[purpose] ?? "inherit") === modelPk) return;
+        const signal = submissionSignal();
         setSaving(true);
         setError("");
         try {
-            if (!(await authorize("write", spaceId ? "spaces" : undefined))) return;
             const result = await api<ReviewedPolicy>(
                 "/api/ai/model-defaults",
-                json("PATCH", {
-                    purpose,
-                    spaceId,
-                    modelPk: modelPk === "inherit" ? null : modelPk,
-                }),
+                {
+                    ...json("PATCH", {
+                        purpose,
+                        spaceId,
+                        modelPk: modelPk === "inherit" ? null : modelPk,
+                    }),
+                    signal,
+                },
             );
+            if (signal.aborted) return;
             setPolicy(result);
             onDefaults?.({ ...result.defaults, imageDefaults: result.imageDefaults });
             notifyAiModelsChanged();
         } catch (err) {
-            setError(errorMessage(err));
+            if (!signal.aborted) setError(errorMessage(err));
         } finally {
             setSaving(false);
         }
@@ -139,7 +114,6 @@ function DefaultSelectors({ spaceId, revision, onDefaults }: PurposeSettingsProp
                     : "自动对话先看空间专项、个人专项，再看空间对话、个人对话，最后从合格模型中优先选星标。星标仅表示本服务商默认对话。已失效的选择需重选。"
             }
         >
-            <ModelAccessNotice space={!!spaceId} />
             {error && <StatusBanner tone="error">{error}</StatusBanner>}
             {policy &&
                 purposes.map((purpose) => {
@@ -148,16 +122,6 @@ function DefaultSelectors({ spaceId, revision, onDefaults }: PurposeSettingsProp
                         model.capabilityStates?.[purpose].effective &&
                         model.capabilityStates[purpose].automatic !== false &&
                         (!requiresChat(purpose) || (model.capabilityStates.chat.effective && model.capabilityStates.chat.automatic !== false));
-                    if (!writable) {
-                        const selected = policy.models.find((m) => m.id === current);
-                        const fallback = spaceId ? "沿用个人设置" : "未设置";
-                        return (
-                            <SettingsRow key={purpose} title={purposeNames[purpose]}>
-                                {current !== undefined ? selected && available(selected)
-                                    ? [selected.displayName, selected.providerName].filter(Boolean).join(" · ") : "已失效" : fallback}
-                            </SettingsRow>
-                        );
-                    }
                     const options = policy.models
                         .filter(available)
                         .map((m) => ({

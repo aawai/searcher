@@ -1,5 +1,4 @@
 import { useCallback, useState } from "react";
-import { useAiAccess } from "./ai-access.tsx";
 import { ChevronDown, ChevronRight, FolderPlus } from "lucide-react";
 import type {
     AiChange,
@@ -71,8 +70,6 @@ function AccountNavigator({
     onOpenSpace,
     onOpenConversation,
 }: NavigatorProps) {
-    const can = useAiAccess();
-    const canWrite = can("spaces", "write");
     const [open, setOpen] = useState(false);
     const [collapsed, setCollapsed] = useState(false);
     const [expanded, setExpanded] = useState<string | null>(null);
@@ -100,21 +97,19 @@ function AccountNavigator({
                     {collapsed ? <ChevronRight size={16} /> : <ChevronDown size={16} />}
                     空间
                 </Button>
-                {canWrite && (
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label="新建空间"
-                        title="新建空间"
-                        onClick={() => {
-                            setError("");
-                            setOpen(true);
-                        }}
-                        data-ask-action="create-space"
-                    >
-                        <FolderPlus size={16} />
-                    </Button>
-                )}
+                <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label="新建空间"
+                    title="新建空间"
+                    onClick={() => {
+                        setError("");
+                        setOpen(true);
+                    }}
+                    data-ask-action="create-space"
+                >
+                    <FolderPlus size={16} />
+                </Button>
             </div>
             {state.error && (
                 <Button variant="ghost" onClick={state.refresh}>
@@ -198,7 +193,7 @@ function AccountNavigator({
                 </div>
             ))}
             <Dialog
-                open={canWrite && open}
+                open={open}
                 onOpenChange={(value) => {
                     if (!saving) setOpen(value);
                 }}
@@ -214,7 +209,7 @@ function AccountNavigator({
                         className="ask-spaces ask-space-stack"
                         onSubmit={async (event) => {
                             event.preventDefault();
-                            if (!canWrite || saving) return;
+                            if (saving) return;
                             const form = new FormData(event.currentTarget);
                             setSaving(true);
                             setError("");

@@ -9,7 +9,6 @@ import {
     withMockFetch,
 } from "../../testing/helpers.ts";
 import { withMounted } from "../../testing/react.ts";
-import { ConfirmedAccountProvider } from "../../app/confirmed-account.tsx";
 import { ArtifactList, ArtifactPanel, DocumentArtifacts } from "./ArtifactPanel.tsx";
 import ArtifactPreview from "./ArtifactPreview.tsx";
 import { buildNoteMarkdown } from "./save-to-note.ts";
@@ -57,35 +56,6 @@ test("成果：预览保留代码、表格、清单；用户脚本不得执行�
         },
         { url: "http://localhost/ask" },
     ));
-
-test("只读成果保留预览和返回，不提供持久写入或改写", () =>
-    withMounted(async (ctx) => {
-        const events: boolean[] = [];
-        await ctx.render(
-            <ConfirmedAccountProvider>
-                <EscapeLayerProvider>
-                    <ArtifactPanel
-                        open
-                        messageId="answer"
-                        content="原始报告"
-                        onOpenChange={(open) => events.push(open)}
-                        onOpenDocument={() => {}}
-                    />
-                </EscapeLayerProvider>
-            </ConfirmedAccountProvider>,
-        );
-        await ctx.actFlush(async () => {
-            await import("./ArtifactPreview.tsx");
-        });
-        expect(ctx.document.body.textContent).toContain("原始报告");
-        const buttons = Array.from(ctx.document.querySelectorAll("button"));
-        expect(buttons.map((b) => b.textContent)).not.toContain("创建");
-        expect(ctx.query("textarea")).toBeNull();
-        await ctx.actFlush(() =>
-            buttons.find((b) => b.textContent === "返回对话")!.click(),
-        );
-        expect(events).toEqual([false]);
-    }));
 
 test("成果：返回对话后保留选区草稿；拒绝后不写入任何文档", async () => {
     const calls: string[] = [];

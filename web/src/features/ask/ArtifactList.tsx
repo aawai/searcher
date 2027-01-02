@@ -4,7 +4,6 @@ import type { DocumentDto } from "@shared/documents.ts";
 import { Button } from "../../components/ui/button.tsx";
 import { api, json } from "../../lib/api.ts";
 import { WorkspaceConfirmDialog } from "../workspace/workspace-dialogs.tsx";
-import { useAiAccess } from "./ai-access.tsx";
 import { ArtifactTarget } from "./ArtifactTarget.tsx";
 import { useSpaceResource } from "./space-resource.ts";
 import "./save-to-note-dialog.css";
@@ -44,9 +43,6 @@ function Relations({
     onOpenDocument,
     onOpenMessage,
 }: ListProps) {
-    const can = useAiAccess();
-    const canMark =
-        can("artifacts", "write") && (!spaceId || can("spaces", "write"));
     const [target, setTarget] = useState(document);
     const [managedId, setManagedId] = useState<string>();
     const [busy, setBusy] = useState(false);
@@ -80,7 +76,7 @@ function Relations({
         }
     }
     function mark(kind: ArtifactMark["kind"]) {
-        if (!canMark || !target) return;
+        if (!target) return;
         void mutate(async () => {
             await api(
                 "/api/ai/artifacts/mark",
@@ -136,7 +132,7 @@ function Relations({
             className="flex min-w-0 flex-col gap-2"
         >
             <div className="flex flex-wrap gap-2">
-                {canMark && !messageId && !document && (
+                {!messageId && !document && (
                     <Button
                         variant="outline"
                         disabled={busy}
@@ -156,7 +152,7 @@ function Relations({
                     刷新关联
                 </Button>
             </div>
-            {canMark && selecting && (
+            {selecting && (
                 <ArtifactTarget
                     disabled={busy}
                     value={target?.id ?? ""}
@@ -172,7 +168,7 @@ function Relations({
                     }
                 />
             )}
-            {canMark && (document || selecting) && target && (
+            {(document || selecting) && target && (
                 <div className="flex flex-wrap items-center gap-2">
                     <span>
                         {target.displayTitle} · v{target.version}
@@ -223,7 +219,7 @@ function Relations({
                                 {link.title}
                             </Button>
                         )}
-                        {messageId && canMark && (
+                        {messageId && (
                             <Button variant="ghost" disabled={busy} onClick={() => setManagedId(link.id)}>
                                 管理成果与决策
                             </Button>

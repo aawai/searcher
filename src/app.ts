@@ -17,7 +17,6 @@ import { registerDocumentsRoutes } from "./features/documents/documents.route.ts
 import { registerPreferencesRoutes } from "./features/preferences/preferences.route.ts";
 import { registerHomeRoutes } from "./features/home/home.route.ts";
 import { registerWallpaperRoutes } from "./features/wallpaper/wallpaper.route.ts";
-import { aiWriteGate } from "./features/ai/rollout.ts";
 import { registerAiRoutes } from "./features/ai/ai.route.ts";
 import { AiService } from "./features/ai/service.ts";
 import { registerTaskRoutes } from "./features/ai/task.route.ts";
@@ -575,7 +574,7 @@ export function createApp(
     registerPortabilityRoutes(routes, sharedDeps);
     registerDocumentImportRoutes(routes, sharedDeps);
     registerSystemRoutes(routes, sharedDeps, systemService);
-    routes.mount(app, [createSessionMiddleware(deps.auth), aiWriteGate]);
+    routes.mount(app, [createSessionMiddleware(deps.auth)]);
     app.on(["GET", "HEAD"], "/assets/*", async (c) => {
         const relativePath = c.req.path.slice("/assets/".length);
         const resolved = await resolveContainedFile(assetsDir, relativePath);

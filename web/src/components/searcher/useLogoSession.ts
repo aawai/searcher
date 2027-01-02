@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PurposeDefaults, PurposePolicy } from "@shared/ai/capability.ts";
-import { useAiPolicy, useAiScope } from "../../features/ask/ai-access.tsx";
+import { useAiScope } from "../../features/ask/ai-access.tsx";
 import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { subscribeAiCapabilitiesChanged } from "../../features/omnibox/useAiModels.ts";
 import type {
@@ -99,10 +99,6 @@ export function useLogoSession(options: LogoSessionOptions) {
     const latest = useCommittedRef(options);
     const scope = useAiScope();
     const scopedKey = scope + ":" + sessionKey;
-    const { can, state } = useAiPolicy();
-    const permissionHint = can("images", "send") ? "" : state === "loading"
-        ? "正在获取图片权限…"
-        : state === "failed" ? "无法获取图片权限，请刷新后重试。" : "当前账户或部署未开放图片生成和编辑。";
     const pendingReview = useRef<ConfirmedRequestSnapshot | null>(null);
     const unresolved = useRef<{ key: string; fingerprint: string } | null>(null);
     const [owner, setOwner] = useState<{ key: string | null }>({ key: null });
@@ -230,7 +226,8 @@ export function useLogoSession(options: LogoSessionOptions) {
             setModels(policy.models.filter((item) =>
                 item.enabled && item.visibleToUsers && item.providerEnabled !== false &&
                 item.configurationId && item.imageProtocol &&
-                availableProviders.some((provider) => provider.id === item.providerId && provider.enabled)
+                availableProviders.some((provider) =>
+                    provider.id === item.providerId && provider.enabled && !provider.sharedUsagePending)
             ));
             setPreferred(policy.defaults);
             const ig = prefs?.aiGenerationDefaults?.iconGeneration ?? {};
@@ -283,11 +280,11 @@ export function useLogoSession(options: LogoSessionOptions) {
         : null;
 
     useEffect(() => {
-        if (!confirmOpen || (enabled && !permissionHint &&
+        if (!confirmOpen || (enabled &&
             confirmSnapshot?.referenceIcon?.assetId === effectiveReference?.assetId)) return;
         setConfirmOpen(false);
         setConfirmSnapshot(null);
-    }, [enabled, permissionHint, confirmOpen, confirmSnapshot, effectiveReference]);
+    }, [enabled, confirmOpen, confirmSnapshot, effectiveReference]);
 
     const purpose = effectiveReference ? "imageEditing" : "imageGeneration";
     const models = useMemo(() => allModels.filter((item) => item.capabilityStates?.[purpose].effective), [allModels, purpose]);
@@ -333,7 +330,7 @@ export function useLogoSession(options: LogoSessionOptions) {
 
     function promptGenerateConfirm() {
         const model = selected;
-        if (!enabled || loadingModels || !modelLoad.current || permissionHint || busy ||
+        if (!enabled || loadingModels || !modelLoad.current || busy ||
             !model?.configurationId || !imageProtocol) return;
         const name = siteName.trim().slice(0, 100);
         if (!name) {
@@ -417,7 +414,7 @@ export function useLogoSession(options: LogoSessionOptions) {
             await task({ isCurrentRun, isActive, signal: operation.controller.signal });
         } catch (error) {
             if (!isActive(options?.requireEnabledOnError ?? true)) return;
-            latest.current.onError(error instanceof Error ? error.message : String(error));
+            latest.current.onError(errorMessage(error));
             options?.onErrorCleanup?.();
         } finally {
             if (busyRun.current === operation) {
@@ -428,7 +425,7 @@ export function useLogoSession(options: LogoSessionOptions) {
     }
 
     async function executeGenerate(snapshot: ConfirmedRequestSnapshot) {
-        if (!enabled || !confirmOpen || permissionHint ||
+        if (!enabled || !confirmOpen ||
             snapshot.referenceIcon?.assetId !== effectiveReference?.assetId ||
             pendingReview.current !== snapshot || snapshot !== confirmSnapshot) return;
         pendingReview.current = null;
@@ -493,7 +490,7 @@ export function useLogoSession(options: LogoSessionOptions) {
             () => setSelectedCandidateIndex(index),
             async ({ isActive, signal }) => {
                 const response = await fetch(candidate.dataUrl, { signal });
-                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                if (!response.ok) throw new ApiError(response.status, `HTTP ${response.status}`);
                 if (!isActive()) return;
                 const blob = await response.blob();
                 if (!isActive()) return;
@@ -502,7 +499,7 @@ export function useLogoSession(options: LogoSessionOptions) {
                 form.append("fullBleed", "1");
                 const asset = await request<{ id: string; url: string }>(
                     "/api/webapp-icons/upload",
-                    { method: "POST", body: form },
+                    { method: "POST", body: form, signal },
                 );
                 if (!isActive()) return;
                 latest.current.onSelect(asset);
@@ -518,7 +515,6 @@ export function useLogoSession(options: LogoSessionOptions) {
         loadingModels,
         modelError,
         reloadModels,
-        permissionHint,
         protocolConflict,
         staleSelection: !!requested && !selected,
         models,

@@ -45,19 +45,18 @@ export function useConversationInteraction(
     row: AiConversationDto | undefined,
     setData: Dispatch<SetStateAction<ConversationFullData | null>>,
     defaults: ToolsConfig | undefined,
-    writable: boolean,
     owner: string | null,
 ) {
     const [local, setLocal] = useState<ConversationInteraction>();
     const adopted = useRef<string | undefined>(undefined);
     const [pending, setPending] = useState<Pending>();
     const operation = useRef<Pending | undefined>(undefined);
-    const persistent = !!row?.historyEnabled && writable;
+    const persistent = !!row?.historyEnabled;
     const active = persistent && pending?.id === row.id ? pending : undefined;
     const saved = row?.interaction;
     const retry = active?.error ? rebase(active, saved ?? {}) : undefined;
     const value = persistent ? retry?.next ?? active?.value ?? saved ?? {}
-        : local ?? saved ?? (row?.historyEnabled ? {} : automatic);
+        : local ?? saved ?? automatic;
     const tools = { ...defaults, ...value.tools };
 
     function reset() {
@@ -69,7 +68,6 @@ export function useConversationInteraction(
     // Only an accepted first send may bind the current draft to a conversation.
     function adopt(id: string) {
         adopted.current = id;
-        if (!writable) setLocal(current => current ?? automatic);
     }
     const last = useRef(row);
     useLayoutEffect(() => {
@@ -78,8 +76,8 @@ export function useConversationInteraction(
         if (previous?.id !== row?.id || previous?.historyEnabled !== row?.historyEnabled) {
             if (previous || adopted.current !== row?.id) reset();
             adopted.current = undefined;
-        } else if (!writable && operation.current) reset();
-    }, [row, writable]);
+        }
+    }, [row]);
     useLayoutEffect(() => () => { operation.current = undefined; }, [owner]);
 
     async function change(next: ConversationInteraction) {

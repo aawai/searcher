@@ -30,7 +30,6 @@ import {
     useArtifactSession,
     type SaveToNoteMode,
 } from "./save-to-note.ts";
-import { useAiAccess } from "./ai-access.tsx";
 import { ArtifactTarget } from "./ArtifactTarget.tsx";
 import { useAiModelsState } from "../omnibox/useAiModels.ts";
 import { computeTextDiff } from "../documents/editor-ai-helpers.ts";
@@ -82,9 +81,8 @@ function SaveEditor({
 }: SaveToNoteDialogProps & { session: Exclude<ReturnType<typeof useArtifactSession>, null> }) {
     const expectedUserId = session?.userId ?? undefined;
     const { attempt, saveAnswer, checkReceipt, matchesAttempt, forget } = useArtifactSave(session, messageId, "answer");
-    const can = useAiAccess();
-    const writable = can("artifacts", "write");
-    const canRewrite = can("artifacts", "send") && can("chat", "send");
+    const writable = true;
+    const canRewrite = true;
     const initial = useMemo(
         () => (selectedText || content).replace(/\r\n?/g, "\n"),
         [selectedText, content],

@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import {
     resolveResponsesEndpoint,
@@ -10,6 +10,7 @@ import {
 } from "./gemini-search-client.ts";
 import { ADMIN_USER, TEST_KEY, withAiTestStore } from "./test-helpers.ts";
 import { AiService } from "./service.ts";
+import { parseChatRequest } from "./chat-request.ts";
 
 function sseResponse(events: string[]): Response {
     const payload = events.join("\n\n") + "\n\n";
@@ -649,6 +650,46 @@ test("方案 A: 非工具、非原生联网模型启用外置搜索时自动走�
             }),
         ).rejects.toMatchObject({ statusCode: 409 });
 
+        // Config change AFTER prepareChat (right before executeSearch) triggers WEB_SEARCH_CONFIG_CHANGED
+        // and aborts the turn without degrading into a normal tool-result or calling the LLM.
+        const originalExecuteSearch = service.webSearch.executeSearch.bind(service.webSearch);
+        let caughtExecError: unknown;
+        const executeSpy = vi
+            .spyOn(service.webSearch, "executeSearch")
+            .mockImplementationOnce(async (query, signal, expectedConfiguration, fetchFn) => {
+                await service.saveWebSearchConfig(user, {
+                    providerType: "serper",
+                    enabled: true,
+                    apiKey: "rotated-during-exec-key",
+                    preferNative: true,
+                });
+                try {
+                    return await originalExecuteSearch(query, signal, expectedConfiguration, fetchFn);
+                } catch (err) {
+                    caughtExecError = err;
+                    throw err;
+                }
+            });
+        const chatCountBeforeRotate = chatRequests.length;
+        const searchCountBeforeRotate = searchCalls;
+        try {
+            const rotatedTask = await service.tasks.submit(user, {
+                kind: "chat",
+                requestKey: "presearch-exec-rotated",
+                confirmUnknownCost: true,
+                payload,
+            });
+            const rotatedDone = await service.tasks.wait(user, rotatedTask.taskId);
+            expect(executeSpy).toHaveBeenCalledOnce();
+            expect(caughtExecError).toMatchObject({ statusCode: 409, code: "WEB_SEARCH_CONFIG_CHANGED" });
+            expect(rotatedDone.status).toBe("failed");
+            expect(searchCalls).toBe(searchCountBeforeRotate);
+            expect(chatRequests).toHaveLength(chatCountBeforeRotate);
+            expect(rotatedDone.attempts).toEqual([]);
+        } finally {
+            executeSpy.mockRestore();
+        }
+
         // Upstream 502 degrades gracefully: records tool-result error and still completes LLM reply.
         searchStatus = 502;
         const events: Array<{ event: string; data: unknown }> = [];
@@ -784,40 +825,95 @@ test("方案 A 审核回归: disclosure/recipients、task 429 降级 / 502 unkno
         // 2. Empty message with private text attachment never leaks attachment text to search.
         const queryCountBeforeAttach = queries.length;
         const attachBodiesBefore = chatBodies.length;
-        const attachEvents: Array<{ event: string; data: unknown }> = [];
-        for await (const ev of service.streamChat(admin, {
+        const attachmentOnly = {
             ...basePayload,
             message: "   ",
             attachments: [
                 {
                     id: "att-1",
-                    type: "text",
+                    type: "text" as const,
                     name: "secret.txt",
                     mimeType: "text/plain",
                     data: "TOP_SECRET_ATTACHMENT_CONTENT_12345",
                 },
             ],
-        })) {
-            attachEvents.push(ev);
-        }
+        };
+        const normalized = parseChatRequest(attachmentOnly);
+        const preview = await service.chat.preview(admin, normalized);
+        const withoutSearch = await service.chat.preview(admin, { ...normalized, tools: {} });
+        expect(preview.problems).toEqual([]);
+        expect(preview.expectedCalls).toBe(1);
+        expect(preview.permitted).toEqual(withoutSearch.permitted);
+        expect(preview.disclosure).toEqual(withoutSearch.disclosure);
+        expect(preview.estimatedTokens).toBe(withoutSearch.estimatedTokens);
+        const attachTask = await service.tasks.submit(admin, {
+            kind: "chat",
+            requestKey: "presearch-attachment-only",
+            payload: { ...attachmentOnly, previewId: preview.previewId },
+        });
+        const attachDone = await service.tasks.wait(admin, attachTask.taskId);
+        expect(attachDone.status).toBe("succeeded");
+        expect(attachDone.attempts).toMatchObject([{ providerId: provider.id, status: "settled" }]);
+        const attachRow = await store.nativeTransaction((db) =>
+            db.prepare("SELECT target_json FROM ai_tasks WHERE id=?").get(attachTask.taskId),
+        );
+        const attachTarget = JSON.parse(String(attachRow?.target_json)) as typeof target;
+        expect(attachTarget.recipients).toBeUndefined();
+        expect(attachTarget.disclosure?.scope).toContain("本次文本附件");
+        expect(attachTarget.disclosure?.scope).not.toContain("联网搜索");
         expect(queries.length).toBe(queryCountBeforeAttach);
         expect(chatBodies.length).toBe(attachBodiesBefore + 1);
-        expect(attachEvents.some((e) => e.event === "done")).toBe(true);
+        expect(JSON.stringify(chatBodies.at(-1)?.messages)).toContain("TOP_SECRET_ATTACHMENT_CONTENT_12345");
 
-        // 3. Low context capacity trims/drops huge presearch results instead of failing.
-        searchResultText = "超长搜索摘要内容。".repeat(80);
-        const trimBodiesBefore = chatBodies.length;
-        const trimEvents: Array<{ event: string; data: unknown }> = [];
-        for await (const ev of service.streamChat(admin, {
-            ...basePayload,
-            message: "摘要测试" + "背".repeat(520),
-            maxTokens: 256,
-        })) {
-            trimEvents.push(ev);
+        // 3. The tool receipt reports all hits, but live and saved sources must
+        // match the actual model input, even if no result can be injected.
+        async function checkSources(padding: number, fit: "full" | "partial" | "none") {
+            let conversationId = "";
+            let hits: Array<{ url: string }> = [];
+            const emitted: Array<{ url?: string; snippet?: string }> = [];
+            const before = chatBodies.length;
+            for await (const ev of service.streamChat(admin, {
+                ...basePayload,
+                message: "摘要测试" + "背".repeat(padding),
+                maxTokens: 256,
+            })) {
+                if (ev.event === "meta") {
+                    const meta = ev.data as { conversationId: string };
+                    conversationId = meta.conversationId;
+                }
+                if (ev.event === "tool-result") {
+                    const receipt = ev.data as { result: typeof hits };
+                    hits = receipt.result;
+                }
+                if (ev.event === "sources") {
+                    expect(ev.data.sources.length).toBeGreaterThan(0);
+                    emitted.push(...ev.data.sources);
+                }
+                expect(ev.event).not.toBe("error");
+            }
+            expect(chatBodies.length).toBe(before + 1);
+            const input = JSON.stringify(chatBodies.at(-1)?.messages);
+            expect(hits.length).toBeGreaterThan(1);
+            const injected = hits.map((hit) => hit.url).filter((url) => input.includes(url));
+            if (fit === "full") expect(injected).toHaveLength(hits.length);
+            else if (fit === "none") expect(injected).toEqual([]);
+            else {
+                expect(injected.length).toBeGreaterThan(0);
+                expect(injected.length).toBeLessThan(hits.length);
+            }
+            expect(emitted.map((source) => source.url)).toEqual(injected);
+            for (const source of emitted) if (source.snippet) expect(input).toContain(source.snippet);
+            const saved = await service.getConversation(admin, conversationId);
+            const parts = saved.messages.find((m) => m.role === "assistant")?.parts;
+            expect(parts?.find((p) => p.type === "tool-result")?.result).toEqual(hits);
+            expect(parts?.filter((p) => p.type === "sources")).toEqual(
+                injected.length ? [{ type: "sources", sources: emitted }] : [],
+            );
         }
-        expect(chatBodies.length).toBe(trimBodiesBefore + 1);
-        expect(trimEvents.some((e) => e.event === "error")).toBe(false);
-        expect(trimEvents.some((e) => e.event === "done")).toBe(true);
+        await checkSources(0, "full");
+        searchResultText = "超长搜索摘要内容。".repeat(80);
+        await checkSources(520, "partial");
+        await checkSources(675, "none");
 
         // 4. Task-mode definite HTTP 429 degrades gracefully and persists tool-result error.
         searchStatus = 429;

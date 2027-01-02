@@ -1,5 +1,4 @@
 import { type ReactNode, useState } from "react";
-import { useAiAccess } from "./ai-access.tsx";
 import type {
     AiSpace,
     SpaceConversation,
@@ -53,8 +52,6 @@ function SpaceView({
     sources,
     results,
 }: SpaceHomeProps) {
-    const can = useAiAccess();
-    const canWrite = can("spaces", "write");
     const space = state.spaces.find((item) => item.id === spaceId);
     const [prompt, setPrompt] = useState("");
     const [draft, setDraft] = useState<SpaceSummary>();
@@ -127,43 +124,41 @@ function SpaceView({
                     <p>{space.instruction}</p>
                 </details>
             )}
-            {can("spaces", "send") && can("chat", "send") && (
-                <form
-                    className="ask-space-stack"
-                    onSubmit={(event) => {
-                        event.preventDefault();
-                        if (space)
-                            void run(async () => {
-                                await onNewConversation(space, prompt.trim());
-                            });
-                    }}
-                >
-                    <Textarea
-                        rows={3}
-                        value={prompt}
-                        onValueChange={setPrompt}
-                        aria-label="在空间内新建对话"
-                        placeholder="写下问题，或新建对话后添加附件"
-                    />
-                    <div className="ask-space-line">
-                        <small>
-                            {space &&
-                                (space.historySearch
-                                    ? "允许检索同空间其他对话"
-                                    : "不读取其他对话历史")}
-                        </small>
-                        <Button
-                            variant="default"
-                            type="submit"
-                            data-ask-action="space-chat"
-                            data-agent-confirm={prompt.trim() ? "发送空间问题" : undefined}
-                            disabled={busy || !space}
-                        >
-                            {prompt.trim() ? "发送" : "新建对话"}
-                        </Button>
-                    </div>
-                </form>
-            )}
+            <form
+                className="ask-space-stack"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    if (space)
+                        void run(async () => {
+                            await onNewConversation(space, prompt.trim());
+                        });
+                }}
+            >
+                <Textarea
+                    rows={3}
+                    value={prompt}
+                    onValueChange={setPrompt}
+                    aria-label="在空间内新建对话"
+                    placeholder="写下问题，或新建对话后添加附件"
+                />
+                <div className="ask-space-line">
+                    <small>
+                        {space &&
+                            (space.historySearch
+                                ? "允许检索同空间其他对话"
+                                : "不读取其他对话历史")}
+                    </small>
+                    <Button
+                        variant="default"
+                        type="submit"
+                        data-ask-action="space-chat"
+                        data-agent-confirm={prompt.trim() ? "发送空间问题" : undefined}
+                        disabled={busy || !space}
+                    >
+                        {prompt.trim() ? "发送" : "新建对话"}
+                    </Button>
+                </div>
+            </form>
             {(space || state.loading || (state.error && !state.unavailable)) && (
                 <details
                     className="ask-space-section"
@@ -235,7 +230,7 @@ function SpaceView({
                         }}
                     >
                         <summary>空间设置</summary>
-                        {canWrite && draft && (
+                        {draft && (
                             <form
                                 className="ask-space-stack"
                                 onSubmit={(event) => {
@@ -345,7 +340,7 @@ function SpaceView({
                                 </div>
                             </form>
                         )}
-                        {canWrite && can("models", "write") && draft && (
+                        {draft && (
                             <PurposeDefaultsSettings
                                 key={state.epoch}
                                 spaceId={spaceId}

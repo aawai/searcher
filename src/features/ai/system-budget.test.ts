@@ -1,4 +1,4 @@
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { managePrice } from "./pricing.ts";
 import { AiService } from "./service.ts";
 import { AiTaskService, type TaskExecutor } from "./task-service.ts";
@@ -139,7 +139,7 @@ it("保留期后仍核算未知实付上界，系统超额不可再派发", () =
         expect(sent).toBe(1);
     }));
 
-it("个人限额的影响清单按部署策略处理待确认的共享模型", () =>
+it("个人限额的影响清单仅在确认共享用途后包含图片模型", () =>
     withAiTestStore(async (store) => {
         const service = new AiService({ store, encryptionKey: TEST_KEY, fetchFn: createOpenAIMockFetch({ models: ["shared-model", { id: "paint", supports_text: false, supports_image_generation: true }] }) });
         const provider = await createTestProvider(service, ADMIN_USER.id, { scope: "system" });
@@ -147,17 +147,11 @@ it("个人限额的影响清单按部署策略处理待确认的共享模型", (
             db.prepare("update ai_providers set enabled=1,shared_usage_pending=1 where id=?").run(provider.id);
             db.prepare("update ai_models set enabled=1,visible_to_users=1 where provider_id=?").run(provider.id);
         });
-        const tasks = new AiTaskService({ store });
-        try {
-            vi.stubEnv("NODE_ENV", "production");
-            vi.stubEnv("AI_ROLLOUT", undefined);
-            // Legacy immediate chat remains available, but a new image purpose needs approval.
-            expect((await tasks.usage(first)).affectedModels).toMatchObject([{ providerId: provider.id, modelId: "shared-model" }]);
-            vi.stubEnv("AI_ROLLOUT", "*=send");
-            expect((await tasks.usage(first)).affectedModels.map(m => m.modelId).sort()).toEqual(["paint", "shared-model"]);
-        } finally {
-            vi.unstubAllEnvs();
-        }
+        expect((await service.tasks.usage(first)).affectedModels).toMatchObject([{ providerId: provider.id, modelId: "shared-model" }]);
+        await service.updateProvider(ADMIN_USER.id, provider.id, {
+            approveSharedUsage: true, expectedUpdatedAt: provider.updatedAt,
+        }, true);
+        expect((await service.tasks.usage(first)).affectedModels.map(m => m.modelId).sort()).toEqual(["paint", "shared-model"]);
     }));
 
 it.each([["0.0000000000006", "6", "5.4"], ["0.0000000000004", "4", "3.6"]])(

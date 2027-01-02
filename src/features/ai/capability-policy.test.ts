@@ -8,7 +8,7 @@ import { expectOk } from "../../testing/helpers.ts";
 import type { PurposePolicy } from "@shared/ai/capability.ts";
 import sharp from "sharp";
 import { sseResponse, sseContent, SSE_DONE, sseChunk, sseUsage } from "./test-helpers.ts";
-import { it, expect, vi } from "vitest";
+import { it, expect } from "vitest";
 import { modelCapacity } from "@shared/ai/model-capabilities.ts";
 import { AiProviderService } from "./provider-service.ts";
 import { managePrice } from "./pricing.ts";
@@ -264,20 +264,6 @@ it("image generation and editing use different endpoints, and protocol changes e
             supportsImageEditing: true,
             supportsText: false,
         });
-        try {
-            for (const stage of ["models=send,images=read", "models=write,images=send"]) {
-                vi.stubEnv("AI_ROLLOUT", stage);
-                for (const purpose of ["imageGeneration", "imageEditing"]) {
-                    await expect(tasks.submit(user, {
-                        kind: "capability.probe", requestKey: purpose + stage, confirmUnknownCost: true,
-                        payload: { purpose, modelPk: m.id, configurationId: configured.configurationId, confirmCall: true },
-                    })).rejects.toMatchObject({ statusCode: 403 });
-                }
-            }
-            expect(calls).toEqual([]);
-        } finally {
-            vi.unstubAllEnvs();
-        }
         for (const purpose of ["imageGeneration", "imageEditing"]) {
             const task = await tasks.submit(user, {
                 kind: "capability.probe",
@@ -1137,18 +1123,13 @@ it("preserves absent models and previous declarations on partial pages", () =>
         expect(withdrawn.find((m) => m.id === last.id)).toMatchObject({ enabled: false, isDefault: false });
     }));
 
-it("blocks capability edits and recovery at read stage but permits hiding a model", () =>
+it("only the owner may edit or hide a personal model", () =>
     withAiTestStore(async (store) => {
         const { providers } = await setup(store);
         const [model] = await providers.listModels(user);
-        vi.stubEnv("AI_ROLLOUT", "*=read");
-        try {
-            for (const update of [{ supportsVision: true }, { resetCapabilities: true }, { reasoningOverride: null }, { isDefault: true }])
-                await expect(providers.updateModel(user, model.id, update)).rejects.toMatchObject({ statusCode: 403 });
-            expect((await providers.updateModel(user, model.id, { enabled: false })).enabled).toBe(false);
-        } finally {
-            vi.unstubAllEnvs();
-        }
+        for (const update of [{ supportsVision: true }, { resetCapabilities: true }, { reasoningOverride: null }, { isDefault: true }, { enabled: false }])
+            await expect(providers.updateModel(SECOND_USER.id, model.id, update)).rejects.toMatchObject({ statusCode: 404 });
+        expect((await providers.updateModel(user, model.id, { enabled: false })).enabled).toBe(false);
     }));
 
 it("legacy columns without override metadata are rediscovered rather than trusted", () =>
@@ -1184,7 +1165,7 @@ it("legacy overrides without a declaration snapshot are reset from the original 
         });
     }));
 
-it("拒绝过期预览、撤权后的确认和另一端已替换的用途默认，不改已有模型", () =>
+it("拒绝过期预览和另一端已替换的用途默认，不改已有模型", () =>
     withAiTestStore(async (store) => {
         let time = 1000;
         const { providers } = await setup(store, createOpenAIMockFetch({
@@ -1194,12 +1175,6 @@ it("拒绝过期预览、撤权后的确认和另一端已替换的用途默认�
         const input = { name: "Another", baseUrl: "https://another.test/v1", apiKey: "fixture-only" };
         const { previewId } = await providers.previewProvider(user, input);
         const commit = () => providers.createProvider(user, { ...input, previewId, generationDefault: "draw" });
-        try {
-            vi.stubEnv("AI_ROLLOUT", "models=read");
-            await expect(commit()).rejects.toMatchObject({ statusCode: 403 });
-        } finally {
-            vi.unstubAllEnvs();
-        }
         await providers.setPurposeDefault(user, "imageGeneration", model.id);
         await expect(commit()).rejects.toMatchObject({ statusCode: 409 });
         expect((await providers.resolvePurposeModel(user, "imageGeneration")).model.id).toBe(model.id);

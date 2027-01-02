@@ -1,4 +1,3 @@
-import { useAiAccess } from "./ai-access.tsx";
 import { textFieldAdapter, type TextEditorAdapter } from "@ui-sdk/react/trigger-menu";
 import { useComposerAddAttachment } from "@assistant-ui/core/react";
 import { ComposerCommands } from "./ComposerCommands.tsx";
@@ -255,11 +254,10 @@ export const SearcherComposer = memo(function SearcherComposer({
     sendDisabled = false,
     sendLabel,
 }: SearcherComposerProps) {
-    const can = useAiAccess();
     const activeModel = models.find((m) => m.id === selectedModelId);
-    const supportsTools = tools ?? activeModel?.supportsTools ?? false;
+    const supportsTools = tools ?? Boolean(activeModel && effectiveCapability(activeModel, "tools"));
     const nativeWebSearchMode = activeModel?.nativeWebSearchMode ?? "disabled";
-    const hasNativeWebSearch = supportsNativeSearch ?? nativeWebSearchMode !== "disabled";
+    const hasNativeWebSearch = supportsNativeSearch ?? Boolean(activeModel && effectiveCapability(activeModel, "nativeWebSearch"));
     const hasExternalWebSearch = Boolean(
         capabilities?.webSearch?.externalConfigured ?? capabilities?.tools.webSearch,
     );
@@ -285,12 +283,13 @@ export const SearcherComposer = memo(function SearcherComposer({
           : anyModelSupportsWebSearch
             ? "联网搜索需切换模型"
             : "联网搜索不可用，请关闭";
+    const effectiveTools = session?.turnTools ?? toolsConfig;
     const showGeminiConflictHint =
         nativeWebSearchMode === "gemini_native" &&
         !hasExternalWebSearch &&
-        Boolean(toolsConfig.webSearch) &&
+        Boolean(effectiveTools.webSearch) &&
         Boolean(
-            toolsConfig.documents || toolsConfig.apps || toolsConfig.images,
+            effectiveTools.documents || effectiveTools.apps || effectiveTools.images,
         );
     const reasoning = reasoningModel === undefined ? activeModel : reasoningModel;
     const availableReasoningLevels =
@@ -1062,7 +1061,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                                         允许本对话使用
                                     </h3>
                                     {session?.toolsBlocked && <p role="status">{session.toolsBlocked}</p>}
-                                    {!supportsTools && !hasNativeWebSearch && (
+                                    {!supportsTools && (
                                         <p
                                             className="ask-composer__tools-unavailable m-0 mb-2 text-[length:var(--font-metadata-size)] leading-[var(--font-metadata-line-height)] text-[var(--muted)]"
                                             role="status"
@@ -1074,12 +1073,6 @@ export const SearcherComposer = memo(function SearcherComposer({
                                     )}
                                     <div className="ask-composer__tool-options flex flex-col">
                                         {TOOL_OPTIONS.map((opt) => {
-                                            if (
-                                                opt.key === "images" &&
-                                                !toolsConfig.images &&
-                                                !can("images", "send")
-                                            )
-                                                return null;
                                             const isWebSearch =
                                                 opt.key === "webSearch";
                                             const unconfigured =
@@ -1148,10 +1141,10 @@ export const SearcherComposer = memo(function SearcherComposer({
                                     </div>
                                     {session && !session.toolsBlocked && (
                                         <div className="ask-tool-scope">
-                                            <span>{!session.historyEnabled ? "仅临时对话有效" : !session.can("chat", "write") ? "仅在当前窗口有效" : session.choice.value.tools ? "本对话已单独设置" : "跟随个人检索默认值"}</span>
+                                            <span>{!session.historyEnabled ? "仅临时对话有效" : session.choice.value.tools ? "本对话已单独设置" : "跟随个人检索默认值"}</span>
                                             {session.choice.value.tools && <Button type="button" variant="link" size="sm"
                                                 data-ask-action="inherit-tools" disabled={session.choice.saving} onClick={session.choice.inherit}>跟随默认</Button>}
-                                            {session.historyEnabled && session.can("chat", "write") && (
+                                            {session.historyEnabled && (
                                                 <Button type="button" variant="ghost" size="sm" disabled={session.choice.saving || savingDefaults}
                                                     title="将文档、应用和联网开关用于首页及跟随默认的对话，不包括生成图片"
                                                     data-ask-action="save-tool-defaults" data-agent-confirm="更改首页及跟随默认的对话使用的检索设置"
@@ -1376,7 +1369,7 @@ export const SearcherComposer = memo(function SearcherComposer({
                     if (!toComposer) toolsTrigger.current?.focus();
                 }} />}
             {editor && session && !editingImage && <ComposerCommands editor={editor}
-                onImage={!session.view.side && can("images", "send") ? (prompt) => session.openImage("generate", prompt) : undefined} />}
+                onImage={!session.view.side ? (prompt) => session.openImage("generate", prompt) : undefined} />}
             {previewableImages.length > 0 && (
                 <ImagePreviewDialog
                     open={previewInitialIndex >= 0}

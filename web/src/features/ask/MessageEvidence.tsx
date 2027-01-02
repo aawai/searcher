@@ -1,4 +1,3 @@
-import { useAiAccess } from "./ai-access.tsx";
 import { useState } from "react";
 import type {
     ContextEntry,
@@ -118,7 +117,6 @@ export function ContextManifest({
     showProblems?: boolean;
     onReanalyze?: Props["onReanalyze"];
 }) {
-    const can = useAiAccess();
     const [target, setTarget] = useState<Target>();
     const [showAnchors, setShowAnchors] = useState(false);
     const preview = "previewId" in c ? c : null;
@@ -270,9 +268,7 @@ export function ContextManifest({
                     versionId={target.versionId}
                     chunkId={target.chunkId}
                     onClose={() => setTarget(undefined)}
-                    onReanalyze={
-                        can("knowledge", "send") ? onReanalyze : undefined
-                    }
+                    onReanalyze={onReanalyze}
                 />
             )}
         </div>

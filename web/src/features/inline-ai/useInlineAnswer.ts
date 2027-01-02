@@ -3,7 +3,7 @@ import type {
     AiGenerationDefaultsDto,
     PreferencesDto,
 } from "@shared/contracts.ts";
-import { automaticCapability, chatPurposes, effectiveCapability, pickDefaultAiModel, preferredChatModel, type ModelPurpose } from "@shared/ai/capability.ts";
+import { automaticCapability, chatPurposes, effectiveCapability, incompatibleToolsForModel, pickDefaultAiModel, preferredChatModel, type ModelPurpose } from "@shared/ai/capability.ts";
 import type { resolveModelSwitchGenerationConfig } from "@shared/ai/reasoning.ts";
 import { api } from "../../lib/api.ts";
 import { errorMessage } from "../../app/state.tsx";
@@ -28,6 +28,7 @@ interface AnswerSettings {
     policy: Pick<AiCapabilitiesDto, "defaults" | "withdrawnDefault">;
     models?: AiModelDto[];
     tools: AiCapabilitiesDto["tools"];
+    externalWebSearch: boolean;
     defaults: AiGenerationDefaultsDto;
     resolveGeneration: typeof resolveModelSwitchGenerationConfig;
 }
@@ -92,7 +93,9 @@ export function useInlineAnswer(
         const tools = defaults.tools;
         const base = select(chatPurposes({ tools }));
         const initial = base ? resolveGeneration({ targetModel: base, userDefaults: defaults }) : {};
-        const reasoningEffort = initial.reasoningEffort ?? defaults.default?.reasoningEffort;
+        // A failed probe can suppress the outgoing parameter, not the user's routing preference.
+        const modelDefaults = base && (defaults.models?.[base.modelId] ?? defaults.models?.[base.id]);
+        const reasoningEffort = modelDefaults?.reasoningEffort ?? initial.reasoningEffort ?? defaults.default?.reasoningEffort;
         const model = reasoningEffort && reasoningEffort !== "none" && policy.defaults?.reasoning !== undefined
             ? select(chatPurposes({ tools, reasoningEffort }))
             : base;
@@ -123,7 +126,7 @@ export function useInlineAnswer(
                     apps: Boolean(hasTools && settings.defaults.tools?.apps && settings.tools.apps),
                     webSearch: Boolean(
                         settings.defaults.tools?.webSearch &&
-                            ((canChat && settings.tools.webSearch) || hasNativeWebSearch),
+                            ((canChat && settings.externalWebSearch) || hasNativeWebSearch),
                     ),
                 }
                 : NO_TOOLS,
@@ -206,7 +209,12 @@ export function useInlineAnswer(
         if (!model ||
             (settings.defaults.tools?.webSearch && !toolsConfig.webSearch) ||
             (settings.defaults.tools?.apps && !toolsConfig.apps) ||
-            (settings.defaults.tools?.documents && !toolsConfig.documents))
+            (settings.defaults.tools?.documents && !toolsConfig.documents) ||
+            incompatibleToolsForModel({
+                model,
+                tools: toolsConfig,
+                externalWebSearch: settings.externalWebSearch,
+            }).length > 0)
             setError("请在 AI 问答中选择支持本次请求的模型，或调整工具设置。");
         else if (aiHandoff) {
             const inheritedTools = (["documents", "apps", "webSearch"] as const)
@@ -244,6 +252,9 @@ export function useInlineAnswer(
                 policy: capabilities,
                 models: capabilities.models && usableModels(capabilities.models),
                 tools: capabilities.tools,
+                externalWebSearch: Boolean(
+                    capabilities.webSearch?.externalConfigured ?? capabilities.tools.webSearch,
+                ),
                 defaults,
                 resolveGeneration: resolveModelSwitchGenerationConfig,
             });

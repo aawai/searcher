@@ -10,7 +10,6 @@ import { isCustomImageSize, type ImageRequest, type ImageTarget } from "@shared/
 import type { TaskSnapshot } from "@shared/ai/tasks.ts";
 import { api, ApiError, json } from "../../lib/api.ts";
 import { createRandomId } from "../../lib/random-id.ts";
-import { useAiPolicy } from "./ai-access.tsx";
 
 export function imageScope({ conversation, spaceId, historyEnabled }: {
     conversation: AiConversationDto | null;
@@ -40,17 +39,6 @@ export function selectTarget(targets: ImageTarget[] | undefined, editing: boolea
 }
 export function supportsSize(target: ImageTarget, size: string) {
     return target.sizes.includes(size) || (target.supportsCustomSize && isCustomImageSize(size));
-}
-
-export function useAuthorizeImage() {
-    const { refresh } = useAiPolicy();
-    return async (payload: ImageRequest) => {
-        const next = await refresh();
-        if (next.state !== "ready" || next.policy.images !== "send" ||
-            (Boolean(payload.spaceId) && next.policy.spaces !== "send") ||
-            (payload.sourceId?.startsWith("source:") && next.policy.knowledge !== "send"))
-            throw new Error("当前不能发送此图片请求。");
-    };
 }
 
 export function targetsUrl(edit: boolean, space: string | null) {
@@ -100,7 +88,6 @@ interface SubmissionOptions {
 
 export function useImageSubmission({ workspace, scope, allowed, epoch, catalogRevision, onVerify, onSubmitted, returned }: SubmissionOptions) {
     const owner = useContext(AccountContext)?.owner;
-    const authorize = useAuthorizeImage();
     const { store } = workspace;
     const signalFor = useAiSubmission(allowed ? JSON.stringify([store.id, owner, scope, epoch]) : false);
 
@@ -160,11 +147,9 @@ export function useImageSubmission({ workspace, scope, allowed, epoch, catalogRe
             modelPk: target.modelPk, configurationId: target.configurationId,
             sourceId: edit ? (file ? "upload" : draft.source ?? null) : null,
         };
-        store.update({ draft, phase: "authorizing", error: undefined });
+        store.update({ draft, error: undefined });
         try {
-            await authorize(payload);
             guard(signal);
-            if (state.editing && !store.snapshot().editing) return;
             if (edit && file) {
                 let binding = state.binding;
                 if (!binding || binding.file !== file || !sameScope(binding.scope, scope) ||
@@ -181,10 +166,8 @@ export function useImageSubmission({ workspace, scope, allowed, epoch, catalogRe
                     if (!result.sourceId || !result.conversationId || (scope.conversationId && result.conversationId !== scope.conversationId))
                         throw new Error("没有收到有效的参考图绑定。");
                     binding = { ...result, file, scope, modelPk: target.modelPk, configurationId: target.configurationId };
-                    store.update({ binding, phase: "authorizing" });
+                    store.update({ binding, phase: undefined });
                     if (!store.snapshot().editing) return;
-                    await authorize(payload);
-                    signal.throwIfAborted();
                 }
                 payload.sourceId = binding.sourceId;
                 payload.conversationId = binding.conversationId;
@@ -226,8 +209,6 @@ export function useImageSubmission({ workspace, scope, allowed, epoch, catalogRe
                 if (pending.blocked || Date.now() >= pending.created + 7 * 86400000 || !sameScope(scope, pending.draft.scope, false))
                     throw new Error("原请求已过期、冲突或范围已变化，无法继续核实。");
             };
-            check();
-            await authorize(payload);
             check();
             const targets = await api<ImageTarget[]>(targetsUrl(payload.edit, payload.spaceId), { expectedUserId: owner, signal });
             check();

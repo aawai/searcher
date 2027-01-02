@@ -1,6 +1,5 @@
 import { Checkbox } from "../../components/ui/checkbox.tsx";
 import { useEffect, useMemo, useState } from "react";
-import { useAiAccess } from "./ai-access.tsx";
 import { sourceAiRange } from "../documents/editor-ai-range.ts";
 import type { MessageContext } from "@shared/ai/context.ts";
 import type { AiSpace, SpaceSummary } from "@shared/ai/spaces.ts";
@@ -295,10 +294,6 @@ function Workbench({
     onApply,
     events,
 }: WorkbenchProps & { events?: NonNullable<ReturnType<typeof useArtifactSession>>["documentEvents"] }) {
-    const can = useAiAccess();
-    const canChooseSpace = can("spaces", "send");
-    const canUseKnowledge = can("knowledge", "send");
-    const canImage = can("images", "send");
     const [text, setText] = useState(draft === "/" ? "" : draft);
     const [refs, setRefs] = useState<Array<MentionedNoteItem & { withdrawn?: boolean }>>(() => [...notes]);
     const [accessRevision, setAccessRevision] = useState(0);
@@ -308,7 +303,7 @@ function Workbench({
     const [tool, setTool] = useState<WorkbenchDraft["tool"]>();
     const [image, setImage] = useState(false);
     const [panel, setPanel] = useState<Panel>(
-        draft.startsWith("@空间") && canChooseSpace && !lockedSpace
+        draft.startsWith("@空间") && !lockedSpace
             ? "spaces"
             : draft.startsWith("@当前文档")
               ? "current"
@@ -321,13 +316,10 @@ function Workbench({
     const [range, setRange] = useState<{ start: number; end: number }>();
     const [issue, setIssue] = useState("");
     const spaces = useSpaceResource<SpaceSummary[]>(
-        canChooseSpace ? "/api/ai/spaces" : null,
+        "/api/ai/spaces",
         0,
     );
-    const availableSpaces = useMemo(() => {
-        if (!canChooseSpace) return;
-        return canUseKnowledge ? spaces.data : spaces.data?.filter((s) => s.sourceCount === 0);
-    }, [canChooseSpace, canUseKnowledge, spaces.data]);
+    const availableSpaces = spaces.data;
     const [current] = useState(workbenchDocument);
     const docId = panel === "current" ? current : selected;
     const doc = useSpaceResource<DocumentDto>(
@@ -413,12 +405,9 @@ function Workbench({
         show("documents");
     }
     const marker = /^\/(\S+)(?:\s+|$)/u.exec(text);
-    const availableTemplates = canImage
-        ? templates
-        : templates.filter((t) => !t.image);
     const actions = marker
-        ? availableTemplates.filter((t) => t.name.startsWith(marker[1]))
-        : availableTemplates;
+        ? templates.filter((t) => t.name.startsWith(marker[1]))
+        : templates;
     return (
         <Dialog
             open
@@ -443,7 +432,7 @@ function Workbench({
                         onChange={(e) => setText(e.target.value)}
                     />
                     <div className={row}>
-                        {canChooseSpace && !lockedSpace && (
+                        {!lockedSpace && (
                             <Button
                                 variant="ghost"
                                 onClick={() => show("spaces")}
@@ -544,7 +533,7 @@ function Workbench({
                         <div className={row}>
                             {(actions.length
                                 ? actions
-                                : availableTemplates
+                                : templates
                             ).map((item) => (
                                 <Button
                                     key={item.name}
@@ -729,7 +718,7 @@ function Workbench({
                             !!(tool && toolsLocked) ||
                             refs.some((ref) => ref.withdrawn) ||
                             Boolean(space && !activeSpace) ||
-                            (image && (!canImage || refs.length > 0))
+                            (image && refs.length > 0)
                         }
                         onClick={() =>
                             onApply({
@@ -760,7 +749,6 @@ interface AnswerProps {
     onClose?: () => void;
 }
 export function WorkbenchAnswerActions(props: AnswerProps) {
-    const can = useAiAccess();
     const session = useArtifactSession();
     const [action, setAction] = useState(props.initialAction);
     if (session === null) return null;
@@ -770,7 +758,7 @@ export function WorkbenchAnswerActions(props: AnswerProps) {
     };
     return (
         <>
-            {can("artifacts", "write") && !props.initialAction && (
+            {!props.initialAction && (
                 <>
                     <Button variant="ghost" onClick={() => setAction("todo")}>
                         提取待办
@@ -808,9 +796,6 @@ function SaveAction({
 }: AnswerProps & { action: "todo" | "snippet"; onClose: () => void; session: Exclude<ReturnType<typeof useArtifactSession>, null> }) {
     const { attempt, saveAnswer, checkReceipt, matchesAttempt, forget } = useArtifactSave(session, messageId, action);
     const { navigate } = usePageHost();
-    const can = useAiAccess();
-    const writable = can("artifacts", "write");
-    const canBind = can("spaces", "write");
     const todo = action === "todo";
     const [original] = useState(() => (todo ? todoLines(text).join("\n") : text));
     const [body, setBody] = useState(original);
@@ -832,7 +817,7 @@ function SaveAction({
                   .filter(Boolean)
                   .map((line) => "- [ ] " + line)
                   .join("\n")
-            : (canBind && bind && spaceId ? "@空间(" + spaceId + ")\n" : "") +
+            : (bind && spaceId ? "@空间(" + spaceId + ")\n" : "") +
               body;
         const markdown = buildNoteMarkdown(content, sources, context);
         return {
@@ -858,7 +843,7 @@ function SaveAction({
         }
     }
     async function save() {
-        if (!writable || busy || blocked || !messageId || (session && !session.isCurrent())) return;
+        if (busy || blocked || !messageId || (session && !session.isCurrent())) return;
         setBusy(true);
         setError("");
         try {
@@ -932,7 +917,7 @@ function SaveAction({
                                 onValueChange={(value) => { setBody(value); setUntouchedReload(false); }}
                             />
                         </label>
-                        {canBind && !todo && spaceId && (
+                        {!todo && spaceId && (
                             <label className={row}>
                                 <Checkbox
                                     checked={bind}
@@ -964,7 +949,7 @@ function SaveAction({
                             放弃核对
                         </Button>
                     )}
-                    {writable && !saved && (
+                    {!saved && (
                         <Button
                             disabled={
                                 busy || blocked || !title.trim() || !body.trim()

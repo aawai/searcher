@@ -16,7 +16,6 @@ import { cleanImageCopy, rememberImageCleanup } from "./ImageSaveCleanupNotice.t
 import { WALLPAPER_MAX_BYTES } from "@shared/contracts.ts";
 import type { ImageResultPart } from "@shared/ai/image-studio.ts";
 import { imageUrl } from "./image-ui.ts";
-import { useAiAccess } from "./ai-access.tsx";
 
 interface Option {
     id: string;
@@ -49,7 +48,7 @@ async function imageFile(imageId: string, view: "icon" | "original", maxBytes?: 
 const wallpaperLimit = `原图超过壁纸大小上限（${WALLPAPER_MAX_BYTES / 1024 / 1024} MiB）`;
 export function useApplyImageAsWallpaper() {
     const app = useOptionalAppState();
-    const canWrite = useAiAccess()("images", "write");
+    const canWrite = true;
     const local = !app?.user || app.deviceLocalAppearanceOverride;
     const owner = app?.user?.id;
     const localRef = useRef<{ local: boolean; owner?: string } | null>(null);
@@ -105,9 +104,8 @@ export function ImageSave({
     done: () => void;
     onSaving?: () => void;
 }) {
-    const can = useAiAccess();
-    const canSave = can("images", "write");
-    const canSaveSource = canSave && can("spaces", "write") && can("knowledge", "write");
+    const canSave = true;
+    const canSaveSource = true;
     const { loadWebApps, user } = useAppState();
     const owner = user?.id;
     const [options, setOptions] = useState<Option[]>([]);

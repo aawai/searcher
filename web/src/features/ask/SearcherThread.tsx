@@ -285,8 +285,8 @@ export function SearcherThread({
 
     const hasModels = composerProps.models.length > 0;
     const { session } = composerProps;
-    const canReadResearch = session?.conversation?.historyEnabled && session.can("research", "read");
-    const research = canReadResearch && session.researchTask && !session.view.side ? (
+    const canReadResearch = Boolean(session?.conversation?.historyEnabled);
+    const research = canReadResearch && session?.researchTask && !session.view.side ? (
         <ResearchProgress key={session.researchTask.taskId} taskId={session.researchTask.taskId} onDetails={session.setResearchId} />
     ) : null;
     const jumpToLatest = (
@@ -372,7 +372,7 @@ export function SearcherThread({
                 )}
             </ThreadPrimitive.If>
 
-            {canReadResearch && session.researchId && (
+            {canReadResearch && session?.researchId && (
                 <SessionResearch key={session.researchId} session={session} onClose={() => session.setResearchId(undefined)} />
             )}
 

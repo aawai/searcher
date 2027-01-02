@@ -4,7 +4,7 @@ import {
     priceSummary, priceLabels, referenceModels, tokenUnits,
     type ManualPrice, type ModelPrice, type PriceRule, type PriceKey, type UnitPrices,
 } from "@shared/ai/pricing.ts";
-import { useAiPolicy, useAiScope } from "../ask/ai-access.tsx";
+import { useAiScope } from "../ask/ai-access.tsx";
 import { Button } from "../../components/ui/button.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import { FormField, StatusBanner } from "../../components/searcher/semantic.tsx";
@@ -81,7 +81,6 @@ export function ModelPricing({ model }: { model: AiModelDto }) {
     return <Editor key={`${scope}:${model.id}`} path={`/api/ai/models/${encodeURIComponent(model.id)}/pricing`} />;
 }
 function Editor({ path }: { path: string }) {
-    const { can, authorize } = useAiPolicy();
     const [current, setCurrent] = useState<ModelPrice>();
     const [draft, setDraft] = useState<ManualPrice | null>(null);
     const [busy, setBusy] = useState(false);
@@ -97,10 +96,6 @@ function Editor({ path }: { path: string }) {
         setBusy(true);
         setError("");
         try {
-            if (save && !(await authorize("write"))) {
-                setError("当前没有模型编辑权限，未保存费率。");
-                return;
-            }
             const data = await api<ModelPrice>(path, save ? json("PATCH", { revision: current?.revision, manual: draft }) : undefined);
             setCurrent(data);
             setDraft(data.manual);
@@ -130,7 +125,7 @@ function Editor({ path }: { path: string }) {
                 </p>}
                 {current.manual && <p>{reconfirm ? "当前自动基价" : "恢复自动后"}：{priceSummary(current.automatic)}</p>}
                 <p>仅用于此连接和模型的未来估算，不是消费上限或实际账单。费率单独保存。</p>
-                {can("models", "write") ? <fieldset className="grid min-w-0 gap-3" disabled={busy}>
+                <fieldset className="grid min-w-0 gap-3" disabled={busy}>
                     <Choice label="计费方式" value={draft?.kind ?? "automatic"} options={modes} change={(kind) => {
                         if (kind === "automatic") edit(null);
                         else if (kind === current.manual?.kind) edit(current.manual);
@@ -162,7 +157,7 @@ function Editor({ path }: { path: string }) {
                     <Button type="button" disabled={busy || (!draft && !current.manual) || (reconfirm && current.automatic?.kind !== "metered")} onClick={() => void request(true)}>
                         {busy ? "正在保存…" : reconfirm ? "确认新基价并保存" : !draft && current.manual ? "恢复自动价格" : "保存费率"}
                     </Button>
-                </fieldset> : <p>当前权限仅允许查看费率。</p>}
+                </fieldset>
             </>}
             {error && <StatusBanner tone="error">{error}<Button type="button" variant="outline" size="sm" onClick={() => void request(false)}>重新读取</Button></StatusBanner>}
             {saved && !error && <p aria-live="polite">费率已保存，历史估算不变。</p>}

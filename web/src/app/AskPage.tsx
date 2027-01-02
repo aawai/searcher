@@ -24,7 +24,6 @@ import {
 } from "../components/ui/tooltip.tsx";
 import { effectiveCapability } from "@shared/ai/capability.ts";
 import { isTaskActive } from "@shared/ai/tasks.ts";
-import { resolveModelSwitchGenerationConfig } from "@shared/ai/reasoning.ts";
 import type {
     AiConversationDto,
     AiModelDto,
@@ -39,7 +38,6 @@ import {
 } from "../components/searcher/semantic.tsx";
 import "../features/ask/ask-workspace.css";
 import { AskNoModelsWorkspace } from "../features/ask/AskNoModelsWorkspace.tsx";
-import { useAiAccess } from "../features/ask/ai-access.tsx";
 import { useAskSession } from "../features/ask/useAskSession.ts";
 import { operationLabels, useAskFeedback } from "../features/ask/useAskFeedback.ts";
 import { useConversationInteraction } from "../features/ask/useConversationInteraction.ts";
@@ -71,6 +69,7 @@ import type {
     GenerationConfig,
     ToolsConfig,
 } from "../features/ask/types.ts";
+import { useAskGenerationState, useAskBranchModelSync } from "./use-ask-generation-state.ts";
 import { useAskStream } from "../features/ask/useAskStream.ts";
 import { pickDefaultModelId } from "../features/ask/ask-ui-helpers.ts";
 import { TemporaryLeaseOwner } from "../features/ask/temporary-lease.ts";
@@ -114,7 +113,6 @@ import { useWindowManager } from "../features/windowing/window-context.tsx";
 
 import {
     type ConversationModelResolution,
-    latestChatReply,
     planUserModelSwitch,
     resolveConversationModelFallback,
 } from "./ask-model-fallback.ts";
@@ -219,15 +217,6 @@ function AskWorkspaceContent({
     const [providers, setProviders] = useState<AiProviderDto[]>([]);
     const [quickConnectOpen, setQuickConnectOpen] = useState(false);
     const [quickConnectWorking, setQuickConnectWorking] = useState(false);
-    const [selectedModelId, setSelectedModelId] = useState<string | null>(
-        initialSelectedModelId,
-    );
-    // Automatic matching inside a conversation must stay with the last chat provider.
-    const [branchModel, setBranchModel] = useState<{
-        id: string;
-        leaf?: string | null;
-        resolution: ConversationModelResolution;
-    }>();
     const [managingModels, setManagingModels] = useState(false);
     const workspaceRef = useRef<HTMLDivElement>(null);
     const feedback = useAskFeedback(accountId, routeId);
@@ -237,15 +226,13 @@ function AskWorkspaceContent({
     const { history, loadHistory, updateHistory } = useConversationHistory(accountId, () => channel.history(null));
     const [conversation, setConversation] =
         useState<ConversationFullData | null>(handedOver);
+    const shownConversationId = conversation?.conversation.id;
     const [baseLoaded, setBaseLoaded] = useState(false);
     const [baseAttempt, setBaseAttempt] = useState(0);
     const [baseError, setBaseError] = useState<string | null>(null);
     const [baseLoading, setBaseLoading] = useState(false);
     const modelsLoaded = !!capabilities;
     const loaded = baseLoaded && modelsLoaded;
-    const defaultsAppliedRef = useRef(false);
-    const userEditedConfigRef = useRef(false);
-    const pendingSwitchNoticeRef = useRef<{ modelId: string; message: string } | null>(null);
     const handedOverRef = useRef(Boolean(conversation));
     const routeIdRef = useCommittedRef(routeId);
     const openedRouteRef = useRef<string | null>(null);
@@ -259,7 +246,6 @@ function AskWorkspaceContent({
 
 
     // Generation and streaming states
-    const [generationConfig, setGenerationConfig] = useState<GenerationConfig>({});
     const [userDefaults, setUserDefaults] = useState<AiGenerationDefaultsDto>(
         {},
     );
@@ -307,14 +293,37 @@ function AskWorkspaceContent({
     const generationEpochRef = useRef(0);
     const convRef = useCommittedRef(conversation);
 
-    const selectedModel = models.find((m) => m.id === selectedModelId) ?? null;
-    const can = useAiAccess();
     const choice = useConversationInteraction(
-        conversation?.conversation, setConversation, userDefaults.tools, can("chat", "write"), accountId,
+        conversation?.conversation, setConversation, userDefaults.tools, accountId,
     );
     const { tools: toolsConfig } = choice;
     const fixed = choice.value.modelPk;
-    const imageModels = !models.length && can("images", "send") ? capabilities?.models : undefined;
+    const generationState = useAskGenerationState({
+        initialSelectedModelId,
+        models,
+        modelsLoaded,
+        baseLoaded,
+        userDefaults,
+        fixed,
+        routeId,
+        shownConversationId,
+        draftKey,
+        setModelNotice,
+    });
+    const {
+        selectedModelId,
+        selectedModel,
+        branchModel,
+        setBranchModel,
+        generationConfig,
+        pendingSwitchNoticeRef,
+        resetGenerationState,
+        applyDefaultModel,
+        updateGenerationConfig,
+        clearReasoning,
+        resetModelDefaults,
+    } = generationState;
+    const imageModels = !models.length ? capabilities?.models : undefined;
     const availableImageEntry = imageModels?.some((model) => effectiveCapability(model, "imageGeneration"))
         ? "generate" : imageModels?.some((model) => effectiveCapability(model, "imageEditing")) ? "edit" : undefined;
     const effectiveToolsConfig: ToolsConfig = {
@@ -326,10 +335,7 @@ function AskWorkspaceContent({
             capabilities?.tools.apps !== false &&
             toolsConfig.apps,
         ),
-        images: Boolean(
-            can("images", "send") &&
-            toolsConfig.images,
-        ),
+        images: Boolean(toolsConfig.images),
         webSearch: Boolean(toolsConfig.webSearch),
     };
 
@@ -358,7 +364,6 @@ function AskWorkspaceContent({
         toolsConfig: effectiveToolsConfig,
         generationConfig,
         generationEpochRef,
-        canDetach: can("chat", "send"),
         onTemporaryLease: (id, lease, active) => {
             if (active) void leaseOwner.acquire(id, lease);
             else leaseOwner.discard(id, lease);
@@ -420,7 +425,7 @@ function AskWorkspaceContent({
         userToolDefaults: userDefaults.tools,
         choice,
         saveDefaults: saveToolDefaults,
-        manageModels: can("models", "read") ? () => setManagingModels(true) : undefined,
+        manageModels: () => setManagingModels(true),
         generation: generationConfig,
         models,
         recipient(leaf) {
@@ -432,18 +437,11 @@ function AskWorkspaceContent({
             return { model: selectedModel, modelPinned, lockedProviderId };
         },
         runtime,
-        clearReasoning: () => setGenerationConfig(({ reasoningEffort: _reasoningEffort, ...rest }) => rest),
-        onDefault: (id) => {
-            if (id) handleSelectModel(id, { automatic: true });
-            else {
-                setSelectedModelId(null);
-                if (models.length)
-                    setModelNotice("默认模型不可用，请重新选择。");
-            }
-        },
+        clearReasoning,
+        onDefault: applyDefaultModel,
     });
     const { draft } = session.editor;
-    const canReadResearch = session.conversation?.historyEnabled && can("research", "read");
+    const canReadResearch = Boolean(session.conversation?.historyEnabled);
     useLayoutEffect(() => {
         if (!canReadResearch && session.researchId) session.setResearchId(undefined);
     }, [canReadResearch, session.researchId, session.setResearchId]);
@@ -484,7 +482,7 @@ function AskWorkspaceContent({
             streaming: streamingRef.current || live.streaming,
             backgroundWork: live.tasks.hasActiveWork,
             adoptingImage: !!live.adoptingImage,
-            cancelOnLeave: !live.can("chat", "send") || !!handedOverStopRef.current,
+            cancelOnLeave: !!handedOverStopRef.current,
             temporary:
                 !live.historyEnabled &&
                 !!(
@@ -570,7 +568,7 @@ function AskWorkspaceContent({
             const row = conv.conversation;
             if (!row.historyEnabled)
                 sessionRef.current.editor.draft.forget(row.id);
-            else if (!row.closedAt && sessionRef.current.can("chat", "write") &&
+            else if (!row.closedAt &&
                 !streamingRef.current && !sessionRef.current.activeConversationIds.has(row.id))
                 void api(conversationPath(row.id), {
                     ...json("PATCH", { closed: true }),
@@ -665,40 +663,6 @@ function AskWorkspaceContent({
         };
     }, [accountId, baseLoaded, loadPreferences, report]);
 
-    // Revocation never implicitly authorizes a new recipient.
-    useEffect(() => {
-        if (
-            !modelsLoaded ||
-            !selectedModelId ||
-            models.some((m) => m.id === selectedModelId)
-        )
-            return;
-        setSelectedModelId(null);
-        setModelNotice("所选模型不可用，请重新选择。");
-    }, [modelsLoaded, models, selectedModelId]);
-
-    // Apply saved generation defaults once preferences finish loading.
-    useEffect(() => {
-        if (!baseLoaded || !modelsLoaded || defaultsAppliedRef.current) return;
-        if (userEditedConfigRef.current) {
-            defaultsAppliedRef.current = true;
-            return;
-        }
-        const activeModel = models.find((item) => item.id === selectedModelId);
-        if (!activeModel) return;
-        defaultsAppliedRef.current = true;
-        const nextConfig = resolveGenerationForModel(activeModel, undefined, fixed == null);
-        setGenerationConfig((previous) =>
-            previous.temperature === nextConfig.temperature &&
-            previous.topP === nextConfig.topP &&
-            previous.maxTokens === nextConfig.maxTokens &&
-            previous.reasoningEffort === nextConfig.reasoningEffort
-                ? previous
-                : nextConfig,
-        );
-
-    }, [baseLoaded, modelsLoaded, models, selectedModelId, userDefaults, fixed]);
-
     // Continue receiving live tokens when expanded from Home mid-stream.
     useEffect(() => {
         if (!routeId || !aiHandoff) {
@@ -746,57 +710,6 @@ function AskWorkspaceContent({
         if (!alreadyShown) void openConversation(routeId);
     }, [routeId, loaded, accountId, handedOver]);
 
-    const shownConversationId = conversation?.conversation.id;
-
-    function resetGenerationState() {
-        userEditedConfigRef.current = false;
-        defaultsAppliedRef.current = false;
-        pendingSwitchNoticeRef.current = null;
-        setGenerationConfig({});
-    }
-
-    function resolveGenerationForModel(
-        targetModel: AiModelDto,
-        currentConfig: GenerationConfig | undefined,
-        automatic: boolean,
-    ): GenerationConfig {
-        const next = resolveModelSwitchGenerationConfig({
-            targetModel,
-            currentConfig,
-            userDefaults,
-        });
-        if (automatic) {
-            const currentEffort = currentConfig?.reasoningEffort;
-            next.reasoningEffort =
-                currentEffort &&
-                effectiveCapability(targetModel, "reasoning") &&
-                targetModel.reasoningEfforts.includes(currentEffort)
-                    ? currentEffort
-                    : undefined;
-        }
-        return next;
-    }
-
-    // Handle model change and resolve reasoning level compatibility
-    function handleSelectModel(
-        newModelId: string,
-        options?: { automatic?: boolean },
-    ) {
-        setSelectedModelId(newModelId);
-        if (!options?.automatic && pendingSwitchNoticeRef.current?.modelId === newModelId) {
-            setModelNotice(pendingSwitchNoticeRef.current.message);
-            pendingSwitchNoticeRef.current = null;
-        } else {
-            if (!options?.automatic) pendingSwitchNoticeRef.current = null;
-            setModelNotice(null);
-        }
-        const newModel = models.find((m) => m.id === newModelId);
-        if (!newModel) return;
-        setGenerationConfig((currentConfig) =>
-            resolveGenerationForModel(newModel, currentConfig, Boolean(options?.automatic)),
-        );
-    }
-
     function handleUserSelectModel(id: string) {
         if (id === fixed || choice.saving) return;
         const targetModel = models.find((m) => m.id === id);
@@ -811,7 +724,7 @@ function AskWorkspaceContent({
         const { nextInteraction, switchNotice } = planUserModelSwitch({
             targetModel,
             currentInteraction: choice.value,
-            currentTools: session.tools,
+            currentTools: session.turnTools,
             currentGenerationConfig: generationConfig,
             userDefaults,
             externalWebSearch,
@@ -861,12 +774,7 @@ function AskWorkspaceContent({
         const defaults = preferences.aiGenerationDefaults ?? {};
         setUserDefaults(defaults);
         if (config === null) {
-            setGenerationConfig(
-                resolveModelSwitchGenerationConfig({
-                    targetModel: selected,
-                    userDefaults: defaults,
-                }),
-            );
+            resetModelDefaults(selected, defaults);
         }
     }
 
@@ -881,37 +789,20 @@ function AskWorkspaceContent({
     // Resolve only on a branch change, never on each streamed text update.
     const readingLeaf = fixed == null ? session.view.recipientLeaf : null;
     const receiving = isStreaming || handedOverStreaming;
-    useLayoutEffect(() => {
-        if (!loaded || receiving || (routeId && routeId !== shownConversationId)) return;
-        setBranchModel(undefined);
-        report("model", null);
-        if (fixed != null) {
-            if (models.some((item) => item.id === fixed)) handleSelectModel(fixed);
-            else {
-                setSelectedModelId(null);
-                setModelNotice("固定的模型不可用，请重新选择或恢复自动。");
-            }
-            return;
-        }
-        pendingSwitchNoticeRef.current = null;
-        if (!conversation || !shownConversationId) return;
-        let current = true;
-        setSelectedModelId(null);
-        void latestChatReply(
-            conversation.messages,
-            readingLeaf,
-            async (anchor) => (await readConversation(shownConversationId, anchor)).messages,
-        ).then((activeMessage) => {
-            if (!current) return;
-            const resolution = resolveConversationModelFallback({ models, activeMessage });
-            setBranchModel({ id: shownConversationId, leaf: readingLeaf, resolution });
-            if (resolution.modelId) handleSelectModel(resolution.modelId, { automatic: true });
-            setModelNotice(resolution.fallbackNotice);
-        }, (error) => {
-            if (current) report("model", errorMessage(error));
-        });
-        return () => { current = false; };
-    }, [loaded, shownConversationId, readingLeaf, receiving, routeId, fixed, models]);
+    useAskBranchModelSync({
+        state: generationState,
+        loaded,
+        receiving,
+        routeId,
+        shownConversationId,
+        conversation,
+        readingLeaf,
+        fixed,
+        choiceError: choice.error ?? null,
+        models,
+        setModelNotice,
+        reportModelError: (message) => report("model", message),
+    });
 
     // Open existing conversation
     async function openConversation(id: string) {
@@ -938,10 +829,7 @@ function AskWorkspaceContent({
             }
             if (!live && !data.conversation.historyEnabled) void leaseOwner.acquire(id);
             setConversation(data);
-            if (
-                data.conversation.closedAt &&
-                sessionRef.current.can("chat", "write")
-            )
+            if (data.conversation.closedAt)
                 void patchConversation(
                     id,
                     { closed: false },
@@ -957,6 +845,7 @@ function AskWorkspaceContent({
     }
 
     function startNewConversation() {
+        resetGenerationState();
         resetView();
         draft.newDraft();
         setNewConvHistoryEnabled(true);
@@ -1016,6 +905,7 @@ function AskWorkspaceContent({
             if (convRef.current?.conversation.id === id) {
                 generationEpochRef.current += 1;
                 stopStream();
+                resetGenerationState();
                 setConversation(null);
                 resetView();
                 draft.newDraft();
@@ -1250,11 +1140,11 @@ function AskWorkspaceContent({
                     desktopCollapsed={desktopSidebarCollapsed}
                     onLocateMessage={session.open}
                     onHistoryChange={session.refreshHistory}
-                    onOpenGallery={can("images", "read") ? () => {
+                    onOpenGallery={() => {
                         session.setHome(null);
                         setDrawerOpen(false);
                         session.openImage("gallery");
-                    } : undefined}
+                    }}
                     spacesSlot={
                         <SpaceNavigator
                             state={session.spaces}
@@ -1270,14 +1160,10 @@ function AskWorkspaceContent({
                             }}
                         />
                     }
-                    onMoveConversation={
-                        session.can("spaces", "write")
-                            ? (id) => {
-                                  const item = history.find((h) => h.id === id);
-                                  if (item) session.move(item);
-                              }
-                            : undefined
-                    }
+                    onMoveConversation={(id) => {
+                        const item = history.find((h) => h.id === id);
+                        if (item) session.move(item);
+                    }}
                     spaceNames={session.names}
                     history={history}
                     historyLoaded={baseLoaded}
@@ -1397,10 +1283,7 @@ function AskWorkspaceContent({
                             reasoningModel={session.reasoningModel}
                             onSelectModel={handleUserSelectModel}
                             generationConfig={generationConfig}
-                            onChangeGenerationConfig={(cfg) => {
-                                userEditedConfigRef.current = true;
-                                setGenerationConfig(cfg);
-                            }}
+                            onChangeGenerationConfig={updateGenerationConfig}
                             onSaveDefaultGenerationConfig={
                                 saveGenerationDefault
                             }

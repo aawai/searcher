@@ -31,10 +31,6 @@ test("V01/V03/V04/V16: 空会话就地快速连接、推荐默认、手动兜底
     using _key = scopedEnv("ENCRYPTION_KEY", "ai-zero-config-e2e", {
         keepExisting: true,
     });
-    const prevRollout = process.env.AI_ROLLOUT;
-    const prevUsers = process.env.AI_ROLLOUT_USERS;
-    delete process.env.AI_ROLLOUT;
-    delete process.env.AI_ROLLOUT_USERS;
 
     await using mainFake = await startFakeAiProvider({
         models: ["gpt-3.5-turbo", "gpt-4o"],
@@ -47,180 +43,175 @@ test("V01/V03/V04/V16: 空会话就地快速连接、推荐默认、手动兜底
         lastWords: "文本回复",
     });
 
-    try {
-        await using harness = await openE2eHarness();
-        const user = await seedSessionUser(harness.app, {
-            username: "zero_cfg_user",
+    await using harness = await openE2eHarness();
+    const user = await seedSessionUser(harness.app, {
+        username: "zero_cfg_user",
+        plainAppearance: true,
+    });
+    const { page } = await harness.newPage({
+        storageState: await harness.sessionOf(user),
+        viewport: { width: 1280, height: 860 },
+    });
+
+    await runE2eStep("V01: in-place quick connect picks recommended default and sends first turn with 0 modals", async () => {
+        await page.goto(harness.origin + "/ask");
+        await page.locator('[data-ask-action="quick-connect-provider"]').click();
+        // Stays on /ask (no route jump to /settings)
+        expect(new URL(page.url()).pathname).toBe("/ask");
+        await dialog(page).locator("#ai-provider-preset").click();
+        // e2e-copy-ok: preset selector option for custom compatible gateway
+        await page.locator('[role="option"]').filter({ hasText: "自定义" }).click();
+        await dialog(page).locator("#ai-provider-base-url").fill(mainFake.origin + "/v1");
+        await dialog(page).locator("#ai-api-key").fill("sk-zero-cfg-main");
+        await dialog(page).locator('button[type="submit"]').click();
+        await dialog(page).waitFor({ state: "hidden" });
+
+        await composerInput(page).waitFor({ state: "visible" });
+        const modelTrigger = page.locator('[data-ask-action="model"]');
+        await expect.poll(async () => (await modelTrigger.textContent()) ?? "").toContain("gpt-4o");
+
+        await composerInput(page).fill("你好");
+        await composerInput(page).press("Enter");
+        expect(await page.locator('[data-ask-action="approve-cost"]').count()).toBe(0);
+        // e2e-copy-ok: fake AI fixture streamed reply token
+        await page.locator("[data-answer-id]").filter({ hasText: "零配置成功" }).first().waitFor();
+        expect(mainFake.chatBodies.some((b) => b.stream)).toBe(true);
+    });
+
+    await runE2eStep("V03: missing /models catalog falls back inline via quick-connect to manual model ID", async () => {
+        const manualUser = await seedSessionUser(harness.app, {
+            username: "zero_cfg_manual",
             plainAppearance: true,
         });
-        const { page } = await harness.newPage({
-            storageState: await harness.sessionOf(user),
+        const manualCtx = await harness.newPage({
+            storageState: await harness.sessionOf(manualUser),
             viewport: { width: 1280, height: 860 },
         });
-
-        await runE2eStep("V01: in-place quick connect picks recommended default and sends first turn with 0 modals", async () => {
-            await page.goto(harness.origin + "/ask");
-            await page.locator('[data-ask-action="quick-connect-provider"]').click();
-            // Stays on /ask (no route jump to /settings)
-            expect(new URL(page.url()).pathname).toBe("/ask");
-            await dialog(page).locator("#ai-provider-preset").click();
+        const manualPage = manualCtx.page;
+        try {
+            let submissions = 0;
+            let manualSaves = 0;
+            let readsAfterSave = 0;
+            let failReads = true;
+            await manualPage.route("**/api/ai/providers", async (route) => {
+                if (route.request().method() === "POST") {
+                    submissions++;
+                    if (route.request().postDataJSON()?.manualModels) manualSaves++;
+                }
+                if (route.request().method() === "GET" && failReads) {
+                    if (manualSaves) readsAfterSave++;
+                    return route.fulfill({ status: 503, json: { error: "providers unavailable" } });
+                }
+                return route.continue();
+            });
+            // T01: trigger real 404 /models directly from quick-connect dialog on /ask.
+            await manualPage.goto(harness.origin + "/ask");
+            const retry = manualPage.locator('[data-ask-action="retry-base"]');
+            await retry.waitFor();
+            await manualPage.locator('[data-ask-action="quick-connect-provider"]').click();
+            await dialog(manualPage).locator("#ai-provider-preset").click();
             // e2e-copy-ok: preset selector option for custom compatible gateway
-            await page.locator('[role="option"]').filter({ hasText: "自定义" }).click();
-            await dialog(page).locator("#ai-provider-base-url").fill(mainFake.origin + "/v1");
-            await dialog(page).locator("#ai-api-key").fill("sk-zero-cfg-main");
-            await dialog(page).locator('button[type="submit"]').click();
-            await dialog(page).waitFor({ state: "hidden" });
+            await manualPage.locator('[role="option"]').filter({ hasText: "自定义" }).click();
+            await dialog(manualPage).locator("#ai-provider-base-url").fill(noCatalogFake.origin + "/v1");
+            await dialog(manualPage).locator("#ai-api-key").fill("sk-private-manual");
+            await dialog(manualPage).locator('button[type="submit"]').click();
+            // Real 404 from /models surfaces error banner with inline manual fallback button.
+            const manual = dialog(manualPage).locator('[role="alert"] [data-ai-action="manual-models"]');
+            await manual.waitFor({ state: "visible" });
+            expect(await dialog(manualPage).locator('[role="alert"][data-ai-risk="http"]').isVisible()).toBe(true);
+            await manual.click();
+            await dialog(manualPage).locator("#ai-manual-ids").fill("my-private-v1");
+            // e2e-copy-ok: explicit a11y label for chat purpose checkbox of dynamic manual model ID
+            await dialog(manualPage).locator('[aria-label="my-private-v1 对话"]').click();
+            // e2e-copy-ok: submit button in ProviderModelReview manual mode
+            await dialog(manualPage).locator("button").filter({ hasText: "添加并应用" }).click();
+            await dialog(manualPage).waitFor({ state: "hidden" });
+            await expect.poll(() => readsAfterSave).toBeGreaterThan(0);
+            const beforeRetry = submissions;
+            failReads = false;
+            await retry.click();
+            await retry.waitFor({ state: "hidden" });
+            expect(submissions).toBe(beforeRetry);
+            expect(manualSaves).toBe(1);
 
-            await composerInput(page).waitFor({ state: "visible" });
-            const modelTrigger = page.locator('[data-ask-action="model"]');
-            await expect.poll(async () => (await modelTrigger.textContent()) ?? "").toContain("gpt-4o");
+            const list = await apiRequest<Array<{ modelId: string; capabilityConfidence?: string }>>(
+                manualPage,
+                "/api/ai/models",
+            );
+            const priv = list.find((m) => m.modelId === "my-private-v1");
+            expect(priv?.capabilityConfidence).toBe("tentative");
 
-            await composerInput(page).fill("你好");
-            await composerInput(page).press("Enter");
-            expect(await page.locator('[data-ask-action="approve-cost"]').count()).toBe(0);
+            await composerInput(manualPage).fill("private ping");
+            await composerInput(manualPage).press("Enter");
             // e2e-copy-ok: fake AI fixture streamed reply token
-            await page.locator("[data-answer-id]").filter({ hasText: "零配置成功" }).first().waitFor();
-            expect(mainFake.chatBodies.some((b) => b.stream)).toBe(true);
+            await manualPage.locator("[data-answer-id]").filter({ hasText: "文本回复" }).first().waitFor();
+        } finally {
+            await manualPage.close();
+        }
+
+        // Seed the same tentative private model on main user so V04 can verify one-click switch to gpt-4o.
+        await apiRequest(page, "/api/ai/providers", "POST", {
+            name: "PrivateNoCatalog",
+            baseUrl: noCatalogFake.origin + "/v1",
+            apiKey: "sk-private-manual",
+            manualModels: [{ id: "my-private-v1", chat: true }],
+            requestKey: "v04-manual-seed",
         });
+        await page.reload();
+        await page.locator('[data-ask-action="model"]').click();
+        // e2e-copy-ok: model ID option from seeded private model
+        await page.locator('[role="menuitemradio"]').filter({ hasText: "my-private-v1" }).click();
+    });
 
-        await runE2eStep("V03: missing /models catalog falls back inline via quick-connect to manual model ID", async () => {
-            const manualUser = await seedSessionUser(harness.app, {
-                username: "zero_cfg_manual",
-                plainAppearance: true,
-            });
-            const manualCtx = await harness.newPage({
-                storageState: await harness.sessionOf(manualUser),
-                viewport: { width: 1280, height: 860 },
-            });
-            const manualPage = manualCtx.page;
-            try {
-                let submissions = 0;
-                let manualSaves = 0;
-                let readsAfterSave = 0;
-                let failReads = true;
-                await manualPage.route("**/api/ai/providers", async (route) => {
-                    if (route.request().method() === "POST") {
-                        submissions++;
-                        if (route.request().postDataJSON()?.manualModels) manualSaves++;
-                    }
-                    if (route.request().method() === "GET" && failReads) {
-                        if (manualSaves) readsAfterSave++;
-                        return route.fulfill({ status: 503, json: { error: "providers unavailable" } });
-                    }
-                    return route.continue();
-                });
-                // T01: trigger real 404 /models directly from quick-connect dialog on /ask.
-                await manualPage.goto(harness.origin + "/ask");
-                const retry = manualPage.locator('[data-ask-action="retry-base"]');
-                await retry.waitFor();
-                await manualPage.locator('[data-ask-action="quick-connect-provider"]').click();
-                await dialog(manualPage).locator("#ai-provider-preset").click();
-                // e2e-copy-ok: preset selector option for custom compatible gateway
-                await manualPage.locator('[role="option"]').filter({ hasText: "自定义" }).click();
-                await dialog(manualPage).locator("#ai-provider-base-url").fill(noCatalogFake.origin + "/v1");
-                await dialog(manualPage).locator("#ai-api-key").fill("sk-private-manual");
-                await dialog(manualPage).locator('button[type="submit"]').click();
-                // Real 404 from /models surfaces error banner with inline manual fallback button.
-                const manual = dialog(manualPage).locator('[role="alert"] [data-ai-action="manual-models"]');
-                await manual.waitFor({ state: "visible" });
-                expect(await dialog(manualPage).locator('[role="alert"][data-ai-risk="http"]').isVisible()).toBe(true);
-                await manual.click();
-                await dialog(manualPage).locator("#ai-manual-ids").fill("my-private-v1");
-                await dialog(manualPage).locator('section[aria-label="my-private-v1"] [data-model-choice="chat"]').click();
-                await dialog(manualPage).locator('[data-ai-action="apply-models"]').click();
-                await dialog(manualPage).waitFor({ state: "hidden" });
-                await expect.poll(() => readsAfterSave).toBeGreaterThan(0);
-                const beforeRetry = submissions;
-                failReads = false;
-                await retry.click();
-                await retry.waitFor({ state: "hidden" });
-                expect(submissions).toBe(beforeRetry);
-                expect(manualSaves).toBe(1);
-
-                const list = await apiRequest<Array<{ modelId: string; capabilityConfidence?: string }>>(
-                    manualPage,
-                    "/api/ai/models",
-                );
-                const priv = list.find((m) => m.modelId === "my-private-v1");
-                expect(priv?.capabilityConfidence).toBe("tentative");
-
-                await composerInput(manualPage).fill("private ping");
-                await composerInput(manualPage).press("Enter");
-                // e2e-copy-ok: fake AI fixture streamed reply token
-                await manualPage.locator("[data-answer-id]").filter({ hasText: "文本回复" }).first().waitFor();
-            } finally {
-                await manualPage.close();
-            }
-
-            // Seed the same tentative private model on main user so V04 can verify one-click switch to gpt-4o.
-            await apiRequest(page, "/api/ai/providers", "POST", {
-                name: "PrivateNoCatalog",
-                baseUrl: noCatalogFake.origin + "/v1",
-                apiKey: "sk-private-manual",
-                manualModels: [{ id: "my-private-v1", chat: true }],
-                requestKey: "v04-manual-seed",
-            });
-            await page.reload();
-            await page.locator('[data-ask-action="model"]').click();
-            // e2e-copy-ok: model ID option from seeded private model
-            await page.locator('[role="menuitemradio"]').filter({ hasText: "my-private-v1" }).click();
+    await runE2eStep("V04: image attachment is not pre-rejected; one-click switch preserves draft and clears notice", async () => {
+        await composerInput(page).fill("请描述图片");
+        await page.locator('[data-ask-action="add"]').click();
+        const [chooser] = await Promise.all([
+            page.waitForEvent("filechooser"),
+            page.locator('[data-ask-action="attach"]').click(),
+        ]);
+        await chooser.setFiles({
+            name: "dot.png",
+            mimeType: "image/png",
+            buffer: TINY_PNG,
         });
+        const notice = page.locator('[data-ask-notice="capability-gap"]');
+        await notice.waitFor({ state: "visible" });
+        const switchBtn = page.locator('[data-ask-action="switch-capable-model"]');
+        await switchBtn.click();
+        await notice.waitFor({ state: "hidden" });
+        expect(await composerInput(page).inputValue()).toBe("请描述图片");
+        expect(await page.locator('[data-ask-action="model"]').textContent()).toContain("gpt-4o");
+    });
 
-        await runE2eStep("V04: image attachment is not pre-rejected; one-click switch preserves draft and clears notice", async () => {
-            await composerInput(page).fill("请描述图片");
-            await page.locator('[data-ask-action="add"]').click();
-            const [chooser] = await Promise.all([
-                page.waitForEvent("filechooser"),
-                page.locator('[data-ask-action="attach"]').click(),
-            ]);
-            await chooser.setFiles({
-                name: "dot.png",
-                mimeType: "image/png",
-                buffer: TINY_PNG,
-            });
-            const notice = page.locator('[data-ask-notice="capability-gap"]');
-            await notice.waitFor({ state: "visible" });
-            const switchBtn = page.locator('[data-ask-action="switch-capable-model"]');
-            await switchBtn.click();
-            await notice.waitFor({ state: "hidden" });
-            expect(await composerInput(page).inputValue()).toBe("请描述图片");
-            expect(await page.locator('[data-ask-action="model"]').textContent()).toContain("gpt-4o");
-        });
+    await runE2eStep("V16: zero bare <select>, light/dark readable, narrow add menu & Escape focus recovery", async () => {
+        expect(await page.locator('select:not([data-slot="native-select"])').count()).toBe(0);
+        for (const theme of ["light", "dark"] as const) {
+            await page.evaluate((next) => {
+                document.documentElement.dataset.theme = next;
+            }, theme);
+            await page.setViewportSize({ width: 1280, height: 860 });
+            const add = page.locator('[data-ask-action="add"]');
+            await add.waitFor();
+            await page.setViewportSize({ width: 290, height: 740 });
+            await add.click();
+            await page.locator(".note-mention-popover__search-input").waitFor();
+            await page.locator('[data-ask-action="attach"]').waitFor();
+            await page.keyboard.press("Escape");
+            await page.waitForFunction(() => document.activeElement?.matches('[data-ask-action="add"]'));
+            const overflow = await page
+                .locator(".ask-composer__toolbar")
+                .evaluate((el) => el.scrollWidth - el.clientWidth);
+            expect(overflow).toBeLessThanOrEqual(1);
 
-        await runE2eStep("V16: zero bare <select>, light/dark readable, narrow add menu & Escape focus recovery", async () => {
-            expect(await page.locator('select:not([data-slot="native-select"])').count()).toBe(0);
-            for (const theme of ["light", "dark"] as const) {
-                await page.evaluate((next) => {
-                    document.documentElement.dataset.theme = next;
-                }, theme);
-                await page.setViewportSize({ width: 1280, height: 860 });
-                const add = page.locator('[data-ask-action="add"]');
-                await add.waitFor();
-                await page.setViewportSize({ width: 290, height: 740 });
-                await add.click();
-                await page.locator(".note-mention-popover__search-input").waitFor();
-                await page.locator('[data-ask-action="attach"]').waitFor();
-                await page.keyboard.press("Escape");
-                await page.waitForFunction(() => document.activeElement?.matches('[data-ask-action="add"]'));
-                const overflow = await page
-                    .locator(".ask-composer__toolbar")
-                    .evaluate((el) => el.scrollWidth - el.clientWidth);
-                expect(overflow).toBeLessThanOrEqual(1);
-
-                const settingsTrigger = page.locator('[data-ask-action="settings"]');
-                await settingsTrigger.click();
-                await page.locator(".ask-composer__settings-panel").waitFor();
-                await page.keyboard.press("Escape");
-                await page.locator(".ask-composer__settings-panel").waitFor({ state: "hidden" });
-                await page.waitForFunction(() => document.activeElement?.matches('[data-ask-action="settings"]'));
-            }
-        });
-    } finally {
-        if (prevRollout === undefined) delete process.env.AI_ROLLOUT;
-        else process.env.AI_ROLLOUT = prevRollout;
-        if (prevUsers === undefined) delete process.env.AI_ROLLOUT_USERS;
-        else process.env.AI_ROLLOUT_USERS = prevUsers;
-    }
+            const settingsTrigger = page.locator('[data-ask-action="settings"]');
+            await settingsTrigger.click();
+            await page.locator(".ask-composer__settings-panel").waitFor();
+            await page.keyboard.press("Escape");
+            await page.locator(".ask-composer__settings-panel").waitFor({ state: "hidden" });
+            await page.waitForFunction(() => document.activeElement?.matches('[data-ask-action="settings"]'));
+        }
+    });
 });
 
 test("V05: 联网开关连切 20 次与跨服务商/个人↔共享切换 0 弹窗", async () => {
@@ -403,7 +394,7 @@ test("V05: 联网开关连切 20 次与跨服务商/个人↔共享切换 0 弹�
     ]);
 });
 
-test("V10/V11/V14/V15: 管理后台 /admin/ai、单用户覆盖、个人设置隔离、共享耗尽恢复与只读回退", async () => {
+test("V10/V11/V14/V15: 管理后台 /admin/ai、单用户覆盖、个人设置隔离、共享耗尽恢复与付费确认", async () => {
     using _key = scopedEnv("ENCRYPTION_KEY", "ai-zero-config-e2e-v10", {
         keepExisting: true,
     });
@@ -445,7 +436,7 @@ test("V10/V11/V14/V15: 管理后台 /admin/ai、单用户覆盖、个人设置�
             "INSERT INTO ai_models(id,provider_id,model_id,display_name,enabled,visible_to_users,is_default,supports_text,supports_tools,supports_vision,supports_streaming,metadata_json,updated_at) VALUES('m_personal','p_personal','shared-model','MyPersonalModel',1,1,1,1,1,1,1,?,?)",
         ).run(chatMetadata(now), now);
         db.prepare(
-            "INSERT INTO ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,discovery_mode,enabled,created_at,updated_at) VALUES('p_sys',NULL,'system','SysShared',?,?, 'auto',1,?,?)",
+            "INSERT INTO ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,discovery_mode,enabled,shared_usage_pending,created_at,updated_at) VALUES('p_sys',NULL,'system','SysShared',?,?, 'auto',1,1,?,?)",
         ).run(fake.origin + "/v1", cipher, now, now);
         db.prepare(
             "INSERT INTO ai_models(id,provider_id,model_id,display_name,enabled,visible_to_users,is_default,supports_text,supports_tools,supports_vision,supports_streaming,metadata_json,updated_at) VALUES('m_sys','p_sys','shared-model','SysHiddenModel',1,0,0,1,1,1,1,?,?)",
@@ -461,15 +452,90 @@ test("V10/V11/V14/V15: 管理后台 /admin/ai、单用户覆盖、个人设置�
         await adminPage.locator('[data-admin-ai-action="add-shared-provider"]').waitFor({ state: "visible" });
         expect(await adminPage.locator("select").count()).toBe(0);
         await capture(adminPage, "shared-admin");
+        await adminPage.locator(".ai-model-config-btn").click();
+        const alias = dialog(adminPage).locator("#ai-model-alias");
+        await alias.waitFor();
+        expect(await alias.isEditable()).toBe(true);
+        await capture(adminPage, "shared-model-config");
+        await adminPage.keyboard.press("Escape");
+        await dialog(adminPage).waitFor({ state: "hidden" });
 
-        // Set global shared cap to 1 call/month
-        await apiRequest(adminPage, "/api/ai/usage/system", "PUT", {
-            revision: 0,
-            policy: { period: "month", timeZone: "UTC", maxCalls: 1 },
-        });
-        // Make shared model visible to regular user
         await apiRequest(adminPage, "/api/ai/models/m_sys", "PATCH", {
             visibleToUsers: true,
+        });
+        // 1. Pre-approval ordinary interactive chat succeeds.
+        const interactiveBefore = await apiJson<string>(adminPage, "/api/ai/chat/stream", "POST", {
+            requestKey: "v15-interactive-before-approval",
+            message: "interactive before approval",
+            providerId: "p_sys",
+            modelId: "shared-model",
+        });
+        expect(interactiveBefore.status).toBe(200);
+        expect(String(interactiveBefore.data)).toContain("shared-");
+        expect(String(interactiveBefore.data)).toContain("ok");
+
+        // 2. Pre-approval background chat task is rejected with 403.
+        expect(
+            (await apiJson(adminPage, "/api/ai/tasks", "POST", {
+                kind: "chat",
+                requestKey: "v15-before-approval",
+                payload: { message: "blocked background chat", providerId: "p_sys", modelId: "shared-model" },
+            })).status,
+        ).toBe(403);
+
+        // 3. Admin approves shared usage and saves.
+        await adminPage.locator("#provider-menu-p_sys").click();
+        await adminPage.locator('[data-ai-action="edit-provider"]').click();
+        const approval = dialog(adminPage).locator('[data-ai-action="approve-shared-usage"]');
+        await approval.waitFor();
+        expect(await approval.isChecked()).toBe(false);
+        await approval.click();
+        expect(await approval.isChecked()).toBe(true);
+        await capture(adminPage, "shared-approval");
+        await dialog(adminPage).locator('button[type="submit"]').click();
+        await dialog(adminPage).waitFor({ state: "hidden" });
+        const approvedProviders = await apiRequest<Array<{ id: string; sharedUsagePending?: boolean }>>(
+            adminPage,
+            "/api/ai/providers",
+        );
+        expect(approvedProviders.find((item) => item.id === "p_sys")?.sharedUsagePending).toBeFalsy();
+
+        // 4. Reload confirms approval state persisted.
+        await adminPage.reload();
+        await adminPage.locator("#provider-menu-p_sys").click();
+        await adminPage.locator('[data-ai-action="edit-provider"]').click();
+        await dialog(adminPage).locator("#ai-provider-base-url").waitFor();
+        expect(await dialog(adminPage).locator('[data-ai-action="approve-shared-usage"]').count()).toBe(0);
+        await adminPage.keyboard.press("Escape");
+        await dialog(adminPage).waitFor({ state: "hidden" });
+
+        // 5. Resubmitting the same background chat task now dispatches and completes.
+        const bgAfter = await apiJson<{ taskId: string; status: string }>(
+            adminPage,
+            "/api/ai/tasks",
+            "POST",
+            {
+                kind: "chat",
+                requestKey: "v15-after-approval",
+                payload: { message: "approved background chat", providerId: "p_sys", modelId: "shared-model" },
+            },
+        );
+        expect(bgAfter.status).toBe(200);
+        expect(bgAfter.data.taskId).toBeTruthy();
+        await expect
+            .poll(async () => {
+                const task = await apiRequest<{ status: string }>(
+                    adminPage,
+                    `/api/ai/tasks/${bgAfter.data.taskId}`,
+                );
+                return task.status;
+            })
+            .toBe("succeeded");
+
+        // Set global shared cap to 3 calls/month (2 already consumed by admin pre/post-approval verification + 1 for v10_user turn 1)
+        await apiRequest(adminPage, "/api/ai/usage/system", "PUT", {
+            revision: 0,
+            policy: { period: "month", timeZone: "UTC", maxCalls: 3 },
         });
 
         await adminPage.reload();
@@ -542,63 +608,5 @@ test("V10/V11/V14/V15: 管理后台 /admin/ai、单用户覆盖、个人设置�
         });
         // e2e-copy-ok: fake AI fixture streamed reply token
         await userPage.locator("[data-answer-id]").filter({ hasText: "shared-ok" }).nth(1).waitFor();
-    });
-
-    await runE2eStep("V15: explicit AI_ROLLOUT=*=read keeps history readable while blocking non-empty send", async () => {
-        const space = await apiRequest<{ id: string; revision: number }>(userPage, "/api/ai/spaces", "POST", {
-            name: "V15 ReadOnly Space",
-        });
-        const convId = new URL(userPage.url()).pathname.split("/").pop()!;
-        const detail = await apiRequest<{ conversation: { revision: number } }>(
-            userPage,
-            `/api/ai/conversations/${convId}`,
-        );
-        await apiRequest(userPage, `/api/ai/conversations/${convId}`, "PATCH", {
-            spaceId: space.id,
-            expectedRevision: detail.conversation.revision,
-            expectedSpaceRevision: space.revision,
-        });
-
-        using _hold = scopedEnv("AI_ROLLOUT", "*=read");
-        const beforeBodies = fake.chatBodies.length;
-        const [rollout] = await Promise.all([
-            userPage.waitForResponse("**/api/ai/rollout"),
-            userPage.reload(),
-        ]);
-        expect(await rollout.json()).toMatchObject({ data: { chat: "read", spaces: "read", models: "read" } });
-        await userPage.locator("[data-answer-id]").filter({ hasText: "shared-ok" }).first().waitFor();
-        // e2e-copy-ok: distinguish applied space policy from loading guards
-        const reason = userPage.locator('[role="status"]').filter({ hasText: "空间外发已暂停" });
-        await reason.waitFor();
-        const prompt = "should stay blocked";
-        const input = composerInput(userPage);
-        await input.fill(prompt);
-        const send = userPage.locator('[data-ask-action="send"]:not([data-empty])');
-        await send.waitFor();
-        expect(await send.isDisabled()).toBe(true);
-        await input.press("Enter");
-
-        expect(
-            (await apiJson(userPage, "/api/ai/tasks", "POST", {
-                kind: "chat",
-                requestKey: "v15-ro-task",
-                payload: { message: "blocked task" },
-            })).status,
-        ).toBe(403);
-        expect(
-            (await apiJson(userPage, "/api/ai/chat/stream", "POST", {
-                requestKey: "v15-ro-stream",
-                message: "blocked space",
-                spaceId: space.id,
-            })).status,
-        ).toBe(403);
-        expect(
-            (await apiJson(userPage, `/api/ai/conversations/${convId}`, "PATCH", {
-                pinned: true,
-            })).status,
-        ).toBe(403);
-        expect(await input.inputValue()).toBe(prompt);
-        expect(await reason.isVisible()).toBe(true);
-        expect(fake.chatBodies.length).toBe(beforeBodies);
     });
 });

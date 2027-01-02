@@ -12,10 +12,6 @@ vi.mock("../../app/state.tsx", () => ({
     useAppState: () => ({ user: { id: "admin-1", username: "admin", role: "admin" } }),
     errorMessage: String,
 }));
-vi.mock("../ask/ai-access.tsx", () => ({
-    useAiPolicy: () => ({ can: () => true, authorize: async () => true, state: "ready", refresh: async () => {} }),
-    useAiScope: () => "admin-1",
-}));
 
 test("AdminAiView: 展示共享额度、单列 legacy_unknown，并支持打开单用户共享额度覆盖弹窗", async () => {
     mockApi.mockImplementation(async (path: string, init?: { method?: string; body?: unknown }) => {
@@ -133,7 +129,7 @@ test("AdminAiView: 展示共享额度、单列 legacy_unknown，并支持打开�
     });
 });
 
-test("AdminAiView: 编辑共享服务商留空密钥时不发送 apiKey 且携带 expectedUpdatedAt；搜索仅发一次请求", async () => {
+test.each([false, true])("AdminAiView: 编辑共享服务商仅在明确同意时开放付费用途（确认：%s），保留密钥和版本校验；搜索仅发一次请求", async (approve) => {
     mockApi.mockReset();
     const sharedProvider = {
         id: "sp-1",
@@ -147,7 +143,7 @@ test("AdminAiView: 编辑共享服务商留空密钥时不发送 apiKey 且携�
         hasApiKey: true,
         updatedAt: 123456789,
         createdAt: 123456000,
-        sharedUsagePending: false,
+        sharedUsagePending: true,
     };
     mockApi.mockImplementation(async (path: string, init?: { method?: string; body?: unknown }) => {
         if (path === "/api/ai/providers") return [sharedProvider];
@@ -185,11 +181,10 @@ test("AdminAiView: 编辑共享服务商留空密钥时不发送 apiKey 且携�
         // Open edit dialog for SysOpenAI and save without re-entering API key
         const menuTrigger = ctx.mustQuery<HTMLButtonElement>("#provider-menu-sp-1");
         await ctx.actFlush(() => menuTrigger.click());
-        const editItem = Array.from(ctx.document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((el) =>
-            el.textContent?.trim() === "编辑",
-        );
-        expect(editItem).toBeTruthy();
-        await ctx.actFlush(() => editItem!.click());
+        await ctx.actFlush(() => ctx.mustQuery('[data-ai-action="edit-provider"]').click());
+        const consent = ctx.mustQuery('[role="dialog"] [role="checkbox"][aria-label="同意开放新的付费用途"]');
+        expect(consent.getAttribute("aria-checked")).toBe("false");
+        if (approve) await ctx.actFlush(() => consent.click());
         const submitBtn = ctx.document.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]');
         expect(submitBtn).toBeTruthy();
         await ctx.actFlush(() => submitBtn!.click());
@@ -199,6 +194,7 @@ test("AdminAiView: 编辑共享服务商留空密钥时不发送 apiKey 且携�
         expect("apiKey" in putCall![1].body).toBe(false);
         expect(putCall![1].body.expectedUpdatedAt).toBe(123456789);
         expect(putCall![1].body.scope).toBe("system");
+        expect(putCall![1].body.approveSharedUsage).toBe(approve ? true : undefined);
 
         // Search input change triggers exactly one quotas fetch
         const beforeCount = mockApi.mock.calls.filter(([p]) =>

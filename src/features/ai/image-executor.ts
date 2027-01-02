@@ -90,6 +90,7 @@ export async function imageTargets(
         const provider = byId.get(m.providerId);
         if (
             !provider?.enabled ||
+            provider.sharedUsagePending ||
             !m.capabilityStates?.[purpose].effective ||
             !m.imageProtocol ||
             !m.configurationId
@@ -113,25 +114,30 @@ export async function imageTargets(
     }
     return targets.sort((a, b) => Number(b.preferred) - Number(a.preferred));
 }
+export async function resolveImageTarget(
+    service: AiService,
+    userId: string,
+    edit: boolean,
+    p: ReturnType<typeof parseImageRequest>,
+) {
+    const t = await service.providers.resolvePurposeModel(
+        userId,
+        edit ? "imageEditing" : "imageGeneration",
+        { modelPk: p.modelPk, spaceId: p.spaceId },
+    );
+    if (p.configurationId !== t.configurationId)
+        throw new AiServiceError("模型配置已变化，请重新确认", 409);
+    if (edit !== p.edit || !t.imageProtocol)
+        throw new AiServiceError("模型不支持此操作或尺寸");
+    for (const item of p.items) protocolImageSize(t.imageProtocol, item.size);
+    return t;
+}
 export function imageExecutor(
     store: DatabaseStore,
     service: AiService,
     edit: boolean,
     now = Date.now,
 ): TaskExecutor {
-    async function resolve(userId: string, p: ReturnType<typeof parseImageRequest>) {
-        const t = await service.providers.resolvePurposeModel(
-            userId,
-            edit ? "imageEditing" : "imageGeneration",
-            { modelPk: p.modelPk, spaceId: p.spaceId },
-        );
-        if (p.configurationId !== t.configurationId)
-            throw new AiServiceError("模型配置已变化，请重新确认", 409);
-        if (edit !== p.edit || !t.imageProtocol)
-            throw new AiServiceError("模型不支持此操作或尺寸");
-        for (const item of p.items) protocolImageSize(t.imageProtocol, item.size);
-        return t;
-    }
     return {
         queued(db, { userId, taskId, payload }, timestamp) {
             const p = parseImageRequest(payload);
@@ -142,7 +148,7 @@ export function imageExecutor(
             if (phase === "read")
                 return { providerId: "", modelId: "", authorizationVersion: "" };
             const p = parseImageRequest(payload);
-            const t = await resolve(userId, p);
+            const t = await resolveImageTarget(service, userId, edit, p);
             return {
                 providerId: t.provider.id,
                 modelId: t.model.modelId,
@@ -164,7 +170,7 @@ export function imageExecutor(
             const p = parseImageRequest(ctx.payload);
             if (p.count > ctx.budget.maxImages || p.count > ctx.budget.maxCalls)
                 throw new AiServiceError("张数超出本次预算");
-            const { provider, model, imageProtocol } = await resolve(userId, p);
+            const { provider, model, imageProtocol } = await resolveImageTarget(service, userId, edit, p);
             const slots = p.items.map<ImagePendingPart>(({ size, prompt }, index) => ({
                 type: "image-pending", taskId, position: index + 1, size, prompt,
             }));

@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { useAiAccess } from "./ai-access.tsx";
 import type {
     SourceDetail,
     SourceImpact,
@@ -85,8 +84,6 @@ export function SourceViewer({
     onRemoved?: () => void;
     onReanalyze?: (selection: SourceSelection) => void;
 }) {
-    const can = useAiAccess();
-    const canAnalyze = can("knowledge", "send") && can("chat", "send");
     const [selected, setSelected] = useState(versionId);
     const [compare, setCompare] = useState("");
     const [impact, setImpact] = useState<{
@@ -183,7 +180,7 @@ export function SourceViewer({
                             {!version.current && (
                                 <p>
                                     资料已有新版本。
-                                    {canAnalyze && latest && onReanalyze && (
+                                    {latest && onReanalyze && (
                                         <Button
                                             onClick={() => {
                                                 onReanalyze(

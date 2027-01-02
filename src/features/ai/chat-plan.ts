@@ -29,7 +29,7 @@ import type { OpenAIChatMessage } from "./client.ts";
 import { stripRawToolMarkup } from "./tool-synthesis.ts";
 import { uncertainChatOutcome } from "./conversation-service.ts";
 import { AiServiceError } from "./errors.ts";
-import { requireSharedApproval, requireStage } from "./rollout.ts";
+import { requireSharedApproval } from "./task-access.ts";
 import { describePrice, snapshotPrice } from "./pricing.ts";
 import {
     checkExpectedBranch,
@@ -438,7 +438,6 @@ async function generationPath(
                         request.expectedBranchRevision === undefined ||
                         request.expectedActiveLeafMessageId === undefined)
                         throw new AiServiceError("续写位置已更新，请刷新后重新选择回答版本。", 409);
-                    requireStage(userId, "chat", "write");
                     if (request.context?.references?.some((ref) =>
                         ref.type === "conversation" && ref.id === id))
                         throw new AiServiceError("切换分支前请移除对当前对话的整段引用。", 409);
@@ -744,6 +743,7 @@ function visibleHistory(
 
 interface SearchPlan {
     channel: "none" | "external" | "external_presearch" | "gemini_native" | "openai_responses";
+    presearchQuery?: string;
     recipient?: string;
     configuration?: string;
     current?: (db: DatabaseSync) => boolean;
@@ -782,7 +782,6 @@ async function searchPlan(
     return { channel: "none" };
 }
 function guardChatChoices(db: DatabaseSync, userId: string, request: ChatStreamRequest) {
-    if (request.interaction) requireStage(userId, "chat", "write");
     if (!request.inheritedTools?.length) return;
     const defaults = db.prepare(`
         SELECT json_type(ai_generation_defaults, '$.tools.documents') AS documents,
@@ -812,11 +811,7 @@ export function guardChatStages(
         manifest.summary || manifest.references.some(
             (r) => r.type === "message" || r.type === "conversation",
         );
-    if (inSpace) requireStage(userId, "spaces", "send");
-    if (request.tools?.images) requireStage(userId, "images", "send");
-    if (hasSources) requireStage(userId, "knowledge", "send");
-    if (extendedChat || background) requireStage(userId, "chat", "send");
-    if (inSpace || hasSources || extendedChat || request.tools?.images || plan.evidence.batches.length)
+    if (inSpace || hasSources || extendedChat || request.tools?.images || plan.evidence.batches.length || background)
         requireSharedApproval(db, plan.target.provider.id);
 }
 
@@ -1084,7 +1079,17 @@ export async function prepareChat(
     if (tools.webSearch && automaticModel && !effectiveCapability(target.dto, "nativeWebSearch") &&
         await providers.defaultPurposeId(userId, "nativeWebSearch", spaceId) === model.id)
         throw new AiServiceError("默认模型的原生联网不可用，请重新选择模型或关闭联网搜索。", 409);
-    const search = await searchPlan(deps.webSearch, target, tools);
+    let search = await searchPlan(deps.webSearch, target, tools);
+    if (search.channel === "external_presearch") {
+        // Serialized messages can contain private attachments. Only the explicit
+        // question may authorize a presearch or consume its evidence budget.
+        const query = request.message.replace(/\s+/g, " ").trim().slice(0, 400);
+        if (query) search.presearchQuery = query;
+        else {
+            tools.webSearch = false;
+            search = { channel: "none" };
+        }
+    }
     if (tools.webSearch && search.channel === "none")
         problems.push(
             "当前模型或工具组合不支持联网，请关闭联网、移除其他工具或更换模型。",
@@ -1591,7 +1596,6 @@ export async function prepareChat(
     if (branch && switchTarget) {
         // Async material and route resolution can race a switch or revocation.
         await store.nativeTransaction((db) => {
-            requireStage(userId, "chat", "write");
             checkSwitch(db, branch.id, switchTarget);
             guardChatStages(db, userId, { request: plannedRequest, manifest, spaceId, evidence, target }, false);
             if (!guardAccess(db, false) || (automaticModel && !target.routingCurrent?.(db)))

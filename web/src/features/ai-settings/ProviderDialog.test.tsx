@@ -7,9 +7,6 @@ import { jsonResponse, okEnvelopeResponse, withMockFetch } from "../../testing/h
 import { createDeferred } from "../../lib/deferred.ts";
 import { setInputValue } from "../ask/test-helpers.ts";
 
-const writable = vi.hoisted(() => vi.fn(() => true));
-vi.mock("../ask/ai-access.tsx", () => ({ useAiPolicy: () => ({ can: writable, authorize: async () => writable() }) }));
-
 function expectBlocked(ctx: MountedDomContext, reason?: string) {
     const apply = ctx.mustQuery<HTMLButtonElement>('[data-ai-action="apply-models"]');
     expect(apply.disabled).toBe(true);
@@ -52,39 +49,28 @@ async function mount(ctx: MountedDomContext, editing: AiProviderDto | null = nul
     return { click, fill, save, render };
 }
 
-test("预览不采纳建议或默认；仅提交用户修改，撤权时保留修改且不提交", async () => {
+test("预览不采纳建议或默认；仅提交用户修改", async () => {
     const fetch = vi.fn(async () => okEnvelopeResponse(preview));
-    try {
-        await withMockFetch(fetch, () => withMounted(async (ctx) => {
-            const { click, save, render } = await mount(ctx);
-            await click("获取模型");
-            expect(fetch).toHaveBeenCalledTimes(1);
-            await click("添加并应用");
-            const first = save.mock.calls[0][0];
-            expect(first.previewId).toBe(preview.previewId);
-            expect(first.changes).toBeUndefined();
-            expect(first.generationDefault).toBeUndefined();
-            await click("raw-id 图片生成");
-            await click("raw-id 设为我的生成默认");
-            await click("raw-id 对话");
-            await click("添加并应用");
-            expect(save.mock.calls[1][0]).toMatchObject({
-                changes: [{ id: "raw-id", imageGeneration: true, chat: false }], generationDefault: "raw-id",
-                expectedImageDefaults: "reviewed",
-            });
-            writable.mockReturnValue(false);
-            await render();
-            expect(ctx.document.body.textContent).toContain("未提交的选择已保留");
-            expectBlocked(ctx);
-            expect(save).toHaveBeenCalledTimes(2);
-            writable.mockReturnValue(true);
-            await render();
-            await click("添加并应用");
-            expect(save.mock.calls[2][0]).toEqual(save.mock.calls[1][0]);
-        }));
-    } finally {
-        writable.mockReturnValue(true);
-    }
+    await withMockFetch(fetch, () => withMounted(async (ctx) => {
+        const { click, save } = await mount(ctx);
+        await click("获取模型");
+        expect(fetch).toHaveBeenCalledTimes(1);
+        await click("添加并应用");
+        const first = save.mock.calls[0][0];
+        expect(first.previewId).toBe(preview.previewId);
+        expect(first.changes).toBeUndefined();
+        expect(first.generationDefault).toBeUndefined();
+        await click("raw-id 图片生成");
+        await click("raw-id 设为我的生成默认");
+        await click("raw-id 对话");
+        await click("添加并应用");
+        expect(save.mock.calls[1][0]).toMatchObject({
+            changes: [{ id: "raw-id", imageGeneration: true, chat: false }], generationDefault: "raw-id",
+            expectedImageDefaults: "reviewed",
+        });
+        await click("添加并应用");
+        expect(save.mock.calls[2][0]).toEqual(save.mock.calls[1][0]);
+    }));
 });
 
 test("连接否定优先于手动设置，未知用途仍可手动选为对话候选", async () => {
@@ -487,28 +473,18 @@ test("快捷连接主动核对后遇过期，返回仍须重新核对，不直�
     })));
 
 test("共享付费用途仅对已核对凭据有效，撤权后不能带批准保存", async () => {
-    try {
-        await withMounted(async ctx => {
-            const { click, fill, save, render } = await mount(ctx, {
-                id: "p", ownerUserId: null, scope: "system", baseUrl, name: "Proxy", apiKeyMasked: "***",
-                discoveryMode: "auto", enabled: true, createdAt: 0, updatedAt: 0, sharedUsagePending: true,
-            });
-            const approve = ctx.mustQuery('[data-ai-action="approve-shared-usage"]');
-            await ctx.actFlush(() => approve.click());
-            await fill("ai-api-key", "replacement");
-            expect(approve.getAttribute("aria-checked")).toBe("false");
-            await ctx.actFlush(() => approve.click());
-            writable.mockReturnValue(false);
-            await render();
-            await click("保存");
-            expect(save).not.toHaveBeenCalled();
-            await ctx.actFlush(() => approve.click());
-            await click("保存");
-            expect(save.mock.calls[0][0].approveSharedUsage).toBeUndefined();
+    await withMounted(async ctx => {
+        const { click, fill, save } = await mount(ctx, {
+            id: "p", ownerUserId: null, scope: "system", baseUrl, name: "Proxy", apiKeyMasked: "***",
+            discoveryMode: "auto", enabled: true, createdAt: 0, updatedAt: 0, sharedUsagePending: true,
         });
-    } finally {
-        writable.mockReturnValue(true);
-    }
+        const approve = ctx.mustQuery('[data-ai-action="approve-shared-usage"]');
+        await ctx.actFlush(() => approve.click());
+        await fill("ai-api-key", "replacement");
+        expect(approve.getAttribute("aria-checked")).toBe("false");
+        await click("保存");
+        expect(save.mock.calls[0][0].approveSharedUsage).toBeUndefined();
+    });
 });
 
 test("保存中切换账户，旧响应不恢复密钥、选择或冲突提示", () =>

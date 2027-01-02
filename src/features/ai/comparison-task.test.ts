@@ -292,6 +292,14 @@ test("跨账户、撤销、忙碌与失效资料不产生调用，已占额度�
                 configurationId: modelsAfterScope.find((m) => m.id === target.modelPk)!.configurationId!,
             }));
             const scopedPayload = { ...p, targets: refreshedTargets };
+            const secondary = modelsAfterScope.find((m) => m.id === refreshedTargets[1].modelPk)!;
+            const setPending = (pending: number) => store.nativeTransaction((db) =>
+                db.prepare("UPDATE ai_providers SET shared_usage_pending=? WHERE id=?").run(pending, secondary.providerId),
+            );
+            await setPending(1);
+            await expect(submit(scopedPayload)).rejects.toMatchObject({ statusCode: 403 });
+            expect(calls).toBe(0);
+            await setPending(0);
             const { limits, revision } = await service.tasks.limits("system");
             await service.tasks.setLimits(
                 "system",

@@ -4,7 +4,7 @@ import { Button } from "../../components/ui/button.tsx";
 import { AccountContext } from "../../app/confirmed-account.tsx";
 import { api } from "../../lib/api.ts";
 import { subscribeAiCapabilitiesChanged } from "../omnibox/useAiModels.ts";
-import { useAiAccess, useAiScope } from "./ai-access.tsx";
+import { useAiScope } from "./ai-access.tsx";
 import type { ImageDraft } from "./image-ui.ts";
 import { selectTarget, supportsSize, targetLabel, targetOwner, targetsUrl } from "./image-submission.ts";
 import { useImageBatches } from "./ImageBatchStatus.tsx";
@@ -81,12 +81,11 @@ function Proposal({ part, id }: { part: ImageProposalPart; id: string }) {
     const studio = useContext(Studio);
     const proposals = useContext(Proposals);
     const batches = useImageBatches();
-    const canSend = useAiAccess()("images", "send");
     const submitted = studio?.submitted.has(id);
     const ignored = studio?.dismissed.has(id);
     const [dismissed, setDismissed] = useState(false);
     const observe = proposals?.observe;
-    const active = !part.edit && canSend && !submitted && !ignored && !dismissed;
+    const active = !part.edit && !submitted && !ignored && !dismissed;
     useEffect(() => {
         if (active) return observe?.();
     }, [observe, active]);
@@ -95,7 +94,7 @@ function Proposal({ part, id }: { part: ImageProposalPart; id: string }) {
     const sizes = new Map<string, number>();
     for (const { size } of items) sizes.set(size, (sizes.get(size) ?? 0) + 1);
     if (submitted || ignored || dismissed) return <p role="status">{submitted ? "已提交" : "已忽略"}</p>;
-    const direct = canSend && studio && !studio.editing && !studio.dirty && !studio.pending && !batches?.unresolved && target && !!part.prompt.trim() &&
+    const direct = studio && !studio.editing && !studio.dirty && !studio.pending && !batches?.unresolved && target && !!part.prompt.trim() &&
         items.length > 0 && items.length <= 4 && items.every(({ size }) => supportsSize(target, size) && (size === "auto") === (items[0].size === "auto"));
     const draft = { ...part, proposalId: id };
     const review = () => studio?.review(draft);
@@ -107,7 +106,7 @@ function Proposal({ part, id }: { part: ImageProposalPart; id: string }) {
             <p>{[...sizes].map(([size, n]) => `${size === "auto" ? "自动" : size} ×${n}`).join(" · ")}</p>
             {target && <p>{targetLabel(target)}（{targetOwner(target)}）</p>}
             <div className="image-studio-tools">
-                {canSend && studio && <>
+                {studio && <>
                     {direct && <Button variant="default" disabled={studio.busy} data-ask-action="image-confirm"
                         data-agent-confirm="发送图片生成请求" onClick={() => studio.confirm(draft, target)}>确认生成</Button>}
                     <Button disabled={studio.busy} data-ask-action="image-review" onClick={review}>

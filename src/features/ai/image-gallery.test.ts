@@ -225,6 +225,13 @@ test("G3: 1000 image gallery only loads selected original and reclaims only unsh
         });
         const reclaimed = await storage();
         expect(reclaimed).toBe(before - original.length);
+        const [drawModel] = await service.refreshProviderModels(owner, provider.id, false);
+        const editModel = await service.updateModel(
+            owner,
+            drawModel.id,
+            { supportsImageGeneration: true, supportsImageEditing: true },
+            false,
+        );
         const form = new FormData();
         form.append(
             "file",
@@ -238,8 +245,8 @@ test("G3: 1000 image gallery only loads selected original and reclaims only unsh
                 edit: true,
                 sourceId: "upload",
                 size: "1024x1024",
-                modelPk: "draw",
-                configurationId: "v",
+                modelPk: editModel.id,
+                configurationId: editModel.configurationId!,
                 conversationId: null,
                 historyEnabled: false,
                 spaceId: null,

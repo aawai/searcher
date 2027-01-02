@@ -49,7 +49,6 @@ import { SourceViewer } from "./SourceViewer.tsx";
 import { AssistantMarkdown } from "./AssistantMarkdown.tsx";
 import "./research.css";
 
-import { useAiAccess } from "./ai-access.tsx";
 
 interface Props {
     conversation: AiConversationDto | null;
@@ -111,11 +110,7 @@ function historyLabel(h: History) {
     return h.plan + " · " + new Date(h.createdAt).toLocaleString("zh-CN");
 }
 function Workspace(props: Saved) {
-    const can = useAiAccess();
-    const canStart =
-        can("research", "send") &&
-        (!(props.spaceId || props.conversation.spaceId) ||
-            can("spaces", "send"));
+    const canStart = true;
     const [history, setHistory] = useState<History[]>([]);
     const [taskId, setTaskId] = useState<string | undefined>(props.initialTaskId);
     const [seed, setSeed] = useState<ResearchSeed>();
@@ -250,8 +245,7 @@ function Plan({
     seed,
     start,
 }: Saved & { seed?: ResearchSeed; start: (id: string) => void }) {
-    const can = useAiAccess();
-    const canUseSources = can("knowledge", "send");
+    const canUseSources = true;
     const mounted = useCurrentResearch();
     const initial = seed?.request;
     const options = models.filter(
@@ -563,7 +557,6 @@ export function ResearchProgress({ taskId, onDetails }: {
     taskId: string;
     onDetails: (taskId: string) => void;
 }) {
-    const can = useAiAccess();
     const [snapshot, setSnapshot] = useState<ResearchProgressSnapshot>();
     const [updating, setUpdating] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -573,9 +566,7 @@ export function ResearchProgress({ taskId, onDetails }: {
     const [epoch, setEpoch] = useState(0);
     const [controlError, setControlError] = useState("");
     const path = base + "/" + encodeURIComponent(taskId);
-    const controlSignal = useAiSubmission(JSON.stringify([
-        taskId, can("research", "send"), can("spaces", "send"), can("knowledge", "send"),
-    ]));
+    const controlSignal = useAiSubmission(JSON.stringify([taskId]));
     useEffect(() => {
         if (busy || denied) return;
         const ac = new AbortController();
@@ -630,8 +621,7 @@ export function ResearchProgress({ taskId, onDetails }: {
         }
     }
     if (snapshot && !isTaskActive(snapshot.status)) return null;
-    const canResume = can("research", "send") && (!snapshot?.inSpace || can("spaces", "send")) &&
-        (!snapshot?.hasSources || can("knowledge", "send"));
+    const canResume = true;
     return (
         <section className="research-progress" data-research-progress={taskId} aria-label="深度研究">
             <span role="status" aria-atomic="true">
@@ -696,7 +686,6 @@ function reportExcerpt(report: string) {
 function Run({
     taskId,
     restart,
-    spaceId,
     conversation,
     sourceError,
     toolPreference,
@@ -705,7 +694,6 @@ function Run({
     models,
     onScope,
 }: RunProps & { onScope: (scope: readonly SourceSelection[]) => void }) {
-    const can = useAiAccess();
     const mounted = useCurrentResearch();
     const [r, setRecord] = useState<ResearchRecord>();
     const [edit, setEdit] = useState<ResearchScope>();
@@ -731,9 +719,7 @@ function Run({
         else if (bodyRef.current) bodyRef.current.scrollTop = 0;
     }, [reading, activeRun]);
     const [denied, setDenied] = useState(false);
-    const controlSignal = useAiSubmission(JSON.stringify([
-        taskId, can("research", "send"), can("spaces", "send"), can("knowledge", "send"),
-    ]));
+    const controlSignal = useAiSubmission(JSON.stringify([taskId]));
     useEffect(() => {
         if (deadline === undefined) return;
         const timer = setTimeout(() => {
@@ -827,12 +813,8 @@ function Run({
     const { request: p, task } = r;
     const provider = models.find((model) => model.providerId === task.providerId)?.providerName;
     const recipient = (provider || task.providerId) + " · " + task.modelId;
-    const canSend =
-        can("research", "send") &&
-        (!(spaceId || p.spaceId || conversation.spaceId) ||
-            can("spaces", "send")) &&
-        (!p.sources.length || can("knowledge", "send"));
-    const canSave = can("research", "write") && can("artifacts", "write");
+    const canSend = true;
+    const canSave = true;
     const active = isTaskActive(task.status);
     const attempts = task.attempts.filter((a) => a.status !== "released");
     const conflict = attempts.some((a) => a.receiptConflict);
