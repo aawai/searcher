@@ -398,40 +398,6 @@ test("详情收到 404 时不再提供任何缓存图或操作，显式重试读
     }));
 });
 
-test("只读阶段仅保留导出、查看与安全删除，删除按经过确认的影响范围提交", () => {
-    const writes: unknown[] = [];
-    return withMockFetch(async (url, init) => {
-        const path = requestPath(url);
-        if (path.endsWith("/rollout")) {
-            const { aiStage } = await import("@shared/ai/rollout.ts");
-            return okEnvelopeResponse(aiStage("read"));
-        }
-        if (path.endsWith("/versions")) return okEnvelopeResponse([currentVersion]);
-        if (path.endsWith("/impact")) return okEnvelopeResponse({ children: 2, copies: 3 });
-        if (init?.method === "POST") writes.push({ path, body: JSON.parse(String(init.body)) });
-        return okEnvelopeResponse([]);
-    }, () => withMounted(async ctx => {
-        const { ImageDetail } = await import("./ImageGallery.tsx");
-        const { ConfirmedAccountProvider } = await import("../../app/confirmed-account.tsx");
-        const { EscapeLayerProvider } = await import("../../components/ui/escape-layer-stack.tsx");
-        const removed = vi.fn();
-        await ctx.render(<ConfirmedAccountProvider owner="owner"><EscapeLayerProvider>
-            <ImageDetail part={item} origin={item} actions={actions} removed={removed} />
-        </EscapeLayerProvider></ConfirmedAccountProvider>);
-        expect(ctx.query('[data-agent-confirm="设为壁纸"]')).toBeNull();
-        expect(ctx.host.textContent).not.toContain("编辑此图");
-        expect(ctx.mustQuery("a[download]").getAttribute("download")).toBe("image-a.png");
-        await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-detail-more"]').click());
-        expect(ctx.document.querySelectorAll('[role="menuitem"]')).toHaveLength(1);
-        await ctx.actFlush(() => ctx.document.querySelector<HTMLElement>('[data-ask-action="image-remove"]')!.click());
-        expect(ctx.document.querySelector('[role="alertdialog"]')?.textContent).toContain("2 个衍生版本、3 个共享引用");
-        expect(writes).toEqual([]);
-        await ctx.actFlush(() => ctx.document.querySelector<HTMLElement>('[data-ask-action="image-remove-confirm"]')!.click());
-        expect(writes).toEqual([{ path: "/api/ai/images/a/remove", body: { confirmed: true, copies: 3, children: 2 } }]);
-        expect(removed).toHaveBeenCalledOnce();
-    }));
-});
-
 for (const outcome of ["unknown", "conflict", "expired", "wrong-conversation", "unavailable", "frozen", "settled"] as const) {
     test("图库仅核实选中的历史任务，成功图可编辑下载，复用取决于原批次：" + outcome, () => {
         const reads: string[] = [];

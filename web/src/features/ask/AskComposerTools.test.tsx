@@ -5,10 +5,9 @@ import { useImageWorkspace } from "./useImageWorkspace.ts";
 import type { AskSession } from "./useAskSession.ts";
 
 function Harness({ overrides, onReturn }: { overrides: Partial<AskSession>; onReturn?: () => void }) {
+    const studio = useImageWorkspace("test");
     const session = {
-        studio: useImageWorkspace("test"),
         messages: [],
-        feedback: { messages: {} },
         image: undefined,
         clearImage: vi.fn(),
         manageModels: undefined,
@@ -19,8 +18,13 @@ function Harness({ overrides, onReturn }: { overrides: Partial<AskSession>; onRe
         spaceId: null,
         open: vi.fn(),
         imageSubmitted: vi.fn(),
-        view: { side: null, loading: false },
+        view: { side: null },
         tasks: { tasks: [], verify: vi.fn(), revokedImageIds: new Set(), recoveringImageIds: new Set() },
+        studio,
+        feedback: {
+            messages: {},
+            channel: { report: vi.fn(), send: vi.fn(), action: vi.fn(), history: vi.fn(), read: vi.fn(), newDraft: vi.fn() },
+        },
         editor: {
             checking: false,
             missingBackground: false,
@@ -119,11 +123,10 @@ test("非能力缺口 guard 仍独立显示并保留清除推理档位按钮", (
         expect(clearReasoning).toHaveBeenCalledOnce();
     }));
 
-
 test.each([true, false])("工具菜单仅在无创作草稿时带入对话文字（草稿：%s）", dirty =>
     withMounted(async ctx => {
         const openImage = vi.fn();
-        const session = { openImage, can: () => true, studio: { dirty }, view: {},
+        const session = { openImage, studio: { dirty }, view: {},
             editor: { draft: { versions: [] } } } as unknown as AskSession;
         await ctx.render(<SessionToolActions session={session} text="聊天文字" select={vi.fn()} />);
         await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="image-create"]').click());
@@ -139,4 +142,38 @@ test("定位窗口外候选时可在进入预览前取消选择", () =>
         expect(ctx.query('[aria-label="关闭对话提示"]')).toBeNull();
         await ctx.actFlush(() => ctx.mustQuery('[data-ask-action="cancel-leaf"]').click());
         expect(back).toHaveBeenCalledOnce();
+    }));
+
+test("capabilityGap 与其他 guard 并存时不重复渲染清除推理档位按钮，且 saving 时禁用切换模型按钮", () =>
+    withMounted(async ({ render, document, mustQuery }) => {
+        await render(
+            <Harness
+                overrides={{
+                    guard: "请重选或移除未恢复的附件。",
+                    guardIsCapabilityGap: false,
+                    clearReasoning: vi.fn(),
+                    choice: {
+                        saving: true,
+                        error: undefined,
+                        conflicts: undefined,
+                        retry: vi.fn(),
+                        discard: vi.fn(),
+                    } as never,
+                    capabilityGap: {
+                        reason: "当前模型不支持推理",
+                        suggestedModel: { displayName: "astra" } as never,
+                        switchToSuggested: vi.fn(),
+                        disableIncompatibleTools: undefined,
+                        disableToolsLabel: undefined,
+                        excludeHistoricalImages: undefined,
+                        openModelSettings: undefined,
+                    },
+                }}
+            />,
+        );
+        const clearButtons = Array.from(document.querySelectorAll("button")).filter(
+            (btn) => btn.textContent?.trim() === "清除推理档位",
+        );
+        expect(clearButtons).toHaveLength(1);
+        expect(mustQuery<HTMLButtonElement>('[data-ask-action="switch-capable-model"]').disabled).toBe(true);
     }));

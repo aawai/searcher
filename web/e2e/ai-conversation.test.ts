@@ -42,6 +42,35 @@ async function openContext(page: Page) {
     await action(page, "context").click();
 }
 
+test("同模型新建草稿恢复保存的生成参数，不沿用上次临时调整", async () => {
+    using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", { keepExisting: true });
+    await using fake = await startFakeAiProvider(fixture);
+    await using harness = await openE2eHarness();
+    const { options } = await setup(harness, fake.origin, "ai_draft_defaults");
+    const { page } = await harness.newPage(options);
+    const saved = await page.request.patch(harness.origin + "/api/preferences", {
+        headers: { Origin: harness.origin },
+        data: { aiGenerationDefaults: { default: { temperature: 0.35, maxTokens: 2048 } } },
+    });
+    expect(saved.ok()).toBe(true);
+    await page.goto(harness.origin + "/ask");
+    const openSettings = async () => {
+        await action(page, "settings").click();
+        await page.locator(".ask-generation-settings__toggle").click();
+    };
+    const temperature = page.getByRole("slider", { name: "Temperature" });
+    await openSettings();
+    await expect.poll(() => temperature.inputValue()).toBe("0.35");
+    await temperature.press("End");
+    await expect.poll(() => temperature.inputValue()).toBe("2");
+    await page.keyboard.press("Escape");
+    await page.locator('[data-ask-action="new"]:visible').click();
+    await openSettings();
+    await expect.poll(() => temperature.inputValue()).toBe("0.35");
+    expect(await page.getByRole("slider", { name: "Max Tokens" }).inputValue()).toBe("2048");
+    await shot(page, "draft-generation-defaults");
+});
+
 test("空间导入、按版本预览、明确重核对与旁支返回，不改变主线草稿", async () => {
     using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", {
         keepExisting: true,

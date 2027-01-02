@@ -7,8 +7,8 @@ import {
     withNative,
 } from "./migration-test-helpers.ts";
 
-test("升级仅冻结存量共享服务商的新付费用途，保留个人配置和原停用状态", async () => {
-    await withMigrationStore(68, async ({ store, rest }) => {
+test.each([68, 77])("从迁移 %i 前升级仅冻结存量共享服务商的新付费用途，保留个人配置和原停用状态", async (version) => {
+    await withMigrationStore(version, async ({ store, rest }) => {
         await seedRawUsers(store, ["owner"]);
         await withNative(store, (db) => db.exec(`
             INSERT INTO ai_providers (id, owner_user_id, scope, name, base_url, encrypted_api_key, enabled, created_at, updated_at)

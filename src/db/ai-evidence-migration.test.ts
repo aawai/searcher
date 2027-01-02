@@ -190,3 +190,36 @@ test("migrateDatabase idempotently repairs legacy same-connection chat checks wi
                 .toBe('{"capabilities":{"overrides":{"vision":true}}}');
         });
     }));
+
+test("repairLegacyCapabilityChecks does not rewrite post-0076 nativeWebSearch checks invalidated by connection denial", () =>
+    withTestStore(async (store) => {
+        await seedRawUsers(store, ["owner"]);
+        const webCheckId = createHash("sha256").update(JSON.stringify([
+            "p", "owner", "user", "https://api.example.com/v1", "cipher", "openai-compatible", "key",
+            true, "m_web", "gpt-web", "nativeWebSearch", "openai_responses",
+        ])).digest("hex");
+        const meta = JSON.stringify({
+            capabilities: { overrides: { nativeWebSearch: { mode: "openai_responses" } } },
+            fields: { nativeWebSearch: { value: false, source: "provider", version: "2", updatedAt: 200 } },
+        });
+        await withNative(store, (db) => {
+            db.exec(`
+                INSERT INTO ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,discovery_mode,created_at,updated_at)
+                VALUES ('p','owner','user','Example','https://api.example.com/v1','cipher','auto',1,2);
+            `);
+            db.prepare(
+                "INSERT INTO ai_models(id,provider_id,model_id,display_name,metadata_json,updated_at) VALUES (?,?,?,?,?,?)",
+            ).run("m_web", "p", "gpt-web", "GPT Web", meta, 3);
+            db.prepare(
+                "INSERT INTO ai_capability_checks(model_pk,purpose,configuration_id,checked_at,reason) VALUES (?,?,?,?,?)",
+            ).run("m_web", "nativeWebSearch", webCheckId, 100, null);
+        });
+        await migrateDatabase(store);
+        await migrateDatabase(store);
+        await withNative(store, (db) => {
+            const row = db
+                .prepare("SELECT configuration_id, reason FROM ai_capability_checks WHERE model_pk='m_web' AND purpose='nativeWebSearch'")
+                .get();
+            expect(row).toEqual({ configuration_id: webCheckId, reason: null });
+        });
+    }));

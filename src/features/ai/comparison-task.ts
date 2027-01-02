@@ -1,4 +1,3 @@
-import { requireStage } from "./rollout.ts";
 import {
     isStrictReasoningModel,
     modelCapacity,
@@ -202,9 +201,7 @@ export function comparisonExecutor(
         },
         guard(db, input, phase, quote) {
             const { p, models } = plan(input.payload);
-            const { scope } = checkComparison(db, input, p, now(), phase);
-            if (phase !== "result" && scope.spaceId)
-                requireStage(input.userId, "spaces", "send");
+            checkComparison(db, input, p, now(), phase);
             if (phase === "submit") {
                 for (const model of models) guardModel(db, input.userId, model);
             } else if (phase === "dispatch") {

@@ -722,20 +722,14 @@ it("研究自动写入一次，非所有者不可见，清理运行记录后仍�
         expect((await app.request(path)).status).toBe(404);
     }));
 
-it("没有成果写入权限时不自动保存，恢复权限后仍禁止覆盖变更后的分支", () =>
+it("旧版未保存的报告不能覆盖变更后的分支", () =>
     fixture(async (tasks, store, p, _out, _service, app) => {
-        vi.stubEnv("AI_ROLLOUT", "*=send,artifacts=read");
-        let taskId: string;
-        try {
-            ({ taskId } = await tasks.submit(user, request(p)));
-            expect((await tasks.wait(user, taskId)).status).toBe("succeeded");
-            await store.nativeTransaction((db) => {
-                expect(readRecord(db, user, taskId).messageId).toBeNull();
-                db.exec("update ai_conversations set branch_revision=1 where id='r'");
-            });
-        } finally {
-            vi.unstubAllEnvs();
-        }
+        const { taskId } = await tasks.submit(user, request(p));
+        expect((await tasks.wait(user, taskId)).status).toBe("succeeded");
+        await store.nativeTransaction((db) => {
+            db.prepare("update ai_research set message_id=null where task_id=?").run(taskId);
+            db.exec("update ai_conversations set branch_revision=branch_revision+1 where id='r'");
+        });
         const path = "/api/ai/research/" + taskId;
         expect(
             (await app.request(path + "/save", { method: "POST" })).status,

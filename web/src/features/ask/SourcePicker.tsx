@@ -1,6 +1,5 @@
 import { Checkbox } from "../../components/ui/checkbox.tsx";
 import { useEffect, useState } from "react";
-import { useAiAccess } from "./ai-access.tsx";
 import type { SourceSelection, SourceVersion } from "@shared/ai/sources.ts";
 import type { SpaceSummary } from "@shared/ai/spaces.ts";
 import { Button } from "../../components/ui/button.tsx";
@@ -75,8 +74,6 @@ export function SourcePicker({
     onChange: (items: SourceSelection[]) => void;
 }) {
     const epoch = useSourceEpoch();
-    const can = useAiAccess();
-    const canSelect = can("knowledge", "send") && can("chat", "send");
     const sources = useSpaceResource<SourceVersion[]>("/api/ai/sources", epoch);
     const spaces = useSpaceResource<SpaceSummary[]>(
         spaceId ? null : "/api/ai/spaces",
@@ -112,7 +109,7 @@ export function SourcePicker({
             >
                 <Checkbox
                     checked={checked}
-                    disabled={!checked && (duplicate || !canSelect || v.available === false)}
+                    disabled={!checked && (duplicate || v.available === false)}
                     onCheckedChange={() =>
                         onChange(
                             checked
@@ -150,9 +147,7 @@ export function SourcePicker({
                 <small>正在读取资料…</small>
             ) : !options.length ? (
                 <small>
-                    {can("spaces", "write") && can("knowledge", "write")
-                        ? "暂无可用资料，请先在空间中添加。"
-                        : "暂无可用资料。"}
+                    暂无可用资料，请先在空间中添加。
                 </small>
             ) : null}
             {options.map((v) => (

@@ -1,7 +1,6 @@
 import { EscapeLayerProvider } from "../components/ui/escape-layer-stack.tsx";
 import { expect, test, vi } from "vitest";
 import { ConfirmedAccountProvider } from "./confirmed-account.tsx";
-import { aiStage } from "@shared/ai/rollout.ts";
 import { MemoryRouter } from "react-router-dom";
 import { withMounted } from "../testing/react.ts";
 import { jsonResponse, okEnvelopeResponse, requestPath, withMockFetch } from "../testing/helpers.ts";
@@ -286,7 +285,6 @@ test("批量操作只刷新一次用途策略，不阻塞其他服务商的更�
 test("个人设置仅展示系统共享模型只读摘要，不开放管理和验证入口", async () => {
     await withMockFetch(async (url) => {
         switch (requestPath(url)) {
-            case "/api/ai/rollout": return okEnvelopeResponse(aiStage("send"));
             case "/api/ai/model-defaults": return okEnvelopeResponse({ models: [], defaults: {} });
             case "/api/ai/providers": return okEnvelopeResponse([
                 { ...provider, scope: "system", ownerUserId: null, baseUrl: "https://provider.example" },

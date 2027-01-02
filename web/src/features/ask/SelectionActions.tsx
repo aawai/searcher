@@ -1,6 +1,5 @@
 import { Button } from "../../components/ui/button.tsx";
 import { Checkbox } from "../../components/ui/checkbox.tsx";
-import { useAiAccess } from "./ai-access.tsx";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";
@@ -114,7 +113,6 @@ export function SelectionActions({
     includePrefix?: boolean;
     onAction: (action: SelectionAction, selection: AnswerSelection, rect?: DOMRect) => void;
 }) {
-    const can = useAiAccess();
     const marker = useRef<HTMLSpanElement>(null);
     const panel = useRef<HTMLDivElement>(null);
     const [pick, setPick] = useState<Pick | null>(null);
@@ -187,7 +185,7 @@ export function SelectionActions({
                   );
         node.style.left = x + "px";
         node.style.top = y + "px";
-    }, [pick, can]);
+    }, [pick]);
     function apply(action: SelectionAction) {
         const scope = marker.current?.parentElement;
         if (!scope || !pick) return;
@@ -225,11 +223,9 @@ export function SelectionActions({
                                 setPick(null);
                         }}
                     >
-                        {can("chat", "send") && (
-                            <Button variant="ghost" size="sm" type="button" onClick={() => apply("ask")}>
-                                {labels.ask}
-                            </Button>
-                        )}
+                        <Button variant="ghost" size="sm" type="button" onClick={() => apply("ask")}>
+                            {labels.ask}
+                        </Button>
                         <Button variant="ghost" size="sm" type="button" onClick={() => apply("copy")}>
                             {labels.copy}
                         </Button>
@@ -242,17 +238,16 @@ export function SelectionActions({
                         </Button>
                         {pick.expanded && (
                             <div className="flex w-full flex-wrap border-t border-[var(--border-subtle)]">
-                                {can("chat", "send") &&
-                                    (["side", "explain", "translate", "rewrite", "verify"] as const)
-                                        .map((action) => (
-                                            <Button variant="ghost" size="sm"
-                                                key={action}
-                                                type="button"
-                                                onClick={() => apply(action)}
-                                            >
-                                                {labels[action]}
-                                            </Button>
-                                        ))}
+                                {(["side", "explain", "translate", "rewrite", "verify"] as const)
+                                    .map((action) => (
+                                        <Button variant="ghost" size="sm"
+                                            key={action}
+                                            type="button"
+                                            onClick={() => apply(action)}
+                                        >
+                                            {labels[action]}
+                                        </Button>
+                                    ))}
                                 <Button variant="ghost" size="sm" type="button" onClick={() => apply("save")}>
                                     {labels.save}
                                 </Button>

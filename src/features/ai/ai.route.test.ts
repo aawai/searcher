@@ -1,6 +1,4 @@
 import { expect, test, vi } from "vitest";
-import { aiWriteGate } from "./rollout.ts";
-import { aiStage } from "@shared/ai/rollout.ts";
 import type { ProviderPreview } from "@shared/ai/provider-preview.ts";
 import type { AiModelDto, AiProviderDto } from "./types.ts";
 import { startHttpServer } from "@internal/fs/runtime.ts";
@@ -90,7 +88,7 @@ function buildRouteApp(
         c.set("user", currentUser);
         await next();
     };
-    routes.mount(app, [mockAuth, aiWriteGate]);
+    routes.mount(app, [mockAuth]);
     return { app, service };
 }
 
@@ -2169,7 +2167,7 @@ test("AI Route: PUT /api/ai/providers/:id allows admin scope switching and rejec
     );
 });
 
-test("按账户分阶段启用：只读可回看和原路对话，可逆写入不能外发，回退不重放", async () => {
+test("生产环境允许个人空间与聊天，任务按账户隔离且同键重试不重放", async () => {
     const owner = TEST_USER.id;
     let calls = 0;
     const mock = createOpenAIMockFetch({
@@ -2182,46 +2180,17 @@ test("按账户分阶段启用：只读可回看和原路对话，可逆写入�
         },
     });
     try {
-        vi.stubEnv("AI_ROLLOUT_USERS", owner);
-        vi.stubEnv("AI_ROLLOUT", "*=read,spaces=write,knowledge=read");
+        vi.stubEnv("NODE_ENV", "production");
         await withRouteApp(TEST_USER, mock, async ({ service, app, store }) => {
             await createTestProvider(service, owner);
             const api = (method: string, path: string, body?: unknown) =>
                 reqJson(app, method, "/api/ai/" + path, body);
             const other = buildRouteApp(store, SECOND_USER, mock).app;
-            const policy = await (await api("GET", "rollout")).json();
-            expect(policy.data).toMatchObject({
-                spaces: "write",
-                images: "read",
-                knowledge: "read",
-            });
-            expect(
-                (
-                    await reqJson(other, "POST", "/api/ai/spaces", {
-                        name: "未授权",
-                    })
-                ).status,
-            ).toBe(403);
             const space = await (
                 await api("POST", "spaces", { name: "内部验证" })
             ).json();
             expect(space.data.name).toBe("内部验证");
             const id = space.data.id;
-            expect(
-                (
-                    await api("POST", "spaces/" + id + "/sources", {
-                        kind: "text",
-                        text: "资料",
-                        title: "报价",
-                    })
-                ).status,
-            ).toBe(403);
-            expect((await api("POST", "images/one/source", {})).status).toBe(
-                403,
-            );
-            expect((await api("POST", "images/references", {})).status).toBe(
-                403,
-            );
             const plain = await api("POST", "chat/stream", {
                 message: "普通问题",
             });
@@ -2229,43 +2198,7 @@ test("按账户分阶段启用：只读可回看和原路对话，可逆写入�
             expect(await plain.text()).toContain("明确回答");
             const [conversation] = await service.listConversations(owner);
             const path = "conversations/" + conversation.id;
-            expect((await api("PATCH", path, { pinned: true })).status).toBe(
-                403,
-            );
-            const { messages } = await service.getConversation(owner, conversation.id);
-            const parentMessageId = messages.find((m) => m.role === "user")!.id;
-            const request = {
-                conversationId: conversation.id,
-                parentMessageId,
-                message: "沿原问题继续",
-                expectedRevision: conversation.revision,
-                expectedActiveLeafMessageId: conversation.activeLeafMessageId,
-                expectedBranchRevision: conversation.branchRevision,
-            };
-            const switchTo = (activeLeafMessageId: string | null) =>
-                api("PATCH", path, {
-                    activeLeafMessageId,
-                    expectedBranchRevision: request.expectedBranchRevision,
-                });
-            expect((await switchTo(null)).status).toBe(403);
-            expect((await switchTo(parentMessageId)).status).toBe(403);
-            expect((await api("POST", "context/preview", request)).status).toBe(403);
-            vi.stubEnv("AI_ROLLOUT", "chat=write");
-            const proposed = await api("POST", "context/preview", request);
-            expect(proposed.status).toBe(200);
-            const withBackground = { ...request, context: { background: "需聊天发送权限" } };
-            expect((await api("POST", "context/preview", withBackground)).status).toBe(403);
-            vi.stubEnv("AI_ROLLOUT", "chat=read");
-            expect((await switchTo(parentMessageId)).status).toBe(403);
-            vi.stubEnv("AI_ROLLOUT", "chat=write");
-            expect((await switchTo(parentMessageId)).status).toBe(200);
-            const actual = await api("POST", "context/preview", {
-                ...request,
-                expectedActiveLeafMessageId: parentMessageId,
-                expectedBranchRevision: conversation.branchRevision + 1,
-            });
-            expect((await actual.json()).data).toEqual((await proposed.json()).data);
-            vi.stubEnv("AI_ROLLOUT", "*=read,spaces=write,knowledge=read");
+            expect((await api("PATCH", path, { pinned: true })).status).toBe(200);
             expect(
                 (await api("PATCH", path, { title: "仍可重命名" })).status,
             ).toBe(200);
@@ -2279,23 +2212,12 @@ test("按账户分阶段启用：只读可回看和原路对话，可逆写入�
                 },
                 confirmUnknownCost: true,
             };
-            expect((await api("POST", "tasks", task)).status).toBe(403);
-            expect(
-                (
-                    await api("POST", "chat/stream", {
-                        spaceId: id,
-                        message: "空间提问",
-                        confirmUnknownCost: true,
-                    })
-                ).status,
-            ).toBe(403);
             expect(calls).toBe(1);
-            vi.stubEnv("AI_ROLLOUT", "chat=send,spaces=send");
             const submit = await (await api("POST", "tasks", task)).json();
             const done = await service.tasks.wait(owner, submit.data.taskId);
             expect(done.status).toBe("succeeded");
             expect(calls).toBe(2);
-            vi.stubEnv("AI_ROLLOUT", "*=read");
+            expect((await other.request("/api/ai/tasks/" + done.taskId)).status).toBe(404);
             expect((await api("GET", path)).status).toBe(200);
             expect((await api("GET", "spaces")).status).toBe(200);
             expect((await api("GET", "images")).status).toBe(200);
@@ -2303,46 +2225,7 @@ test("按账户分阶段启用：只读可回看和原路对话，可逆写入�
             expect(
                 (await (await api("POST", "tasks", task)).json()).data.taskId,
             ).toBe(done.taskId);
-            expect(
-                (await api("POST", "tasks", { ...task, requestKey: "again" }))
-                    .status,
-            ).toBe(403);
             expect(calls).toBe(2);
-        });
-    } finally {
-        vi.unstubAllEnvs();
-    }
-});
-
-test("运行模式、显式顺序、非法配置和账号名单均按八项策略返回，不回显名单", async () => {
-    try {
-        vi.stubEnv("AI_ROLLOUT_USERS", undefined);
-        vi.stubEnv("AI_ROLLOUT", undefined);
-        await withRouteApp(ADMIN_USER, undefined, async ({ app }) => {
-            const policy = async () => expectOk(await app.request("/api/ai/rollout"));
-            for (const mode of [undefined, "development", "test"]) {
-                vi.stubEnv("NODE_ENV", mode);
-                expect(await policy()).toEqual(aiStage("send"));
-            }
-            for (const mode of ["production", "staging"]) {
-                vi.stubEnv("NODE_ENV", mode);
-                expect(await policy()).toEqual({ ...aiStage("read"), reason: "production" });
-            }
-            for (const value of ["", "*=send,", "models=send,bad=write", "models=bad", "images=send=read"]) {
-                vi.stubEnv("AI_ROLLOUT", value);
-                expect(await policy()).toEqual({ ...aiStage("read"), reason: "invalid" });
-            }
-            vi.stubEnv("AI_ROLLOUT", "models=send,images=send");
-            expect(await policy()).toEqual({ ...aiStage("read"), models: "send", images: "send" });
-            vi.stubEnv("AI_ROLLOUT", "research=write,*=send,research=read");
-            expect(await policy()).toEqual({ ...aiStage("send"), research: "read" });
-            for (const users of ["", TEST_USER.id]) {
-                vi.stubEnv("AI_ROLLOUT_USERS", users);
-                expect(await policy()).toEqual({ ...aiStage("read"), reason: "account" });
-            }
-            vi.stubEnv("AI_ROLLOUT_USERS", TEST_USER.id + ", " + ADMIN_USER.id);
-            vi.stubEnv("AI_ROLLOUT", "models=write");
-            expect(await policy()).toEqual({ ...aiStage("read"), models: "write", reason: "deployment" });
         });
     } finally {
         vi.unstubAllEnvs();
@@ -2468,7 +2351,7 @@ test("服务商预览只读取目录：绑定账号、连接、版本，差量�
     });
 });
 
-test("手动批量添加不访问目录，重复与撤权不落库，图片默认互不覆盖", async () => {
+test("手动批量添加不访问目录，重复不落库，图片默认互不覆盖", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
     await withRouteApp(ADMIN_USER, fetch, async ({ app, service }) => {
         const body = { ...previewConnection, requestKey: "offline", manualModels: [
@@ -2478,37 +2361,22 @@ test("手动批量添加不访问目录，重复与撤权不落库，图片默�
         for (const manualModels of [[], [{ id: "paint" }], [...body.manualModels, ...body.manualModels],
             [{ id: "a".repeat(257), chat: true }], Array.from({ length: 101 }, (_, i) => ({ id: String(i), chat: true }))])
             expect((await add({ manualModels })).status).toBe(400);
-        try {
-            vi.stubEnv("AI_ROLLOUT", "models=read,images=send");
-            expect((await add()).status).toBe(403);
-            expect(await service.listProviders(ADMIN_USER.id, true)).toEqual([]);
-            vi.stubEnv("AI_ROLLOUT", "models=write");
-            const provider = await expectOk<AiProviderDto>(await add());
-            expect(provider).toMatchObject({ scope: "user", ownerUserId: ADMIN_USER.id, manualOnly: true });
-            expect((await expectOk<AiProviderDto>(await add())).id).toBe(provider.id);
-            expect((await add({ name: "Conflicting" })).status).toBe(409);
-            const original = await service.listModels(ADMIN_USER.id, provider.id);
-            vi.stubEnv("AI_ROLLOUT", "models=read");
-            for (const field of ["alias", "displayName"]) {
-                const response = await reqJson(app, "PATCH", "/api/ai/models/" + original[0].id, { [field]: "Changed", enabled: false });
-                expect(response.status).toBe(403);
-                expect(await service.listModels(ADMIN_USER.id, provider.id)).toEqual(original);
-            }
-            vi.stubEnv("AI_ROLLOUT", "models=write");
-            await service.updateProvider(ADMIN_USER.id, provider.id, { name: "Local", apiKey: "replacement" }, true);
-            await service.refreshProviderModels(ADMIN_USER.id, provider.id, true);
-            expect((await service.providers.resolvePurposeModel(ADMIN_USER.id, "imageGeneration")).model.modelId).toBe("paint");
-            expect((await service.providers.resolvePurposeModel(ADMIN_USER.id, "imageEditing")).imageProtocol).toBe("gemini");
-            await expect(service.resolveTargetModel(ADMIN_USER.id)).rejects.toThrow("未配置可用模型");
-            expect((await service.providers.capabilities(TEST_USER.id)).defaults).toEqual({});
-            expect(fetch).not.toHaveBeenCalled();
-        } finally {
-            vi.unstubAllEnvs();
-        }
+        expect(await service.listProviders(ADMIN_USER.id, true)).toEqual([]);
+        const provider = await expectOk<AiProviderDto>(await add());
+        expect(provider).toMatchObject({ scope: "user", ownerUserId: ADMIN_USER.id, manualOnly: true });
+        expect((await expectOk<AiProviderDto>(await add())).id).toBe(provider.id);
+        expect((await add({ name: "Conflicting" })).status).toBe(409);
+        await service.updateProvider(ADMIN_USER.id, provider.id, { name: "Local", apiKey: "replacement" }, true);
+        await service.refreshProviderModels(ADMIN_USER.id, provider.id, true);
+        expect((await service.providers.resolvePurposeModel(ADMIN_USER.id, "imageGeneration")).model.modelId).toBe("paint");
+        expect((await service.providers.resolvePurposeModel(ADMIN_USER.id, "imageEditing")).imageProtocol).toBe("gemini");
+        await expect(service.resolveTargetModel(ADMIN_USER.id)).rejects.toThrow("未配置可用模型");
+        expect((await service.providers.capabilities(TEST_USER.id)).defaults).toEqual({});
+        expect(fetch).not.toHaveBeenCalled();
     });
 });
 
-test("旧共享服务商保留即时对话，确认前拒绝图片派发，旧版审批不能放开新连接", async () => {
+test.each(["production", "development", "test"])("%s 旧共享服务商保留即时对话，确认前拒绝后台任务，旧版审批不能放开新连接", async (mode) => {
     let sent = 0;
     const mock = createOpenAIMockFetch({
         models: [{ id: "chat", supports_text: true }, { id: "paint", supports_image_generation: true }], chatText: "ordinary",
@@ -2519,10 +2387,10 @@ test("旧共享服务商保留即时对话，确认前拒绝图片派发，旧�
         },
     });
     try {
-        vi.stubEnv("NODE_ENV", undefined);
-        vi.stubEnv("AI_ROLLOUT", undefined);
+        vi.stubEnv("NODE_ENV", mode);
         await withRouteApp(ADMIN_USER, mock, async ({ app, service, store }) => {
             const provider = await createTestProvider(service, ADMIN_USER.id, { scope: "system" });
+            expect(provider.sharedUsagePending).not.toBeTruthy();
             await store.nativeTransaction((db) => db.prepare("UPDATE ai_providers SET shared_usage_pending=1 WHERE id=?").run(provider.id));
             const member = buildRouteApp(store, TEST_USER, mock).app;
             const path = providerPath + "/" + provider.id;
@@ -2530,6 +2398,11 @@ test("旧共享服务商保留即时对话，确认前拒绝图片派发，旧�
             const logo = () => postLogo(member, { providerId: provider.id, modelId: "paint", siteName: "Private", style: "crisp_flat" });
             const chat = await reqJson(member, "POST", "/api/ai/chat/stream", { message: "Hi" });
             expect(await chat.text()).toContain("ordinary");
+            const queued = await reqJson(member, "POST", "/api/ai/tasks", {
+                kind: "chat", requestKey: "queued", confirmUnknownCost: true,
+                payload: { message: "background", interactiveChat: true },
+            });
+            expect(queued.status).toBe(403);
             expect((await service.tasks.usage(TEST_USER.id)).affectedModels).toMatchObject([{ providerId: provider.id, modelId: "chat" }]);
             expect((await logo()).status).toBe(403);
             expect((await reqJson(member, "PUT", path, confirm)).status).toBe(403);
@@ -2538,10 +2411,6 @@ test("旧共享服务商保留即时对话，确认前拒绝图片派发，旧�
             expect((await reqJson(app, "PUT", path, confirm)).status).toBe(409);
             expect(sent).toBe(0);
             await expectOk(await reqJson(app, "PUT", path, { ...confirm, expectedUpdatedAt: changed.updatedAt }));
-            vi.stubEnv("AI_ROLLOUT", "models=send,images=read");
-            expect((await logo()).status).toBe(403);
-            expect(sent).toBe(0);
-            vi.stubEnv("AI_ROLLOUT", undefined);
             expect((await logo()).status).toBe(200);
             expect(sent).toBe(1);
         });

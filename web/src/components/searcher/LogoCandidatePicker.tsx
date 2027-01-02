@@ -132,7 +132,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
             <SettingsRow
                 title={session.effectiveReference ? "编辑模型" : "生成模型"}
                 labelFor="ai-model-select"
-                message={session.permissionHint || (session.staleSelection ? "原模型已不可用，请重新选择。" : undefined)}
+                message={session.staleSelection ? "原模型已不可用，请重新选择。" : undefined}
                 messageId="ai-model-hint"
                 description={!models.length ? (
                     <>
@@ -311,7 +311,7 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={busy || !!session.permissionHint || !session.selectedId ||
+                    disabled={busy || !session.selectedId ||
                         !session.siteName.trim() ||
                         (isPromptCustomized && !effectivePrompt.trim())}
                     onClick={session.promptGenerateConfirm}
@@ -413,8 +413,8 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                 <DialogTitle>生成 AI 图标</DialogTitle>
                                 <DialogDescription>
                                     {confirmSnapshot.reviewedProtocol
-                                        ? "旧图标偏好与模型协议不同，请核对下方协议。下一步确认费用。"
-                                        : "请核对接收方、提示词和图片数量。下一步确认费用。"}
+                                        ? "旧图标偏好与模型协议不同，请核对下方协议，确认后将直接开始生成。"
+                                        : "请核对接收方、提示词和图片数量，确认后将直接开始生成。"}
                                 </DialogDescription>
                             </DialogHeader>
                             <div className="flex flex-col gap-2 min-h-0 overflow-y-auto py-1 text-[length:var(--font-body-size)] text-[var(--foreground)]">
@@ -499,10 +499,10 @@ export function LogoCandidatePicker({ session }: { session: LogoSession }) {
                                     type="button"
                                     variant="default"
                                     data-agent-confirm="核对图标接收方、生成参数和参考图后继续"
-                                    disabled={busy || !!session.permissionHint}
+                                    disabled={busy}
                                     onClick={() => void session.executeGenerate(confirmSnapshot)}
                                 >
-                                    {confirmSnapshot.reviewedProtocol ? "使用模型协议并继续" : "继续确认费用"}
+                                    {confirmSnapshot.reviewedProtocol ? "使用模型协议并继续" : "确认生成"}
                                 </Button>
                             </DialogFooter>
                         </>

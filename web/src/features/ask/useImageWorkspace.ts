@@ -35,7 +35,7 @@ interface StudioState {
     binding?: { file: File; scope: ImageRecoveryScope; configurationId: string; modelPk: string; sourceId: string; conversationId: string };
     preview?: string;
     pending?: ImageIntent;
-    phase?: "authorizing" | "uploading" | "submitting" | "verifying";
+    phase?: "uploading" | "submitting" | "verifying";
     error?: string;
     lost?: { file: boolean; pending: boolean };
     editing: boolean;

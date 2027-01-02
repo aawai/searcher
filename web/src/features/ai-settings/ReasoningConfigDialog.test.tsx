@@ -1,12 +1,11 @@
 import { EscapeLayerProvider } from "../../components/ui/escape-layer-stack.tsx";
 import { expect, test, vi } from "vitest";
-import { aiStage, type AiRollout } from "@shared/ai/rollout.ts";
 import { purposes, type CapabilityMatrix } from "@shared/ai/capability.ts";
 import type { AiModelDto } from "@shared/ai/types.ts";
 import { ConfirmedAccountProvider } from "../../app/confirmed-account.tsx";
 import { bindApiAccount } from "../../lib/api.ts";
-import { createDeferred } from "../../lib/deferred.ts";
 import { okEnvelopeResponse, requestPath, withMockFetch } from "../../testing/helpers.ts";
+import { createDeferred } from "../../lib/deferred.ts";
 import { withMounted } from "../../testing/react.ts";
 
 const model: AiModelDto = {
@@ -21,18 +20,14 @@ function button(document: Document, name: string) {
     return Array.from(document.querySelectorAll("button")).find((el) => el.textContent?.trim() === name);
 }
 
-const focus = () => { window.dispatchEvent(new window.Event("focus")); };
-
-test("权限加载、失败重试、保存前撤权及恢复只提交实际修改", async () => {
-    const first = createDeferred<Response>();
+test("只提交实际修改，失去管理权时禁止提交，切换账户后清空草稿", async () => {
     const save = vi.fn(async () => null);
-    let rollout = () => first.promise;
-    await withMockFetch(async () => rollout(), () => withMounted(async (ctx) => {
+    await withMounted(async (ctx) => {
         // UI primitives require the DOM installed by withMounted.
         const { ReasoningConfigDialog } = await import("./ReasoningConfigDialog.tsx");
-        const render = (owner: string) => ctx.render(
+        const render = (owner: string, manageable = true) => ctx.render(
             <EscapeLayerProvider><ConfirmedAccountProvider owner={owner}>
-                <ReasoningConfigDialog open model={model} working={false} onSave={save}
+                <ReasoningConfigDialog open model={model} manageable={manageable} working={false} onSave={save}
                     onRefresh={async () => {}} onRevert={vi.fn()} onClose={vi.fn()} />
             </ConfirmedAccountProvider></EscapeLayerProvider>,
         );
@@ -40,51 +35,26 @@ test("权限加载、失败重试、保存前撤权及恢复只提交实际修�
         const generation = () => ctx.document.querySelector<HTMLElement>('[aria-label="生成图片"]')!;
         const click = (name: string) => ctx.actFlush(() => button(ctx.document, name)!.click());
         await render("one");
-        expect(text()).toContain("正在获取模型权限");
-        await ctx.actFlush(() => first.reject(new Error("offline")));
-        expect(text()).toContain("权限获取失败");
-        expect(button(ctx.document, "保存")).toBeUndefined();
-        rollout = async () => okEnvelopeResponse(aiStage("write"));
-        await click("重试");
-        expect(text()).toContain("不允许发送验证请求");
         expect(text()).not.toContain("推荐：");
         await click("保存");
         expect(save).not.toHaveBeenCalled();
         await ctx.actFlush(() => generation().click());
         expect(generation().getAttribute("aria-checked")).toBe("true");
-        rollout = async () => okEnvelopeResponse({ ...aiStage("read"), reason: "account" });
-        await click("保存");
-        expect(save).not.toHaveBeenCalled();
-        expect(text()).toContain("当前账户仅允许查看");
+        await render("one", false);
+        expect(button(ctx.document, "保存")).toBeUndefined();
+        expect(text()).toContain("共享模型仅管理员可配置和验证");
         expect(text()).toContain("更改尚未提交");
         expect(button(ctx.document, "恢复自动")).toBeUndefined();
-        rollout = async () => okEnvelopeResponse(aiStage("send"));
-        await ctx.actFlush(focus);
-        rollout = async () => okEnvelopeResponse({ models: "send" });
-        await click("保存");
-        expect(save).not.toHaveBeenCalled();
-        expect(text()).toContain("权限获取失败");
-        rollout = async () => okEnvelopeResponse(aiStage("write"));
-        await click("重试");
+        await render("one");
         await click("保存");
         expect(save).toHaveBeenCalledWith("image", undefined, undefined, { supportsImageGeneration: true });
-        rollout = async () => { throw new Error("offline"); };
-        await click("保存");
-        expect(text()).toContain("权限获取失败");
-        expect(save).toHaveBeenCalledTimes(1);
-        rollout = async () => okEnvelopeResponse(aiStage("write"));
-        await click("重试");
-        const delayed = createDeferred<Response>();
-        rollout = () => delayed.promise;
-        await click("保存");
         await render("two");
         expect(generation().getAttribute("aria-checked")).toBe("false");
-        await ctx.actFlush(() => delayed.resolve(okEnvelopeResponse(aiStage("send"))));
         expect(save).toHaveBeenCalledTimes(1);
-    }));
+    });
 });
 
-test("图片权限单独控制两项验证，待确认共享用量禁止验证，验证直接提交无需费用弹窗", async () => {
+test("待确认共享用量禁止验证，确认后可按模型能力逐项验证图片、对话与工具", async () => {
     const mixed = {
         ...model, supportsText: true, supportsStreaming: true, configurationId: "c".repeat(64),
         supportsImageGeneration: true, supportsImageEditing: true,
@@ -94,11 +64,9 @@ test("图片权限单独控制两项验证，待确认共享用量禁止验证�
             availability: purpose === "chat" ? "tentative" : "available",
         }])) as CapabilityMatrix,
     };
-    let policy: AiRollout = { ...aiStage("send"), images: "read" };
     const calls: string[] = [];
     bindApiAccount("one");
     await withMockFetch(async (url) => {
-        if (requestPath(url) === "/api/ai/rollout") return okEnvelopeResponse(policy);
         calls.push(requestPath(url));
         return okEnvelopeResponse({ status: "succeeded", attempts: calls.length === 4 ? [{ receiptConflict: true }] : [] });
     }, () => withMounted(async (ctx) => {
@@ -113,6 +81,11 @@ test("图片权限单独控制两项验证，待确认共享用量禁止验证�
         const verify = (name: string) => ctx.document.querySelector<HTMLElement>(`[aria-label="验证${name}"]`);
         const start = () => ctx.actFlush(() => Array.from(ctx.document.querySelectorAll("button"))
             .find((button) => button.textContent?.includes("逐项验证（"))!.click());
+        await render(true);
+        expect(verify("对话")).toBeNull();
+        expect(verify("生成图片")).toBeNull();
+        expect(verify("编辑图片")).toBeNull();
+        expect(ctx.document.body.textContent).toContain("管理员确认共享用量后才能验证");
         await render(false);
         const checks = ctx.mustQuery('[data-ai-action="capability-checks"]');
         expect(checks.closest("details")!.open).toBe(false);
@@ -123,22 +96,9 @@ test("图片权限单独控制两项验证，待确认共享用量禁止验证�
         expect(ctx.document.body.textContent).toContain("可尝试");
         expect(ctx.document.body.textContent).toContain("未验证");
         expect(ctx.document.body.textContent).not.toContain("验证通过");
-        expect(verify("生成图片")).toBeNull();
-        expect(verify("编辑图片")).toBeNull();
-        policy = aiStage("send");
-        await ctx.actFlush(focus);
         expect(verify("编辑图片")).not.toBeNull();
         await ctx.actFlush(() => verify("生成图片")!.click());
         expect(calls).toEqual([]);
-        policy = { ...aiStage("send"), images: "write" };
-        await start();
-        expect(calls).toEqual([]);
-        expect(verify("生成图片")).toBeNull();
-        await render(true);
-        expect(verify("对话")).toBeNull();
-        expect(ctx.document.body.textContent).toContain("管理员确认共享用量后才能验证");
-        await render(false);
-        await ctx.actFlush(() => verify("对话")!.click());
         await start();
         expect(calls).toEqual(["/api/ai/capability-checks"]);
         await ctx.actFlush(() => verify("对话")!.click());
@@ -157,7 +117,7 @@ test("图片权限单独控制两项验证，待确认共享用量禁止验证�
 });
 
 test("纯图片模型不验证依赖对话的能力；原生协议与未声明的推理档位不伪造设置", () =>
-    withMockFetch(async () => okEnvelopeResponse(aiStage("send")), () => withMounted(async ctx => {
+    withMounted(async ctx => {
         const { ReasoningConfigDialog } = await import("./ReasoningConfigDialog.tsx");
         const render = (item: AiModelDto) => ctx.render(<EscapeLayerProvider><ConfirmedAccountProvider owner="one">
             <ReasoningConfigDialog open model={item} working={false} onRefresh={async () => {}}
@@ -178,10 +138,10 @@ test("纯图片模型不验证依赖对话的能力；原生协议与未声明�
         await render({ ...thinking, id: "compatible", protocol: "openai-compatible" });
         expect(ctx.document.body.textContent).toContain("未提供强度档位");
         expect(ctx.mustQuery('[aria-label="低"]').getAttribute("aria-checked")).toBe("false");
-    })));
+    }));
 
 test("能力建议仅填入本地草稿，可调整档位、取消或只保存变化", () =>
-    withMockFetch(async () => okEnvelopeResponse(aiStage("write")), () => withMounted(async ctx => {
+    withMounted(async ctx => {
         const { ReasoningConfigDialog } = await import("./ReasoningConfigDialog.tsx");
         const save = vi.fn(async () => null);
         const close = vi.fn();
@@ -251,10 +211,10 @@ test("能力建议仅填入本地草稿，可调整档位、取消或只保存�
         await click("填入建议");
         await click("保存");
         expect(save).toHaveBeenLastCalledWith("other", undefined, undefined, { supportsVision: true });
-    })));
+    }));
 
 test("草稿与新配置冲突时保留本地内容，明确加载后才采用新配置", () =>
-    withMockFetch(async () => okEnvelopeResponse(aiStage("write")), () => withMounted(async ctx => {
+    withMounted(async ctx => {
         const { ReasoningConfigDialog } = await import("./ReasoningConfigDialog.tsx");
         const save = vi.fn(async () => null);
         const render = (id: string) => ctx.render(<EscapeLayerProvider><ConfirmedAccountProvider owner="one">
@@ -271,10 +231,10 @@ test("草稿与新配置冲突时保留本地内容，明确加载后才采用�
         await ctx.actFlush(() => ctx.mustQuery('[data-ai-action="reload-capabilities"]').click());
         expect(generation().getAttribute("aria-checked")).toBe("false");
         expect(save).not.toHaveBeenCalled();
-    })));
+    }));
 
 test("收起高级能力也能定位缺失的推理档位，修复后保存失败仍保留选择", () =>
-    withMockFetch(async () => okEnvelopeResponse(aiStage("write")), () => withMounted(async ctx => {
+    withMounted(async ctx => {
         const { ReasoningConfigDialog } = await import("./ReasoningConfigDialog.tsx");
         const save = vi.fn(async () => "保存冲突");
         await ctx.render(<EscapeLayerProvider><ConfirmedAccountProvider owner="one">
@@ -297,14 +257,14 @@ test("收起高级能力也能定位缺失的推理档位，修复后保存失�
         expect(save).toHaveBeenCalledOnce();
         expect(ctx.mustQuery('[role="alert"]').textContent).toContain("保存冲突");
         expect(low.getAttribute("aria-checked")).toBe("true");
-    })));
+    }));
 
 test("恢复自动先说明影响，单项与整项分开提交", async () => {
     const onRevert = vi.fn(async () => null);
     const configured = { ...model, supportsImageGeneration: true, fields: {
         imageGeneration: { value: true, source: "manual", version: "1", updatedAt: 100 },
     } };
-    await withMockFetch(async () => okEnvelopeResponse(aiStage("write")), () => withMounted(async (ctx) => {
+    await withMounted(async (ctx) => {
         const { ReasoningConfigDialog } = await import("./ReasoningConfigDialog.tsx");
         await ctx.render(<EscapeLayerProvider><ConfirmedAccountProvider owner="owner">
             <ReasoningConfigDialog open model={configured} working={false} defaults={{ imageGeneration: configured.id }}
@@ -324,7 +284,7 @@ test("恢复自动先说明影响，单项与整项分开提交", async () => {
         await ctx.actFlush(() => item!.click(), 20);
         await click("确认恢复自动");
         expect(onRevert).toHaveBeenLastCalledWith(model.id, "imageGeneration");
-    }));
+    });
 });
 
 test("连接明确否定的能力在编辑框中禁用并展示原因", async () => {
@@ -344,7 +304,7 @@ test("连接明确否定的能力在编辑框中禁用并展示原因", async ()
             deprecated: { source: "provider", value: true, version: "1", updatedAt: 1 },
         },
     };
-    await withMockFetch(async () => okEnvelopeResponse(aiStage("write")), () => withMounted(async (ctx) => {
+    await withMounted(async (ctx) => {
         const { ReasoningConfigDialog } = await import("./ReasoningConfigDialog.tsx");
         await ctx.render(<EscapeLayerProvider><ConfirmedAccountProvider owner="owner">
             <ReasoningConfigDialog open model={deniedModel} working={false}
@@ -365,7 +325,7 @@ test("连接明确否定的能力在编辑框中禁用并展示原因", async ()
         expect(text).toContain("输入上限");
         expect(text).toContain("弃用状态");
         expect(text).toContain("可能过期");
-    }));
+    });
 });
 
 
@@ -373,7 +333,7 @@ test("保存别名后仅重置能力草稿，保留未提交的费率及其原�
     const manual = { kind: "metered", currency: "CNY", unit: "1M", prices: { input: "1" } };
     const writes: unknown[] = [];
     return withMockFetch(async (url, options) => {
-        if (!requestPath(url).endsWith("/pricing")) return okEnvelopeResponse(aiStage("write"));
+        if (!requestPath(url).endsWith("/pricing")) return okEnvelopeResponse({});
         if (options?.method === "PATCH") writes.push(JSON.parse(String(options.body)));
         return okEnvelopeResponse({ revision: "price-v1", manual, effective: null, automatic: null });
     }, () => withMounted(async ctx => {

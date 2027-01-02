@@ -1,4 +1,3 @@
-import { rollout } from "./rollout.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { SESSION_REVOKED } from "../auth/service.ts";
 import type {
@@ -450,8 +449,7 @@ export class ChatTaskExecutor implements TaskExecutor {
         const encoder = new TextEncoder();
         let attached = false,
             closed = false;
-        const allowDetach = !request.entry && request.historyEnabled !== false &&
-            rollout(userId).chat === "send";
+        const allowDetach = !request.entry && request.historyEnabled !== false;
         let sink!: ReadableStreamDefaultController<Uint8Array>;
         const readable = new ReadableStream<Uint8Array>({
             start(controller) {
@@ -465,8 +463,12 @@ export class ChatTaskExecutor implements TaskExecutor {
                 if (!attached) return;
                 const { taskId } = task;
                 this.#live.delete(taskId);
-                if (reason !== SESSION_REVOKED && allowDetach && rollout(userId).chat === "send" &&
-                    (!request.conversationId || await streams.historyEnabled(userId, request.conversationId)))
+                if (
+                    reason !== SESSION_REVOKED &&
+                    allowDetach &&
+                    (!request.conversationId || await streams.historyEnabled(userId, request.conversationId)) &&
+                    !(await streams.sharedUsagePending(task.providerId))
+                )
                     return;
                 await tasks.cancel(userId, taskId);
             },

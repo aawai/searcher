@@ -416,7 +416,7 @@ test.each(["history", "temporary", "switch", "existing", "queued-stop", "existin
     expect(images).toBe(0);
 });
 
-test("文本模型只建议生图，独立入口和确认入口分别调用所选图片模型，回退后可下载", async () => {
+test("文本模型只建议生图，独立入口和确认入口分别调用所选图片模型，刷新后可下载", async () => {
     using _key = scopedEnv("ENCRYPTION_KEY", "ai-evolution-local", {
         keepExisting: true,
     });
@@ -545,15 +545,13 @@ test("文本模型只建议生图，独立入口和确认入口分别调用所�
         },
     );
     await runE2eStep(
-        "read-only rollback keeps originals accessible",
+        "reopening the gallery downloads originals without regenerating",
         async () => {
-            using _hold = scopedEnv("AI_ROLLOUT", "*=read");
             await page.reload();
             await action(page, "image-gallery").click();
             const gallery = dialog(page).locator("[data-ask-gallery-image]");
             await gallery.nth(1).waitFor();
             expect(await gallery.count()).toBe(2);
-            expect(await action(page, "image-create").count()).toBe(0);
             await gallery.first().click();
             const file = await dialog(page)
                 .locator("a[download]")

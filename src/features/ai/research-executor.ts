@@ -1,5 +1,3 @@
-import { permitted } from "@shared/ai/rollout.ts";
-import { rollout } from "./rollout.ts";
 import { requireFinalResponse } from "./accepted-response.ts";
 import { guardDispatchModel } from "./dispatch-model.ts";
 import type { DatabaseSync } from "node:sqlite";
@@ -601,8 +599,7 @@ export function researchExecutor(
                                 throw changed();
                             s.paused = false;
                             persist(db, userId, taskId, s);
-                            const policy = rollout(userId);
-                            if (s.evidence.length && permitted(policy, "research", "write") && permitted(policy, "artifacts", "write"))
+                            if (s.evidence.length)
                                 saveReport(db, userId, taskId, now(), "commit");
                         },
                     };

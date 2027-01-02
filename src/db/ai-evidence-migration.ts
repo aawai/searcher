@@ -137,12 +137,15 @@ export function repairLegacyCapabilityChecks(db: DatabaseSync) {
     const bind = db.prepare("UPDATE ai_capability_checks SET configuration_id=? WHERE model_pk=? AND purpose=?");
     for (const row of db.prepare(
         "SELECT DISTINCT p.* FROM ai_providers p INNER JOIN ai_models m ON m.provider_id=p.id INNER JOIN ai_capability_checks c ON c.model_pk=m.id",
-    ).iterate()) {
+    ).all()) {
         const provider = providerRow(row);
         for (const item of models.all(provider.id)) {
             const model = modelRow(item);
             for (const previous of checks.all(model.id)) {
                 const check = checkRow(previous);
+                // nativeWebSearch has identical string binding shapes pre/post 0076,
+                // and legacyWebMode intentionally ignores connection denials.
+                if (check.purpose === "nativeWebSearch") continue;
                 const next = migrateCheckId(provider, model, check, model.metadataJson);
                 if (next && next !== check.configurationId) bind.run(next, model.id, check.purpose);
             }

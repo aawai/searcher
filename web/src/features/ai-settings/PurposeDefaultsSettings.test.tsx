@@ -10,23 +10,21 @@ import {
 } from "../../testing/helpers.ts";
 
 import { ConfirmedAccountProvider } from "../../app/confirmed-account.tsx";
-import { aiStage } from "@shared/ai/rollout.ts";
 
-test("read-only hidden defaults are stale rather than inherited", async () => {
+test("空间内隐藏的默认模型显示为已失效，而不是沿用个人设置", async () => {
     await withMockFetch(
-        async (url) => okEnvelopeResponse(requestPath(url) === "/api/ai/rollout"
-            ? { ...aiStage("send"), spaces: "read" }
-            : { models: [], defaults: { tools: "" } }),
+        async () => okEnvelopeResponse({ models: [], defaults: { tools: "" } }),
         () => withMounted(async (ctx) => {
             // UI primitives need the DOM installed by withMounted.
             const { PurposeDefaultsSettings } = await import("./PurposeDefaultsSettings.tsx");
             await ctx.render(
-                <ConfirmedAccountProvider owner="owner">
-                    <PurposeDefaultsSettings spaceId="space" />
-                </ConfirmedAccountProvider>,
+                <EscapeLayerProvider>
+                    <ConfirmedAccountProvider owner="owner">
+                        <PurposeDefaultsSettings spaceId="space" />
+                    </ConfirmedAccountProvider>
+                </EscapeLayerProvider>,
             );
             await ctx.actFlush(() => flushMicrotasks(8));
-            expect(ctx.host.textContent).toContain("当前空间仅允许查看");
             expect(ctx.host.textContent).toContain("已失效");
             expect(ctx.host.textContent).toContain("沿用个人设置");
         }),
@@ -61,9 +59,8 @@ test.each([false, true])("对话不可自动选用时工具偏好失效，不影
 });
 
 
-test("选定图片用途时空间已撤权，不修改偏好", async () => {
-    let allow = true;
-    const writes: string[] = [];
+test("空间内选择图片用途只修改该空间的默认模型", async () => {
+    const writes: unknown[] = [];
     const image = {
         id: "img", displayName: "Studio",
         capabilityStates: Object.fromEntries(
@@ -71,10 +68,10 @@ test("选定图片用途时空间已撤权，不修改偏好", async () => {
         ),
     };
     await withMockFetch(async (url, init) => {
-        if (requestPath(url) === "/api/ai/rollout") {
-            return okEnvelopeResponse({ ...aiStage("write"), spaces: allow ? "write" : "read" });
+        if (init?.method === "PATCH") {
+            writes.push({ path: requestPath(url), body: JSON.parse(String(init.body)) });
+            return okEnvelopeResponse({ models: [image], defaults: { imageGeneration: image.id } });
         }
-        if (init?.method === "PATCH") writes.push(requestPath(url));
         return okEnvelopeResponse({ models: [image], defaults: {} });
     }, () => withMounted(async (ctx) => {
         // UI primitives need the DOM installed by withMounted.
@@ -91,9 +88,11 @@ test("选定图片用途时空间已撤权，不修改偏好", async () => {
         await ctx.actFlush(() => select.click());
         const option = Array.from(ctx.document.querySelectorAll<HTMLElement>('[role="option"]'))
             .find((item) => item.textContent?.includes("Studio"));
-        allow = false;
         await ctx.actFlush(() => option!.click());
-        expect(ctx.host.textContent).toContain("当前空间仅允许查看");
-        expect(writes).toEqual([]);
+        expect(writes).toEqual([{
+            path: "/api/ai/model-defaults",
+            body: { purpose: "imageGeneration", spaceId: "space", modelPk: image.id },
+        }]);
+        expect(select.textContent).toContain("Studio");
     }));
 });

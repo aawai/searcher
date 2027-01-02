@@ -177,7 +177,6 @@ export interface UseAskStreamOptions {
     toolsConfig: ToolsConfig;
     generationConfig: GenerationConfig;
     generationEpochRef?: React.MutableRefObject<number>;
-    canDetach?: boolean;
     onTemporaryLease?: (
         conversationId: string,
         lease: { id: string; expiresAt: number },
@@ -740,8 +739,7 @@ export function useAskStream(options: UseAskStreamOptions): UseAskStreamResult {
                 currentConversation?.conversation.historyEnabled ??
                 recipient?.historyEnabled ??
                 opts.newConvHistoryEnabled;
-            const canDetach = Boolean(opts.canDetach) &&
-                effectiveHistoryEnabled &&
+            const canDetach = effectiveHistoryEnabled &&
                 recipient?.historyEnabled !== false &&
                 !(recipient?.entry ?? sendOptions?.entry);
             let boundId: string | undefined;

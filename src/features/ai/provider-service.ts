@@ -63,7 +63,6 @@ import type {
     UpdateModelInput,
     UpdateProviderInput,
 } from "./types.ts";
-import { needsSharedApproval, requireStage } from "./rollout.ts";
 import { normalizeBaseUrl } from "./client.ts";
 import { digest } from "./task-state.ts";
 import { mergeConnectionEvidence, pickRecommendedDefaultModel, suggestsImageGeneration } from "./provider-catalog-rules.ts";
@@ -218,7 +217,7 @@ export class AiProviderService {
             discoveryMode: (r.discoveryMode as DiscoveryMode) ?? "auto",
             enabled: r.enabled,
             ...(r.manualOnly && { manualOnly: true }),
-            ...(r.scope === "system" && r.sharedUsagePending && needsSharedApproval() && { sharedUsagePending: true }),
+            ...(r.scope === "system" && r.sharedUsagePending && { sharedUsagePending: true }),
             createdAt: r.createdAt,
             updatedAt: r.updatedAt,
         };
@@ -524,7 +523,6 @@ export class AiProviderService {
     }
 
     async previewExisting(userId: string, providerId: string, expectedUpdatedAt: number, isAdmin = false) {
-        requireStage(userId, "models", "write");
         const { previous, before, defaults } = await this.#store.read(async db => {
             const previous = await this.#reviewedProvider(db, userId, providerId, expectedUpdatedAt, isAdmin);
             const { revision } = await this.#providerState(db, previous);
@@ -533,7 +531,6 @@ export class AiProviderService {
         const key = await readProviderKey(previous, this.#encryptionKey);
         const catalog = await this.#discoverModels(previous.baseUrl, key, previous);
         return this.#store.read(async db => {
-            requireStage(userId, "models", "write");
             const provider = await this.#requireUnchangedProvider(db, providerId, previous.updatedAt);
             const { rows, rates, revision } = await this.#providerState(db, provider);
             if (before !== revision) throw new AiServiceError("模型配置已更改，请重新识别", 409);
@@ -557,10 +554,8 @@ export class AiProviderService {
     }
 
     async applyExisting(userId: string, providerId: string, input: ApplyProviderPreview, isAdmin = false) {
-        requireStage(userId, "models", "write");
         const provider = await this.#store.read(db => this.#requireEditableProvider(db, providerId, userId, isAdmin, "无权操作系统级服务商"));
         return this.#setups.apply(userId, provider, input, this.#now(), snapshot => this.#writeConfiguration(async db => {
-            requireStage(userId, "models", "write");
             const current = await this.#requireUnchangedProvider(db, providerId, provider.updatedAt);
             const state = await this.#providerState(db, current);
             if (!snapshot || snapshot.revision !== state.revision) throw new AiServiceError("模型配置已更改，请重新识别", 409);
@@ -577,13 +572,11 @@ export class AiProviderService {
     }
 
     async addManualModels(userId: string, providerId: string, input: { manualModels: ModelChoice[]; requestKey?: string; expectedUpdatedAt: number }, isAdmin = false) {
-        requireStage(userId, "models", "write");
         const provider = await this.#store.read(db => this.#reviewedProvider(db, userId, providerId, input.expectedUpdatedAt, isAdmin));
         input = normalizeManualSelection(input, provider.protocol);
         const catalog = manualCatalog(input.manualModels, provider);
         return this.#setups.apply(userId, provider, { ...input, requestKey: input.requestKey ?? crypto.randomUUID() }, this.#now(), () =>
             this.#writeConfiguration(async db => {
-                requireStage(userId, "models", "write");
                 const current = await this.#requireUnchangedProvider(db, providerId, provider.updatedAt);
                 const rows = await db.select().from(aiModels).where(eq(aiModels.providerId, providerId)).all();
                 await this.#syncDiscoveredModels(db, current, catalog, this.#now(), { userId, input, rows });
@@ -665,8 +658,6 @@ export class AiProviderService {
         const connection = providerConnection(input, isAdmin);
         input = normalizeManualSelection(input, connection.protocol);
         const { apiKey, ...fields } = connection;
-        const customized = input.changes || input.manualModels || input.generationDefault || input.editingDefault;
-        if (customized) requireStage(userId, "models", "write");
         return this.#setups.apply(userId, connection, input, this.#now(), async (snapshot) => {
             const catalog = input.manualModels ? manualCatalog(input.manualModels, fields) :
                 snapshot?.catalog ?? await this.#discoverModels(fields.baseUrl, apiKey, fields);
@@ -682,7 +673,6 @@ export class AiProviderService {
                 createdAt: now, updatedAt: now,
             };
             return this.#writeConfiguration(async (db) => {
-                if (customized) requireStage(userId, "models", "write");
                 if (snapshot && snapshot.revision !== await this.#connectionRevision(db, userId, row.scope as ProviderScope, row.baseUrl))
                     throw new AiServiceError("服务商列表已更改，请重新获取模型后确认", 409);
                 if (input.generationDefault || input.editingDefault) {
@@ -731,7 +721,6 @@ export class AiProviderService {
             throw new AiServiceError("服务地址或认证协议已变更，请重新填写 API Key", 400);
         if (authMode === "none") validateAuth(baseUrl, protocol, authMode, input.apiKey?.trim() ?? "");
         if (input.approveSharedUsage) {
-            requireStage(userId, "models", "write");
             if (!isAdmin || existing.scope !== "system" || nextScope !== "system")
                 throw new AiServiceError("仅管理员可以确认系统共享用途", 403);
             if (input.expectedUpdatedAt !== existing.updatedAt || !existing.sharedUsagePending)
@@ -759,7 +748,6 @@ export class AiProviderService {
                 providerId,
                 existing.updatedAt,
             );
-            if (input.approveSharedUsage) requireStage(userId, "models", "write");
             const sharedUsagePending = nextScope === "system" && current.sharedUsagePending && !input.approveSharedUsage;
             const now = Math.max(this.#now(), current.updatedAt + 1);
             if (
@@ -1036,13 +1024,6 @@ export class AiProviderService {
         input: UpdateModelInput,
         isAdmin = false,
     ): Promise<AiModelDto> {
-        const editsCapabilities = input.resetCapabilities || input.reset || input.convertToManual ||
-            input.alias !== undefined || input.displayName !== undefined || input.isDefault !== undefined || input.supportsText !== undefined ||
-            input.supportsTools !== undefined || input.supportsVision !== undefined ||
-            input.supportsImageGeneration !== undefined || input.supportsImageEditing !== undefined ||
-            input.imageProtocol !== undefined || input.reasoningOverride !== undefined ||
-            input.nativeWebSearchMode !== undefined || input.metadataJson !== undefined;
-        if (editsCapabilities) requireStage(userId, "models", "write");
         const resetField = input.reset ?? (input.resetCapabilities ? "all" : undefined);
         const reset = resetField
             ? await this.#resetMetadata(userId, modelPk, isAdmin, resetField)
@@ -1083,7 +1064,6 @@ export class AiProviderService {
                 "普通用户无权修改系统模型的配置",
             );
 
-            if (editsCapabilities) requireStage(userId, "models", "write");
             return this.#writeModel(db, userId, provider, model, input, reset);
         });
     }
@@ -1406,8 +1386,6 @@ export class AiProviderService {
 
     async #saveDefault(db: ProviderDb, userId: string, purpose: ModelPurpose, modelPk: string, spaceId = "") {
         const t = aiPurposeDefaults;
-        requireStage(userId, "models", "write");
-        if (spaceId) requireStage(userId, "spaces", "write");
         await db.insert(t).values({ userId, spaceId, purpose, modelPk })
             .onConflictDoUpdate({ target: [t.userId, t.spaceId, t.purpose], set: { modelPk } }).run();
     }
@@ -1418,8 +1396,6 @@ export class AiProviderService {
         modelPk: string | null,
         spaceId?: string,
     ) {
-        requireStage(userId, "models", "write");
-        if (spaceId) requireStage(userId, "spaces", "write");
         await this.#store.run(async (db) => {
             if (spaceId) await requireSpace(db, userId, spaceId);
             const t = aiPurposeDefaults;

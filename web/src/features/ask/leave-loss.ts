@@ -4,7 +4,7 @@ export interface AskLoss {
     streaming: boolean;
     /** Signing out cancels pending work across the account, including other conversations. */
     backgroundWork?: boolean;
-    /** Inline entry or a rollout that does not permit continued execution. */
+    /** Inline entry stops when its window closes. */
     cancelOnLeave?: boolean;
     /** The shown conversation is temporary: it is deleted when released. */
     temporary: boolean;

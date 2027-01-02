@@ -33,7 +33,7 @@ import {
     AlertDialogFooter,
 } from "../../components/ui/alert-dialog.tsx";
 import { ImagePreviewDialog } from "./ImagePreviewDialog.tsx";
-import { useAiAccess, useAiScope } from "./ai-access.tsx";
+import { useAiScope } from "./ai-access.tsx";
 import { imageUrl, fileName, generatedSource, reusable, useImageReadRevocations, type ImageActions, type ImageVersion } from "./image-ui.ts";
 import type { RevokedImageIds } from "./useChatTasks.ts";
 
@@ -217,9 +217,8 @@ export function ImageDetail(props: DetailProps) {
 }
 
 function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied, viewOnly }: DetailProps & { viewOnly: boolean }) {
-    const can = useAiAccess();
     const { task: reusableTask, note: reuseNote, retry: retryReuse, denied } =
-        useImageReuse(part, actions, origin, !viewOnly && can("images", "send"));
+        useImageReuse(part, actions, origin, !viewOnly);
     // Task snapshots expire independently of saved images. Require a fresh
     // asset identity on every gallery visit; it never authorizes replaying a task.
     const [versions, setVersions] = useState<ImageVersion[]>();
@@ -227,10 +226,10 @@ function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied,
         v.messageId === (origin?.messageId ?? part.taskId) &&
         v.conversationId === (origin?.conversationId ?? actions.conversationId));
     const restricted = viewOnly || !verifiedImage;
-    const canWrite = !restricted && can("images", "write");
+    const canWrite = !restricted;
     const canReuse = () => !!reusableTask && (reusableTask.expiresAt === undefined || reusableTask.expiresAt > Date.now());
     const returnForAttachment = origin && part.sourceId?.startsWith("attachment:") && origin.conversationId !== actions.conversationId;
-    const canSource = canWrite && can("spaces", "write") && can("knowledge", "write");
+    const canSource = canWrite;
     const [save, setSave] = useState<"source" | "icon" | "document">();
     const [showVersions, setShowVersions] = useState(false);
     const [applying, setApplying] = useState(false);
@@ -368,7 +367,7 @@ function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied,
                 })}
             </div>
             <div className="image-studio-tools image-detail__tools">
-                {!restricted && can("images", "send") && (
+                {!restricted && (
                     <Button variant="default" onClick={() => actions.compose({
                         edit: true, prompt: "", sourceId: part.imageId, sourceTaskId: part.taskId,
                         sourceLabel: names.get(part.imageId) ?? `第 ${part.position} 张`, count: 1,
@@ -484,7 +483,7 @@ function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied,
                             ) : (
                                 <span>当前</span>
                             )}
-                            {version.id !== part.imageId && can("images", "send") && (
+                            {version.id !== part.imageId && (
                                 <Button onClick={() => actions.compose({
                                     edit: true, sourceId: version.id, sourceTaskId: version.messageId, sourceLabel: names.get(version.id), prompt: "", count: 1,
                                 })}>修改{names.get(version.id)}</Button>
@@ -501,7 +500,7 @@ function DetailView({ part, origin, actions, removed, revokedImageIds, onDenied,
             <p className="image-studio-meta">
                 {part.providerName} · {part.modelId} · {part.size} · {storage(part.bytes)}
             </p>
-            {!restricted && can("images", "send") && <p className="image-studio-meta">修改会保留原图并创建新版本。{canReuse() && canRegenerate && "重新生成是新任务，可能再次收费。"}</p>}
+            {!restricted && <p className="image-studio-meta">修改会保留原图并创建新版本。{canReuse() && canRegenerate && "重新生成是新任务，可能再次收费。"}</p>}
             <AlertDialog
                 open={!restricted && !!impact}
                 onOpenChange={(open) => {

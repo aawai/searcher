@@ -1,6 +1,5 @@
 import { useConversationKeys, useVisibleConversations } from "./useVisibleConversations.tsx";
 import { ConversationTime, useRepeatedTitles } from "./ConversationTime.tsx";
-import { useAiAccess } from "./ai-access.tsx";
 import {
     memo,
     type RefObject,
@@ -145,7 +144,6 @@ const ConversationSidebarItem = memo(function ConversationSidebarItem({
 }) {
     const [contextMenuOpen, setContextMenuOpen] = useState(false);
     const [dropdownMenuOpen, setDropdownMenuOpen] = useState(false);
-    const can = useAiAccess();
     const titleButtonRef = useRef<HTMLButtonElement>(null);
     const menuOpen = contextMenuOpen || dropdownMenuOpen;
     const titleSegments = useMemo(
@@ -184,44 +182,40 @@ const ConversationSidebarItem = memo(function ConversationSidebarItem({
                     />
                     <span>重命名</span>
                 </Item>
-                {can("chat", "write") && (
-                    <>
-                        <Item
-                            onClick={() =>
-                                onOrganize(
-                                    item,
-                                    "pinned",
-                                    item.pinnedAt == null,
-                                )
-                            }
-                        >
-                            {item.pinnedAt == null ? "置顶" : "取消置顶"}
-                        </Item>
-                        <Item
-                            onClick={() =>
-                                onOrganize(
-                                    item,
-                                    "favorite",
-                                    item.favoriteAt == null,
-                                )
-                            }
-                        >
-                            {item.favoriteAt == null ? "收藏对话" : "取消收藏"}
-                        </Item>
-                        <Item
-                            onClick={() =>
-                                onOrganize(
-                                    item,
-                                    "archived",
-                                    item.archivedAt == null,
-                                )
-                            }
-                        >
-                            {item.archivedAt == null ? "归档" : "取消归档"}
-                        </Item>
-                    </>
-                )}
-                {onMoveConversation && can("spaces", "write") && (
+                <Item
+                    onClick={() =>
+                        onOrganize(
+                            item,
+                            "pinned",
+                            item.pinnedAt == null,
+                        )
+                    }
+                >
+                    {item.pinnedAt == null ? "置顶" : "取消置顶"}
+                </Item>
+                <Item
+                    onClick={() =>
+                        onOrganize(
+                            item,
+                            "favorite",
+                            item.favoriteAt == null,
+                        )
+                    }
+                >
+                    {item.favoriteAt == null ? "收藏对话" : "取消收藏"}
+                </Item>
+                <Item
+                    onClick={() =>
+                        onOrganize(
+                            item,
+                            "archived",
+                            item.archivedAt == null,
+                        )
+                    }
+                >
+                    {item.archivedAt == null ? "归档" : "取消归档"}
+                </Item>
+                {onMoveConversation && (
                     <Item onClick={() => onMoveConversation(item.id)}>
                         移动到空间
                     </Item>

@@ -65,12 +65,10 @@ export function SessionToolActions({ session: s, select, text }: Props & {
 }) {
     return (
         <div className="ask-advanced-tools">
-            {(s.can("images", "send") || s.studio.dirty) && (
-                <Button variant="ghost" type="button" data-ask-action="image-create" disabled={!!s.view.side} onClick={() => {
-                    select(null);
-                    s.openImage("generate", s.studio.dirty ? undefined : text);
-                }}>{s.view.side ? "返回主线后可生成图片" : s.studio.dirty ? "继续创作" : "生成图片"}</Button>
-            )}
+            <Button variant="ghost" type="button" data-ask-action="image-create" disabled={!!s.view.side} onClick={() => {
+                select(null);
+                s.openImage("generate", s.studio.dirty ? undefined : text);
+            }}>{s.view.side ? "返回主线后可生成图片" : s.studio.dirty ? "继续创作" : "生成图片"}</Button>
             <Button type="button" variant="ghost" data-ask-action="workbench"
                 aria-label="快捷操作与片段" title="快捷操作与片段（/）" onClick={() => select("workbench")}>
                 <Slash size="1em" /> 模板与片段
@@ -268,7 +266,7 @@ function ChatNotices({ session: s, onReview }: Props & { onReview: () => void })
                                 data-ask-action="exclude-historical-images"
                                 onClick={s.capabilityGap.excludeHistoricalImages}
                             >
-                                忽略历史图片
+                                排除历史图片
                             </Button>
                         )}
                         {s.capabilityGap.openModelSettings && (
@@ -288,6 +286,7 @@ function ChatNotices({ session: s, onReview }: Props & { onReview: () => void })
                                 size="sm"
                                 variant="outline"
                                 data-ask-action="switch-capable-model"
+                                disabled={s.choice.saving}
                                 onClick={s.capabilityGap.switchToSuggested}
                             >
                                 切换为 {s.capabilityGap.suggestedModel.displayName}
@@ -305,8 +304,8 @@ function ChatNotices({ session: s, onReview }: Props & { onReview: () => void })
             {s.guard && !editor.checking && !s.guardIsCapabilityGap && (
                 <div role="status" className="ask-scope-status">
                     {s.guard}
-                    {s.clearReasoning && (
-                        <Button variant="ghost" size="sm" onClick={s.clearReasoning}>
+                    {s.clearReasoning && !s.capabilityGap && (
+                        <Button type="button" variant="ghost" size="sm" onClick={s.clearReasoning}>
                             清除推理档位
                         </Button>
                     )}
@@ -378,9 +377,9 @@ export function SessionNavigation({ session: s }: Props) {
         <div className="ask-session-navigation">
             {view.locatingLeaf && !side && <Button size="sm" variant="ghost" data-ask-action="cancel-leaf" onClick={view.back}>取消选择</Button>}
             {view.reviewing && <>
-                <span data-ask-reading-leaf={view.leaf} role="status">{s.can("chat", "write")
-                    ? "已选此回答，发送时切换分支" + (conversation?.summaryThroughId ? "并清除阶段摘要" : "")
-                    : "正在阅读其他分支，仅可在原分支发送"}</span>
+                <span data-ask-reading-leaf={view.leaf} role="status">
+                    {"已选此回答，发送时切换分支" + (conversation?.summaryThroughId ? "并清除阶段摘要" : "")}
+                </span>
                 <Button size="sm" variant="ghost" data-ask-action="return-branch" onClick={view.back}>返回原分支</Button>
             </> }
             {space && (

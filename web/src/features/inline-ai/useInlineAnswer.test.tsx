@@ -265,6 +265,7 @@ test("首页按实际模型推理档位和工具路由，每次提问重新应�
         return null;
     }
     let reasoning = "B", reasoningEffort = "high", documents = false;
+    let globalEffort: string | undefined;
     const requests: unknown[] = [];
     return withMockFetch(async (input, init) => {
         const path = requestPath(input);
@@ -272,6 +273,7 @@ test("首页按实际模型推理档位和工具路由，每次提问重新应�
             defaults: { chat: "A", reasoning, tools: "C" }, tools: { documents: true },
         });
         if (path === "/api/preferences") return okEnvelopeResponse({ aiGenerationDefaults: {
+            default: { reasoningEffort: globalEffort },
             models: { A: { reasoningEffort }, B: { maxTokens: 800 }, C: { reasoningEffort: "high" } },
             tools: { documents },
         } });
@@ -300,6 +302,12 @@ test("首页按实际模型推理档位和工具路由，每次提问重新应�
         await actFlush(() => answer.ask("关闭推理时探测失败仍可普通提问"));
         expect(requests[3]).toMatchObject({ modelId: "A" });
         expect(requests[3]).not.toHaveProperty("reasoningEffort");
+
+        reasoning = "B";
+        globalEffort = "high";
+        await actFlush(() => answer.ask("单模型关闭推理优先于全局高推理，不改投专项模型"));
+        expect(requests[4]).toMatchObject({ modelId: "A" });
+        expect(requests[4]).not.toHaveProperty("reasoningEffort");
     }));
 });
 
@@ -436,5 +444,49 @@ test("首页纯文本非工具模型在模型列表刷新完成后仍启用外�
         expect(sends).toHaveLength(1);
         expect(sends[0].tools).toEqual({ webSearch: true });
         expect(sends[0].inheritedTools).toEqual(["webSearch"]);
+    }));
+});
+
+test("首页 Gemini 原生联网与文档检索冲突时拦截发送并提示错误", async () => {
+    const owner = new AiHandoff("owner");
+    const gemini = {
+        ...chatModel,
+        id: "gem", modelId: "gemini-2.5-pro", providerId: "provider", configurationId: "same",
+        isDefault: true, supportsTools: true, nativeWebSearchMode: "gemini_native" as const,
+        fields: {
+            chat: { value: true, source: "provider", version: "1", updatedAt: 1 },
+            tools: { value: true, source: "provider", version: "1", updatedAt: 1 },
+            nativeWebSearch: { value: "gemini_native", source: "provider", version: "1", updatedAt: 1 },
+        },
+    };
+    let answer!: InlineAnswer;
+    function Home() {
+        const value = useInlineAnswer({ aiHandoff: owner, models: [gemini] });
+        useLayoutEffect(() => { answer = value; });
+        return null;
+    }
+    const sends: unknown[] = [];
+    await withMockFetch(async (input, init) => {
+        const path = requestPath(input);
+        if (path === "/api/ai/capabilities") {
+            return okEnvelopeResponse({
+                defaults: { chat: "gem", tools: "gem", nativeWebSearch: "gem" },
+                tools: { documents: true, apps: false, webSearch: false },
+                webSearch: { externalConfigured: false, externalProvider: null, preferNative: true },
+            });
+        }
+        if (path === "/api/preferences") {
+            return okEnvelopeResponse({ aiGenerationDefaults: { tools: { documents: true, webSearch: true } } });
+        }
+        if (path === "/api/ai/chat/stream") {
+            sends.push(init?.body);
+            return new Response(null, { status: 500 });
+        }
+        return okEnvelopeResponse({});
+    }, () => withMounted(async ({ render, actFlush }) => {
+        await render(<EscapeLayerProvider><Home /></EscapeLayerProvider>);
+        await actFlush(() => answer.ask("总结并联网"));
+        expect(sends).toEqual([]);
+        expect(answer.view?.failureReason).toContain("请在 AI 问答中选择支持本次请求的模型");
     }));
 });

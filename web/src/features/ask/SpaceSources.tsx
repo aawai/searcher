@@ -1,6 +1,5 @@
 import { Checkbox } from "../../components/ui/checkbox.tsx";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { useAiAccess } from "./ai-access.tsx";
 import {
     SOURCE_LIMITS as limits,
     type SourceCandidates,
@@ -672,11 +671,6 @@ function ImportPanel({
     );
 }
 
-function useCanImport() {
-    const can = useAiAccess();
-    return can("spaces", "write") && can("knowledge", "write");
-}
-
 export function SpaceSources({ spaceId, paused = false }: { spaceId: string; paused?: boolean }) {
     const epoch = useSourceEpoch();
     const base = spaceUrl(spaceId) + "/sources";
@@ -688,7 +682,7 @@ export function SpaceSources({ spaceId, paused = false }: { spaceId: string; pau
             : null,
         epoch,
     );
-    const canImport = useCanImport() && !resource.unavailable;
+    const canImport = !resource.unavailable;
     const [expanded, setAdding] = useState(false);
     const adding = canImport && expanded;
     const [view, setView] = useState<SourceVersion>();
@@ -926,7 +920,6 @@ export function SaveAnswerSource({
     text?: string;
     onClose?: () => void;
 }) {
-    const canImport = useCanImport();
     const [open, toggleOpen] = useState(!!onClose);
     function setOpen(value: boolean) {
         toggleOpen(value);
@@ -938,10 +931,9 @@ export function SaveAnswerSource({
     const [saving, setSaving] = useState(false);
     const [saved, setSaved] = useState(false);
     const spaces = useSpaceResource<SpaceSummary[]>(
-        canImport && open ? "/api/ai/spaces" : null,
+        open ? "/api/ai/spaces" : null,
         0,
     );
-    if (!canImport) return null;
     async function save() {
         setSaving(true);
         setError("");

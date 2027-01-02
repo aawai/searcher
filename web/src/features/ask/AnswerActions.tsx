@@ -1,5 +1,5 @@
 import { useCommittedRef } from "../../lib/use-committed-ref.ts";
-import { useAiAccess, useAiScope } from "./ai-access.tsx";
+import { useAiScope } from "./ai-access.tsx";
 import { createContext, isValidElement, useContext, useLayoutEffect, useMemo, useState } from "react";
 import { Ellipsis, Star, Quote } from "lucide-react";
 import type { ContextReference, ContextSelection } from "@shared/ai/context.ts";
@@ -127,38 +127,27 @@ function SaveOptions({ message, actions, selection, anchor }: {
     selection?: AnswerSelection;
     anchor?: DOMRect;
 }) {
-    const can = useAiAccess();
-    const writable = can("artifacts", "write");
-    const canImport = can("spaces", "write") && can("knowledge", "write");
     const exactSource = !selection || message.content.includes(selection.text);
     const choose = (kind: SaveKind) => actions.save(kind, message, selection);
     return (
         <DropdownMenuContent align="start" anchor={anchor && { x: anchor.left, y: anchor.bottom }} aria-label="保存到">
             <DropdownMenuItem data-ask-action="save-document" onSelect={() => choose("document")}>
-                {writable ? "存为文档" : "成果预览"}
+                存为文档
             </DropdownMenuItem>
-            {writable && (
-                <>
-                    <DropdownMenuItem onSelect={() => choose("todo")}>提取待办</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => choose("snippet")}>存为片段</DropdownMenuItem>
-                </>
-            )}
-            {canImport && (
-                <DropdownMenuItem disabled={!exactSource} onSelect={() => choose("material")}>
-                    加入资料
-                </DropdownMenuItem>
-            )}
-            {canImport && !exactSource && (
+            <DropdownMenuItem onSelect={() => choose("todo")}>提取待办</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => choose("snippet")}>存为片段</DropdownMenuItem>
+            <DropdownMenuItem disabled={!exactSource} onSelect={() => choose("material")}>
+                加入资料
+            </DropdownMenuItem>
+            {!exactSource && (
                 <DropdownMenuLabel>加入资料需选择连续原文</DropdownMenuLabel>
             )}
             {actions.history ? (
                 <>
                     <DropdownMenuSeparator />
-                    {can("chat", "write") && (
-                        <DropdownMenuItem onSelect={() => actions.flag(message, { favorite: !message.favoriteAt })}>
-                            {message.favoriteAt ? "取消收藏" : "收藏消息"}
-                        </DropdownMenuItem>
-                    )}
+                    <DropdownMenuItem onSelect={() => actions.flag(message, { favorite: !message.favoriteAt })}>
+                        {message.favoriteAt ? "取消收藏" : "收藏消息"}
+                    </DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => choose("memory")}>记忆与决定</DropdownMenuItem>
                     <DropdownMenuItem onSelect={() => choose("links")}>关联成果与决策</DropdownMenuItem>
                 </>
@@ -481,7 +470,6 @@ export function AnswerEvidence({ message }: { message: AiMessageDto }) {
     );
 }
 export function MessageActions({ message }: { message: AiMessageDto }) {
-    const can = useAiAccess();
     const [open, setOpen] = useState(false);
     const actions = useContext(ActionsContext);
     if (!actions || message.status === "streaming") return null;
@@ -491,7 +479,7 @@ export function MessageActions({ message }: { message: AiMessageDto }) {
         part.type === "image-pending" || part.type === "image-failed");
     return (
         <>
-            {canUse && can("chat", "send") && (
+            {canUse && (
                 <Button
                     variant="ghost"
                     size="icon"
@@ -528,17 +516,17 @@ export function MessageActions({ message }: { message: AiMessageDto }) {
                 </DropdownMenuTrigger>
                 {open && (
                     <DropdownMenuContent align="end">
-                        {assistant && canUse && can("chat", "send") && (
+                        {assistant && canUse && (
                             <DropdownMenuItem data-ask-action="side" onSelect={() => actions.select("side", message)}>
                                 单独讨论
                             </DropdownMenuItem>
                         )}
-                        {(!assistant || !canUse) && actions.history && can("chat", "write") && (
+                        {(!assistant || !canUse) && actions.history && (
                             <DropdownMenuItem onSelect={() => actions.flag(message, { favorite: !message.favoriteAt })}>
                                 {message.favoriteAt ? "取消收藏" : "收藏消息"}
                             </DropdownMenuItem>
                         )}
-                        <DropdownMenuItem disabled={!can("chat", "write")}
+                        <DropdownMenuItem
                             onSelect={() => actions.flag(message, { excluded: !message.excluded })}>
                             {message.excluded ? "恢复用于后续回答" : "不再用于后续回答"}
                         </DropdownMenuItem>

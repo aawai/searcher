@@ -1,5 +1,4 @@
 import { useCommittedRef } from "../../lib/use-committed-ref.ts";
-import { useAiAccess } from "./ai-access.tsx";
 import { useLayoutEffect, useRef, useState } from "react";
 import type {
     AiConversationDto,
@@ -113,8 +112,6 @@ function scopeChange(a: ContextPreview, b: ContextPreview) {
 }
 
 export function useAskDelivery(opts: Options) {
-    const access = useAiAccess();
-    const can = useCommittedRef(access);
     const {
         conversation,
         model,
@@ -137,7 +134,6 @@ export function useAskDelivery(opts: Options) {
         onError(reason);
     }
     const requestId = useRef(0);
-    const canSend = access("chat", "send");
     const scope = useRef(0);
     const settings = JSON.stringify([tools, opts.generation, opts.interaction, opts.inheritedTools, opts.automaticModel]);
     function resolveRoute(current: Options, attachments?: AttachmentInput[], options?: SendChatRequestOptions) {
@@ -158,7 +154,7 @@ export function useAskDelivery(opts: Options) {
         const request: ChatStreamRequest = {
             ...opts.generation,
             ...(!conversation && !options?.editMessageId && !options?.regenerateMessageId &&
-                opts.interaction && access("chat", "write") ? { interaction: opts.interaction } : {}),
+                opts.interaction ? { interaction: opts.interaction } : {}),
             ...(inherited?.length ? { inheritedTools: inherited } : {}),
             ...(opts.automaticModel ? { automaticModel: true } : {}),
             conversationId: conversation?.id,
@@ -203,7 +199,7 @@ export function useAskDelivery(opts: Options) {
         opts.systemInstruction, settings, spaceId, space?.revision, context, conversation?.id,
         conversation?.revision, opts.resourceEpoch, model?.providerName,
         view.side?.id, view.leaf, view.locatingLeaf, model?.id, model?.configurationId, model?.providerId,
-        model?.modelId, tasks.active?.taskId, tasks.recovering, canSend,
+        model?.modelId, tasks.active?.taskId, tasks.recovering,
     ]);
     // Keep the last review across external updates, not across different drafts.
     useLayoutEffect(() => {
@@ -249,10 +245,6 @@ export function useAskDelivery(opts: Options) {
         }
         const switching = !editing && !view.side && !!conversation && !!view.leaf &&
             view.leaf !== conversation.activeLeafMessageId;
-        if (switching && !can.current("chat", "write")) {
-            onError("当前仅可浏览其他版本，请回到原分支发送。");
-            return false;
-        }
         const request = build(text, attachments, options, route);
         const reviewed = editing ? null : preview.current;
         const inspected = reviewed && matchesInspection(reviewed, request) &&
@@ -305,7 +297,7 @@ export function useAskDelivery(opts: Options) {
             if (
                 scope.current !== startScope || latest.tasks.active || latest.tasks.recovering ||
                 (!sameBranch(conversation) && (!switched || !sameBranch(switched))) ||
-                !opts.isCurrent?.() || (switching && !can.current("chat", "write")) ||
+                !opts.isCurrent?.() ||
                 next.model?.id !== recipient.id || next.model.configurationId !== recipient.configurationId ||
                 next.model.providerId !== recipient.providerId || next.model.modelId !== recipient.modelId ||
                 (!editing && latest.context !== context)

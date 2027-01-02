@@ -285,28 +285,66 @@ test("a corrupt logo does not count as output or release its reserved image", as
     });
 });
 
-test("logo rechecks image access before each dispatch and never retries a lost response", async () => {
+test("logo never retries a lost response", async () => {
     let calls = 0;
     await withLogos("openai", () => {
         calls++;
-        if (calls === 1) {
-            vi.stubEnv("AI_ROLLOUT", "images=read");
-            return openaiImageResponse();
-        }
         throw new Error("lost response");
     }, async (service, base) => {
-        try {
-            await expect(generate(service, { ...base, count: 3 })).rejects.toThrow();
-            await expect(generate(service, base)).rejects.toMatchObject({ statusCode: 403 });
-            expect(calls).toBe(1);
-            vi.stubEnv("AI_ROLLOUT", "images=send");
-            const request = { ...base, requestKey: "lost", count: 2 };
-            await expect(generate(service, request)).rejects.toThrow();
-            await expect(generate(service, request)).rejects.toThrow();
-            expect(calls).toBe(2);
-            expect((await service.tasks.recent(user)).some((t) => t.status === "unknown")).toBe(true);
-        } finally {
-            vi.unstubAllEnvs();
-        }
+        const request = { ...base, requestKey: "lost", count: 2 };
+        await expect(generate(service, request)).rejects.toThrow();
+        await expect(generate(service, request)).rejects.toThrow();
+        expect(calls).toBe(1);
+        expect((await service.tasks.recent(user)).some((t) => t.status === "unknown")).toBe(true);
     });
 });
+
+test("multi-logo batch stops before second dispatch when shared provider becomes pending", () =>
+    withAiTestStore((store) => withTempDir("logo-pending-", async (dir) => {
+        let calls = 0;
+        let providerId = "";
+        const icons = new WebAppIconService(dir);
+        const modelId = "draw";
+        const service = new AiService({
+            store,
+            encryptionKey: TEST_KEY,
+            icons,
+            fetchFn: createOpenAIMockFetch({
+                models: ["chat-first", modelId],
+                onRequest: (url) => {
+                    if (url.endsWith("/models")) return null;
+                    calls++;
+                    if (calls === 1 && providerId) {
+                        return store.nativeTransaction((db) => {
+                            db.prepare("UPDATE ai_providers SET shared_usage_pending=1 WHERE id=?").run(providerId);
+                        }).then(() => openaiImageResponse(1));
+                    }
+                    return openaiImageResponse(1);
+                },
+            }),
+        });
+        try {
+            const provider = await createTestProvider(service, user, {
+                apiKey: "fixture-key",
+                baseUrl: "https://api.example.com/v1",
+            });
+            providerId = provider.id;
+            const model = (await service.listModels(user)).find((m) => m.modelId === modelId)!;
+            await service.updateModel(user, model.id, {
+                supportsImageGeneration: true,
+                supportsImageEditing: true,
+                imageProtocol: "openai",
+            });
+            await service.updateProvider(user, provider.id, { scope: "system" }, true);
+            const shared = await service.listModels(user, provider.id, true);
+            const image = shared.find((item) => item.modelId === modelId)!;
+            await service.updateModel(user, image.id, { visibleToUsers: true }, true);
+            await expect(
+                generate(service, { providerId: provider.id, modelId, siteName: "Searcher", count: 2, requestKey: "pending-mid-batch" }),
+            ).rejects.toThrow();
+            expect(calls).toBe(1);
+            expect(await service.tasks.usage(user)).toMatchObject({ calls: 1, images: 1 });
+        } finally {
+            await service.tasks.shutdown();
+        }
+    })));

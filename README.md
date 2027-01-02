@@ -77,8 +77,6 @@ pnpm run dev:lan
 | `DATABASE_PATH` | `./data/searcher.sqlite` | SQLite 路径；壁纸文件存于数据库旁的 `wallpapers/` |
 | `NODE_ENV` | — | `production` 时要求设置 `APP_ORIGIN` 且已构建 `web/dist` |
 | `ENCRYPTION_KEY` | — | 加密 AI Provider API Key；配置 Provider 前必须设置，之后保持不变，否则既有 Key 无法解密 |
-| `AI_ROLLOUT` | 随运行模式 | 未设置且 `NODE_ENV` 未指定、为 `development` 或 `test` 时，八项 AI 能力均为 `send`。生产及其他模式仍只读。显式设置时从全只读按顺序覆盖：`models=send,images=send` 仅放行模型与图片，`*=send,research=read` 仅限制研究。空串或非法值整份回退到只读。见[部署说明](docs/deployment.md#ai-配置与升级) |
-| `AI_ROLLOUT_USERS` | — | 可选，逗号分隔的用户 ID。名单外的用户（含管理员）只读；空名单表示所有人只读 |
 | `SEARXNG_URL` | — | 可选，启用 JSON 输出的 SearXNG 实例地址（支持子路径），作为未在「管理后台 → 设置」配置外置搜索源时的默认回退；也可直接在管理后台可视化配置 SearXNG / Brave / Serper / Google CSE，或在 AI 设置中按模型启用原生联网 |
 
 ## 常用命令

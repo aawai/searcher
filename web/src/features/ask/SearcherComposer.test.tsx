@@ -903,3 +903,78 @@ test("SearcherComposer: respects effective reasoning capability and differentiat
     assertEquals(withoutExt.hasReasoningTrigger, false);
     assertEquals(withoutExt.text, "当前模型不支持工具");
 });
+
+test("SearcherComposer: shows tool-unavailable hint for native-search-only model and uses turnTools for Gemini conflict", async () => {
+    const { useImageWorkspace } = await import("./useImageWorkspace.ts");
+    const nativeOnly: AiModelDto = {
+        ...TEST_MODEL,
+        id: "m-native",
+        modelId: "native-only",
+        supportsTools: false,
+        nativeWebSearchMode: "gemini_native",
+    };
+    function Probe() {
+        const studio = useImageWorkspace("test");
+        return (
+            <SearcherComposer
+                models={[nativeOnly]}
+                modelOptions={[{ id: nativeOnly.id, label: nativeOnly.displayName, provider: "Test" }]}
+                selectedModelId={nativeOnly.id}
+                onSelectModel={() => {}}
+                generationConfig={{}}
+                onChangeGenerationConfig={() => {}}
+                supportsTools={false}
+                supportsNativeSearch={true}
+                toolsConfig={{ documents: true, webSearch: true }}
+                onChangeToolsConfig={() => {}}
+                session={{
+                    turnTools: { documents: false, webSearch: true },
+                    choice: { saving: false, value: {}, inherit: () => {} },
+                    studio,
+                    tasks: { tasks: [], revokedImageIds: new Set(), recoveringImageIds: new Set() },
+                    feedback: { messages: {}, channel: { report: () => {} } },
+                    editor: { checking: false, missingBackground: false, referenceError: "", selection: {}, draft: { canUndoClear: false, failed: false, invalid: false, missing: false, versions: [], alternatives: [] } },
+                    spaces: { loading: false, epoch: 0 },
+                    messages: [],
+                    setVision: () => {},
+                    delivery: { build: () => ({ message: "" }), preview: () => {}, disabled: false, busy: false },
+                    view: { side: null, leaf: null, refresh: () => Promise.resolve() },
+                    historyEnabled: true,
+                    saveDefaults: () => Promise.resolve(),
+                } as never}
+                capabilities={{
+                    tools: { documents: true, apps: true, webSearch: false },
+                    webSearch: { externalConfigured: false, externalProvider: null, preferNative: true },
+                } as AiCapabilitiesDto}
+                layoutMode="adaptive"
+                draftKey={0}
+                mentions={[]}
+                onMentionsChange={() => {}}
+            />
+        );
+    }
+    await withMounted(async ({ render, actFlush, mustQuery, query }) => {
+        await render(
+            <EscapeLayerProvider>
+                <SearcherAssistantRuntimeProvider
+                    messages={[]}
+                    isRunning={false}
+                    draftCommand={{ text: "", version: 0 }}
+                    draftKey={0}
+                    onDraftChange={() => {}}
+                    onNewMessage={async () => true}
+                >
+                    <Probe />
+                </SearcherAssistantRuntimeProvider>
+            </EscapeLayerProvider>,
+        );
+        await actFlush(() => {
+            mustQuery<HTMLButtonElement>('[data-ask-action="settings"]').click();
+        }, 30);
+        const notices = Array.from(document.body.querySelectorAll(".ask-composer__tools-unavailable")).map(
+            (el) => el.textContent?.trim() ?? "",
+        );
+        assertEquals(notices, ["当前模型不支持文档、应用等工具"]);
+        assertEquals(query(".ask-composer__tools-unavailable:nth-of-type(2)", document.body), null);
+    });
+});

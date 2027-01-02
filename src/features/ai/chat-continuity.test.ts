@@ -1,6 +1,4 @@
-import { afterEach, describe, expect, test, vi } from "vitest";
-import { aiStage } from "@shared/ai/rollout.ts";
-import { deploymentRollout, needsSharedApproval, requireSharedApproval, rollout } from "./rollout.ts";
+import { describe, expect, test } from "vitest";
 import { ToolLoopGuard } from "./tool-loop-guard.ts";
 import {
     ADMIN_USER,
@@ -10,43 +8,6 @@ import {
     withAiTestStore,
 } from "./test-helpers.ts";
 import { AiService } from "./service.ts";
-
-afterEach(() => {
-    vi.unstubAllEnvs();
-});
-
-describe("V15 生产默认只读与回退安全（P0-02）", () => {
-    test("生产环境未设 AI_ROLLOUT 时默认只读，保护遗留 shared_usage_pending", async () => {
-        vi.stubEnv("NODE_ENV", "production");
-        vi.stubEnv("AI_ROLLOUT", undefined);
-        vi.stubEnv("AI_ROLLOUT_USERS", undefined);
-        expect(deploymentRollout()).toEqual({ ...aiStage("read"), reason: "production" });
-        expect(needsSharedApproval()).toBe(true);
-
-        await withAiTestStore(async (store) => {
-            await store.nativeTransaction((db) => {
-                db.prepare(
-                    "INSERT INTO ai_providers(id,owner_user_id,scope,name,base_url,encrypted_api_key,protocol,auth_mode,discovery_mode,enabled,manual_only,shared_usage_pending,created_at,updated_at) VALUES('p-pending',NULL,'system','Legacy','https://legacy.example/v1','k','openai-compatible','key','auto',1,0,1,1,1)",
-                ).run();
-                expect(() => requireSharedApproval(db, "p-pending")).toThrow("管理员");
-            });
-        });
-    });
-
-    test("显式 AI_ROLLOUT、非法值、空名单与名单外管理员严格降级", () => {
-        vi.stubEnv("NODE_ENV", "production");
-        vi.stubEnv("AI_ROLLOUT", "*=read");
-        expect(deploymentRollout()).toMatchObject({ ...aiStage("read"), reason: "deployment" });
-
-        vi.stubEnv("AI_ROLLOUT", "invalid=spec");
-        expect(deploymentRollout()).toMatchObject({ ...aiStage("read"), reason: "invalid" });
-
-        vi.stubEnv("AI_ROLLOUT", "*=send");
-        vi.stubEnv("AI_ROLLOUT_USERS", "");
-        expect(rollout(ADMIN_USER.id)).toMatchObject({ ...aiStage("read"), reason: "account" });
-        expect(rollout(TEST_USER.id)).toMatchObject({ ...aiStage("read"), reason: "account" });
-    });
-});
 
 describe("V05 100 轮连续对话与 20 次联网实问（0 阻断）", () => {
     test("同会话连续 100 轮对话及 20 次外置联网问答顺畅无阻断", async () => {

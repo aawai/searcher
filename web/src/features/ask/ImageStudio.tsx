@@ -21,7 +21,7 @@ import { creativeDraft, useImageWorkspace, type CreativeDraft, type ImageWorkspa
 import { ImageDetail, ImageGallery } from "./ImageGallery.tsx";
 import type { RevokedImageIds } from "./useChatTasks.ts";
 import { uncertainOutcome } from "./GenerationStatus.tsx";
-import { useAiPolicy, useAiScope } from "./ai-access.tsx";
+import { useAiScope } from "./ai-access.tsx";
 import { useEscapeLayer } from "../../components/ui/escape-layer-stack.tsx";
 import { useWindowSurface } from "../../components/ui/window-surface.tsx";
 import { subscribeAiCapabilitiesChanged } from "../omnibox/useAiModels.ts";
@@ -100,10 +100,9 @@ function StudioSurface(props: StudioProps & { workspace: ImageWorkspace }) {
     const { workspace, conversation, spaceId, historyEnabled, onSurfaceChange, imageDraft, command,
         inline, entry, sideThread, onSubmitted, onVerify, revokedImageIds } = props;
     const { store, draft, editing, pending, phase, dirty } = workspace;
-    const { can, state: access } = useAiPolicy();
     const binding = props.adopting ? "image" : props.bindingChat ? "chat" : undefined;
-    const canSend = can("images", "send");
-    const sourceAllowed = can("knowledge", "send");
+    const canSend = true;
+    const sourceAllowed = true;
     const scope = useMemo(() => imageScope({ conversation, spaceId, historyEnabled }), [conversation, spaceId, historyEnabled]);
     const [overlay, setOverlay] = useState<Overlay>();
     const [epoch, setEpoch] = useState(0);
@@ -118,10 +117,9 @@ function StudioSurface(props: StudioProps & { workspace: ImageWorkspace }) {
     const revokedReference = (item?: CreativeDraft) => !!item?.edit && revoked(item.sourceTaskId);
     const deniedSource = (item?: CreativeDraft) => !!item?.edit && !!item.source?.startsWith("source:") && !sourceAllowed;
     const invalid = revokedReference(draft) || deniedSource(draft);
-    const authorized = canSend && (!scope.spaceId || can("spaces", "send"));
-    const maySend = !sideThread && authorized;
-    const blockedIntent = revoked(pending?.taskId) || revokedReference(pending?.draft) ||
-        (access === "ready" && (!authorized || deniedSource(pending?.draft)));
+    const authorized = true;
+    const maySend = !sideThread;
+    const blockedIntent = revoked(pending?.taskId) || revokedReference(pending?.draft);
     const active = editing && !sideThread;
     useReloadWarning(workspace, scope);
     const { submit, verify, accept } = useImageSubmission({
@@ -157,13 +155,13 @@ function StudioSurface(props: StudioProps & { workspace: ImageWorkspace }) {
     }, [overlayBlocked]);
     useLayoutEffect(() => {
         if (sideThread && editing) store.update({ editing: false });
-        if (workspace.binding && ((access === "ready" && !authorized) || !sameScope(workspace.binding.scope, scope))) store.update({ binding: undefined });
+        if (workspace.binding && !sameScope(workspace.binding.scope, scope)) store.update({ binding: undefined });
         if (draft && !sameScope(scope, draft.scope) && !scope.conversationId && !draft.scope.conversationId && !phase)
             store.modify({ scope });
         // A known task only needs a GET after reauthorization. Never reopen a blocked POST.
         if (pending && !pending.taskId && !pending.blocked && (blockedIntent || !sameScope(scope, pending.draft.scope, false)))
             store.update({ pending: { ...pending, blocked: true } });
-    }, [sideThread, editing, store, workspace.binding, access, authorized, scope, draft, pending, phase, blockedIntent]);
+    }, [sideThread, editing, store, workspace.binding, authorized, scope, draft, pending, phase, blockedIntent]);
 
     function close(discard = false) {
         restore.current = true;

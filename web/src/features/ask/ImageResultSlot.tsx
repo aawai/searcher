@@ -4,7 +4,7 @@ import { api } from "../../lib/api.ts";
 import type { ImageFailedPart, ImageRecoveryScope, ImageResultPart } from "@shared/ai/image-studio.ts";
 import { Button } from "../../components/ui/button.tsx";
 import { useAiSubmission } from "../../lib/use-ai-submission.ts";
-import { useAiAccess, useAiScope } from "./ai-access.tsx";
+import { useAiScope } from "./ai-access.tsx";
 import { sanitizeFailureReason } from "./assistant-message-adapter.ts";
 import { imageSlotState, projectImageBatch, type ImageBatch, type ImageSlot } from "./image-batch.ts";
 import { imageReadFailure, useImageBatches } from "./ImageBatchStatus.tsx";
@@ -24,15 +24,14 @@ function FailedAction({ part, batch, studio }: { part: ImageFailedPart; batch: I
     const account = useAiScope();
     const owner = useContext(AccountContext)?.owner;
     const pendingRevocations = useImageReadRevocations(batches?.revoked);
-    const canSend = useAiAccess()("images", "send");
     const [note, setNote] = useState("");
     const [busy, setBusy] = useState(false);
-    const signalFor = useAiSubmission(JSON.stringify([account, studio?.scope, studio?.blocked, part, canSend, batch.unknown]));
+    const signalFor = useAiSubmission(JSON.stringify([account, studio?.scope, studio?.blocked, part, batch.unknown]));
     const retry = batch.checkpointFailed?.includes(part.position);
     const lookup = !batch.task && !batches?.recovering.has(batch.id) && !batch.cells.some(cell => cell.type === "image-pending") &&
         batch.cells.find(cell => cell.type === "image-failed")?.position === part.position;
     if (!batches || batch.active || batch.unknown || batch.expired) return null;
-    if (!lookup && (!batch.settled || !canSend || !studio || studio.blocked)) return null;
+    if (!lookup && (!batch.settled || !studio || studio.blocked)) return null;
     const { verify, byId, revoked } = batches;
     async function act() {
         const signal = signalFor();
@@ -140,7 +139,6 @@ function WallpaperAction({ part, onNotice }: { part: ImageResultPart; onNotice: 
 }
 
 function Result({ part, studio }: { part: ImageResultPart; studio: Studio | null }) {
-    const can = useAiAccess();
     const [error, setError] = useState(false);
     const [notice, setNotice] = useState<WallpaperNotice>(null);
     useEffect(() => {
@@ -158,12 +156,12 @@ function Result({ part, studio }: { part: ImageResultPart; studio: Studio | null
                 <img src={imageUrl(part.imageId, "grid")} alt={part.prompt} loading="lazy" decoding="async" onError={() => setError(true)} />
             </Button>
             <div className="image-result-actions">
-                {can("images", "send") && studio && !studio.blocked && (
+                {studio && !studio.blocked && (
                     <Button size="sm" variant="ghost" data-ask-action="image-edit" aria-label={`修改第 ${part.position} 张图片`}
                         onClick={() => studio.review({ edit: true, sourceId: part.imageId, sourceTaskId: part.taskId, sourceLabel: `第 ${part.position} 张`, prompt: "", count: 1 })}>编辑</Button>
                 )}
                 <a href={imageUrl(part.imageId, "download")} download={fileName(part)}>下载</a>
-                {can("images", "write") && <WallpaperAction part={part} onNotice={setNotice} />}
+                <WallpaperAction part={part} onNotice={setNotice} />
             </div>
             {notice && (
                 <p className="image-wallpaper-note" role={notice.tone === "error" ? "alert" : "status"}>

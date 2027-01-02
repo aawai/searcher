@@ -93,7 +93,7 @@ test("0074 迁移将全部历史 ai_task_attempts 标为 legacy_unknown，不按
         });
     }));
 
-test("V15 升级演练：重复迁移幂等、遗留个人限额提示、legacy shared_usage_pending 保护与 AI_ROLLOUT 回退安全", () =>
+test("V15 升级演练：重复迁移幂等、遗留个人限额提示与 legacy shared_usage_pending 保护", () =>
     withMigrationStore(74, async ({ store }) => {
         await seedRawUsers(store, ["owner", "admin"]);
         await withNative(store, (db) => db.exec(`
@@ -136,7 +136,6 @@ test("V15 升级演练：重复迁移幂等、遗留个人限额提示、legacy 
         });
 
         const { AiService } = await import("../features/ai/service.ts");
-        const { deploymentRollout, needsSharedApproval, rollout } = await import("../features/ai/rollout.ts");
         const service = new AiService({
             store,
             encryptionKey: "test-encryption-key-v15-drill-00",
@@ -157,38 +156,6 @@ test("V15 升级演练：重复迁移幂等、遗留个人限额提示、legacy 
             // Legacy personal limit triggers dismissible notice
             const report = await service.tasks.usage("owner") as { legacyPersonalCostLimitNotice?: boolean };
             expect(report.legacyPersonalCostLimitNotice).toBe(true);
-
-            // Rollback switches fail closed while keeping reads open
-            const prevRollout = process.env.AI_ROLLOUT;
-            const prevUsers = process.env.AI_ROLLOUT_USERS;
-            const prevEnv = process.env.NODE_ENV;
-            try {
-                delete process.env.AI_ROLLOUT;
-                delete process.env.AI_ROLLOUT_USERS;
-                process.env.NODE_ENV = "production";
-                expect(deploymentRollout().chat).toBe("read");
-                expect(needsSharedApproval()).toBe(true);
-
-                process.env.AI_ROLLOUT = "*=read";
-                expect(deploymentRollout().chat).toBe("read");
-                expect(deploymentRollout().reason).toBe("deployment");
-
-                process.env.AI_ROLLOUT = "bogus-invalid";
-                expect(deploymentRollout().chat).toBe("read");
-                expect(deploymentRollout().reason).toBe("invalid");
-
-                process.env.AI_ROLLOUT = "*=send";
-                process.env.AI_ROLLOUT_USERS = "";
-                expect(rollout("owner").chat).toBe("read");
-                expect(rollout("admin").chat).toBe("read");
-            } finally {
-                if (prevRollout === undefined) delete process.env.AI_ROLLOUT;
-                else process.env.AI_ROLLOUT = prevRollout;
-                if (prevUsers === undefined) delete process.env.AI_ROLLOUT_USERS;
-                else process.env.AI_ROLLOUT_USERS = prevUsers;
-                if (prevEnv === undefined) delete process.env.NODE_ENV;
-                else process.env.NODE_ENV = prevEnv;
-            }
         } finally {
             await service.tasks.shutdown();
         }

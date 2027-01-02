@@ -1,4 +1,3 @@
-import { requireStage } from "./rollout.ts";
 import * as v from "valibot";
 import { jsonFields, param, validator } from "@internal/validator/hono.ts";
 import type { Routes } from "@internal/hono/routes.ts";
@@ -153,8 +152,6 @@ export function registerContextRoutes(
         (c, { id, ...changes }) =>
             aiResponse(c, async () => {
                 const userId = c.get("user").id;
-                if (changes.references?.some((ref) => ref.type === "source"))
-                    requireStage(userId, "knowledge", "write");
                 const next = await deps.store.nativeTransaction((db) =>
                     saveBackground(db, userId, id, changes, now()),
                 );

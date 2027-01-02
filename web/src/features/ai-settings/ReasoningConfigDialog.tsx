@@ -3,8 +3,7 @@ import { ModelPricing } from "./ModelPricing.tsx";
 import { Input } from "../../components/ui/input.tsx";
 import type { PurposeDefaults } from "@shared/ai/capability.ts";
 import { useRef, useState } from "react";
-import { ModelAccessNotice } from "./PurposeDefaultsSettings.tsx";
-import { useAiPolicy, useAiScope } from "../ask/ai-access.tsx";
+import { useAiScope } from "../ask/ai-access.tsx";
 import { useCommittedRef } from "../../lib/use-committed-ref.ts";
 import { RotateCcw } from "lucide-react";
 import type {
@@ -120,8 +119,7 @@ function ModelEditor({
     onSave,
     onRevert,
 }: ReasoningConfigDialogProps & { model: AiModelDto }) {
-    const { can, authorize } = useAiPolicy();
-    const writable = manageable && can("models", "write");
+    const writable = manageable;
     const [baseline, setBaseline] = useState(model);
     const [reload, setReload] = useState(false);
     const changed = baseline.configurationId !== model.configurationId || baseline.alias !== model.alias ||
@@ -218,7 +216,7 @@ function ModelEditor({
         setSaving(true);
         setError("");
         try {
-            if (!(await authorize("write")) || !currentManager.current) return;
+            if (!currentManager.current) return;
             const err = revert && reset ? await onRevert(model.id, reset) : await onSave(
                 model.id,
                 changedReasoning
@@ -283,10 +281,6 @@ function ModelEditor({
                     {!!conflicts.length && <StatusBanner>{conflicts.join("、")}的声明有冲突，请核对「识别依据与手动覆盖」。</StatusBanner>}
                     {!manageable ? (
                         <StatusBanner>共享模型仅管理员可配置和验证。</StatusBanner>
-                    ) : !writable ? (
-                        <ModelAccessNotice />
-                    ) : !can("models", "send") ? (
-                        <StatusBanner>可以保存配置，但当前权限不允许发送验证请求。</StatusBanner>
                     ) : sharedUsagePending ? (
                         <StatusBanner>管理员确认共享用量后才能验证。</StatusBanner>
                     ) : null}
@@ -587,7 +581,7 @@ function ModelEditor({
                             )}
                         </div>
                     </details>
-                    {dirty && !invalid && writable && !sharedUsagePending && can("models", "send") && (
+                    {dirty && !invalid && writable && !sharedUsagePending && (
                         <p className="text-sm">保存更改后即可验证。</p>
                     )}
                     <CapabilityChecks

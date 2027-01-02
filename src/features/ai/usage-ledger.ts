@@ -1,5 +1,4 @@
 import { addPicos, type PriceSnapshot } from "../../shared/ai/pricing.ts";
-import { needsSharedApproval } from "./rollout.ts";
 import { parseModelMetadata } from "./model-capabilities.ts";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import type {
@@ -1231,9 +1230,9 @@ export function usageReport(db: DatabaseSync, userId: string, period?: string, t
         p.scope, m.supports_text and m.supports_streaming as chat,
         case when p.scope='system' and not (m.supports_text and m.supports_streaming) then m.metadata_json end as metadata
         from ai_models m join ai_providers p on p.id=m.provider_id where p.enabled=1 and m.enabled=1 and (p.owner_user_id=? or
-        (p.scope='system' and m.visible_to_users=1 and (?=0 or p.shared_usage_pending=0
+        (p.scope='system' and m.visible_to_users=1 and (p.shared_usage_pending=0
             or (m.supports_text=1 and m.supports_streaming=1))))`)
-        .iterate(userId, Number(needsSharedApproval()));
+        .iterate(userId);
     for (const model of models) {
         if (model.scope === "system") {
             if (!model.chat) {

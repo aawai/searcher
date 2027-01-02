@@ -15,6 +15,7 @@ import {
     imageExecutor,
     imageTargets,
     parseImageRequest,
+    resolveImageTarget,
 } from "./image-executor.ts";
 import {
     deleteImage,
@@ -171,6 +172,7 @@ export function registerImageStudioRoutes(
                 data.get("confirmed") !== "true"
             )
                 throw new AiServiceError("请确认要保存的参考图");
+            await resolveImageTarget(service, userId, true, p);
             const conversationId = p.conversationId ?? crypto.randomUUID();
             await store.nativeTransaction((db) =>
                 guardReferenceUpload(db, userId, conversationId, p, now()),

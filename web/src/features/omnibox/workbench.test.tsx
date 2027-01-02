@@ -243,54 +243,6 @@ test("task preview omits examples, headings and completed tasks, preserves repea
     ).toEqual(["开会", "开会", "归档"]);
 });
 
-test("工作台只交接已开放的空间，不影响本地模板和普通检索", () =>
-    withMounted(async ({ render, document, actFlush }) => {
-        const { EscapeLayerProvider } =
-            await import("../../components/ui/escape-layer-stack.tsx");
-        const { ConfirmedAccountProvider } =
-            await import("../../app/confirmed-account.tsx");
-        const { aiStage } = await import("@shared/ai/rollout.ts");
-        const { default: WorkbenchDialog } =
-            await import("../ask/WorkbenchActions.tsx");
-        const fetch = vi
-            .spyOn(globalThis, "fetch")
-            .mockImplementation(async (url) => {
-                const data =
-                    url === "/api/ai/rollout"
-                        ? { ...aiStage("write"), spaces: "send" }
-                        : [
-                              { id: "a", name: "无资料空间", sourceCount: 0 },
-                              { id: "b", name: "含知识库空间", sourceCount: 2 },
-                          ];
-                return Response.json({ status: true, data });
-            });
-        try {
-            await render(
-                <ConfirmedAccountProvider owner="account">
-                    <EscapeLayerProvider>
-                        <WorkbenchDialog
-                            draft="/"
-                            onApply={() => {}}
-                            onClose={() => {}}
-                        />
-                    </EscapeLayerProvider>
-                </ConfirmedAccountProvider>,
-            );
-            const buttons = Array.from(document.querySelectorAll("button"));
-            const labels = buttons.map((b) => b.textContent);
-            expect(labels).toContain("/翻译");
-            expect(labels).toContain("只读检索网页");
-            expect(labels).not.toContain("/生图");
-            await actFlush(() =>
-                buttons.find((b) => b.textContent === "@空间")!.click(),
-            );
-            expect(document.body.textContent).toContain("无资料空间");
-            expect(document.body.textContent).not.toContain("含知识库空间");
-        } finally {
-            fetch.mockRestore();
-        }
-    }));
-
 test("explicit scope retains the selected duplicate, its exact range and additional document; no model dispatch", () =>
     withMounted(async ({ render, document, actFlush, mustQuery }) => {
         const { EscapeLayerProvider } =

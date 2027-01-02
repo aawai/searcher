@@ -1,4 +1,3 @@
-import { aiStage } from "@shared/ai/rollout.ts";
 import { ConfirmedAccountProvider } from "../../app/confirmed-account.tsx";
 import { expect, test } from "vitest";
 import { withMounted } from "../../testing/react.ts";
@@ -175,81 +174,68 @@ test("source: local preview distinguishes UTF-8 code, binary and empty input", a
     );
 });
 
-test.each([
-    ["read", "write", false],
-    ["write", "read", false],
-    ["write", "write", true],
-] as const)(
-    "spaces %s / knowledge %s: keep existing sources and cleanup without allowing sends",
-    async (spaces, knowledge, writable) => {
-        const current = {
-            spaceId: "a",
-            sourceId: "s",
-            versionId: "v",
-            version: 1,
-            title: "路线",
-            revision: 1,
-            current: true,
-            available: true,
-        };
-        await withMockFetch(
-            (async (input) => {
-                const url = requestPath(input);
-                if (url.endsWith("/rollout"))
-                    return okEnvelopeResponse({
-                        ...aiStage("send"),
-                        spaces,
-                        knowledge,
-                    });
-                if (url.endsWith("/ai/sources"))
-                    return okEnvelopeResponse([current]);
-                return okEnvelopeResponse({
-                    items: [
-                        {
-                            id: "s",
-                            title: current.title,
-                            current,
-                            pending: { status: "failed" },
-                        },
-                        {
-                            id: "q",
-                            title: "计划",
-                            pending: { status: "running" },
-                        },
-                    ],
-                });
-            }) as typeof fetch,
-            () =>
-                withMounted(async (ctx) => {
-                    await ctx.render(
-                        <ConfirmedAccountProvider owner="u">
-                            <SpaceSources spaceId="a" />
-                            <SourcePicker
-                                spaceId="a"
-                                value={[]}
-                                onChange={() => {}}
-                            />
-                        </ConfirmedAccountProvider>,
-                    );
-                    const text = ctx.host.textContent!;
-                    expect(text.includes("添加到空间资料")).toBe(writable);
-                    expect(text.includes("重建索引")).toBe(writable);
-                    for (const label of [
-                        "查看与比较",
-                        "取消索引",
-                        "放弃此版本",
-                        "解除关联",
-                    ])
-                        expect(text).toContain(label);
-                    expect(
-                        ctx
-                            .mustQuery<HTMLElement>('[role="checkbox"]')
-                            .matches('[disabled],[aria-disabled="true"]'),
-                    ).toBe(true);
-                }),
-        );
-    },
-);
+test("空间保留资料管理操作，可选择可用版本", async () => {
+    const current = {
+        spaceId: "a",
+        sourceId: "s",
+        versionId: "v",
+        version: 1,
+        title: "路线",
+        revision: 1,
+        current: true,
+        available: true,
+    };
+    await withMockFetch(
+        (async (input) => {
+            const url = requestPath(input);
+            if (url.endsWith("/ai/sources"))
+                return okEnvelopeResponse([current]);
+            return okEnvelopeResponse({
+                items: [
+                    {
+                        id: "s",
+                        title: current.title,
+                        current,
+                        pending: { status: "failed" },
+                    },
+                    {
+                        id: "q",
+                        title: "计划",
+                        pending: { status: "running" },
+                    },
+                ],
+            });
+        }) as typeof fetch,
+        () =>
+            withMounted(async (ctx) => {
+                await ctx.render(
+                    <ConfirmedAccountProvider owner="u">
+                        <SpaceSources spaceId="a" />
+                        <SourcePicker
+                            spaceId="a"
+                            value={[]}
+                            onChange={() => {}}
+                        />
+                    </ConfirmedAccountProvider>,
+                );
+                const text = ctx.host.textContent!;
+                expect(text).toContain("添加到空间资料");
+                expect(text).toContain("重建索引");
+                for (const label of [
+                    "查看与比较",
+                    "取消索引",
+                    "放弃此版本",
+                    "解除关联",
+                ])
+                    expect(text).toContain(label);
+                expect(
+                    ctx
+                        .mustQuery<HTMLElement>('[role="checkbox"]')
+                        .matches('[disabled],[aria-disabled="true"]'),
+                ).toBe(false);
+            }),
+    );
+});
 
 test.each(["document", "attachment"])("切换导入方式后 %s 撤权，旧版预览和提交入口同步失效", async (kind) => {
     let version = 1;
